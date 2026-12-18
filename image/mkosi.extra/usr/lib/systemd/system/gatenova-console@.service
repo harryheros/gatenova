@@ -1,0 +1,21 @@
+[Unit]
+Description=GateNova console menu on %I
+After=gatenova-agent.service systemd-user-sessions.service
+Conflicts=getty@%i.service serial-getty@%i.service
+ConditionPathExists=/dev/%I
+
+[Service]
+ExecStart=/usr/bin/novad console
+StandardInput=tty
+StandardOutput=tty
+StandardError=journal
+TTYPath=/dev/%I
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+Restart=always
+RestartSec=1
+Environment=TERM=linux
+
+[Install]
+WantedBy=multi-user.target

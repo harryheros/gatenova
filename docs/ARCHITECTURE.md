@@ -1,0 +1,84 @@
+# Architecture
+
+## Processes
+
+```
+browser ──HTTPS──▶ novad api (user gatenova) ──unix socket──▶ novad agent (root)
+                    serves UI, sign-in,                          owns config, renders,
+                    allow-listed relay                           applies, monitors
+                           ▲                                            │
+ssh client ─SSH─▶ novad ssh (root)                     nftables · ip rules · systemd-networkd
+                   auth via api, console menu          dnsmasq · novad dns-proxy · pppd · tc
+```
+
+- **agent** owns configuration and network state. It accepts structured JSON requests on `/run/gatenova/agent.sock` (mode 0660, group `gatenova`) and never runs arbitrary commands supplied by a caller. Diagnostics run fixed programs with validated arguments.
+- **api** runs as an unprivileged user under a strict systemd sandbox. It serves the embedded UI, handles sign-in and SSH authentication, and forwards an allow-list of endpoints. Hooks used by pppd and dnsmasq are not reachable from the browser.
+- **console** is the live telemetry dashboard and action menu on tty1, the serial port, and SSH; it talks to the agent like the UI does, and launches the guided disk installer when booted with `gatenova.installer`.
+- **dns-proxy** runs as an unprivileged dynamic user with no capabilities (`127.0.0.1:5053`) behind dnsmasq when encrypted DNS is enabled.
+- **ssh** is optional and off by default; when enabled, it authenticates through `novad api` over a private socket and launches the console menu in a PTY for administrator accounts only.
+
+## Configuration
+
+`/var/lib/gatenova/config.json` is the running configuration and the only state that matters. The candidate (pending edits) is stored next to it. Every applied change is snapshotted in `history/` (last 50).
+
+Apply flow:
+
+1. Validate the candidate (every field; errors carry a path so the UI can mark the field).
+2. Render all outputs (`internal/gen`, pure functions) and diff them against what is live, per component.
+3. Load the firewall first (`nft -c` check, then one atomic transaction), then interfaces, PPPoE sessions, DHCP/DNS, QoS and routing rules — only components whose output changed.
+4. If the change could cut off the administrator (interfaces, firewall, management), hold it: the previous config is restored automatically unless confirmed within the rollback window. Rolled-back changes stay in the candidate so they can be fixed.
+5. On success, persist and add to history. If the new configuration cannot be written to disk, the saved one is loaded back right away, so what runs is always what a restart would bring back. A failed history entry is reported but does not fail the change.
+6. If going back to the saved configuration fails too (or the firewall did not load at boot), the router is *degraded*: the UI shows the reason and a button that loads every part of the saved configuration again.
+
+Generated files live under `/run` and are rebuilt from `config.json` at every boot, before any interface comes up. If the ruleset fails to load at boot, a lockdown ruleset (LAN can reach the UI, nothing else passes) is loaded instead.
+
+## Forwarding path
+
+- One nftables table, `inet gatenova`. Rules are evaluated per ingress interface, first match wins; the default is drop. Every user rule, port forward, WAN guard, and default-drop policy maintains native packet and byte hit counters (`/v1/firewall/stats`, reset in place without dropping connections via `/v1/firewall/stats/reset`), and rules with logging enabled stream kernel matches to `/v1/firewall/log`.
+- A flowtable offloads established TCP/UDP flows on the physical NICs; the kernel discovers paths through bridges, VLANs and PPPoE.
+- IPv4 NAT is masquerade on WAN interfaces. Port forwards are DNAT plus an automatic filter rule; NAT loopback is optional per forward.
+- PPPoE: MSS clamping on the PPP interface; RPS spreads receive work over all CPUs because most NICs cannot hash PPPoE frames into multiple queues.
+- WAN guard: before port forwards and user rules, new connections arriving on a WAN are dropped when their source is a local network (spoofed), a reserved range (0/8, 127/8, multicast, 240/4, IPv6 loopback, mapped and multicast), or — unless the line allows it — a private, shared (100.64/10), or link-local range or IPv6 ULA. The networks the WANs themselves are on are exempt; the agent keeps them in the `wan_nets4`/`wan_nets6` sets as addresses change. Packets with IP options are dropped too, except IGMP.
+
+## Multi-WAN
+
+Each WAN *n* has routing table `100+n` and firewall mark *n*:
+
+```
+50     lookup main suppress_prefixlength 0    connected routes win
+100+n  fwmark n lookup 100+n                  per-WAN tables
+40000  lookup <best healthy WAN>              the router's own traffic
+```
+
+Each priority holds exactly one rule: the agent clears a priority before writing it, so rules left by an earlier run never decide the route.
+
+New outbound connections from a LAN get a connection mark from the `wan_pick` map (`numgen random mod 100`). Failover gives all 100 buckets to the healthiest highest-priority line; balance splits them by weight. Connections keep their mark, so replies — including for port forwards arriving on a secondary WAN — leave through the line they came in on. Health checks ping each WAN's monitor hosts with that WAN's mark; when a line goes down or up only the map is rewritten, existing connections are untouched. IPv6 uses the highest-priority WAN with IPv6 enabled.
+
+## Disk layout
+
+| Partition | Content |
+|---|---|
+| ESP (512 MB) | systemd-boot and one unified kernel image per system version |
+| root A / root B (1.5 GB each) | read-only erofs system images, labeled `gatenova_<version>` |
+| gn-persist | ext4, created on first boot from the free space; holds `/var/lib/gatenova` and `/var/lib/gatenova-api` |
+
+The disk image carries only the ESP and slot A, sized to its contents. On first boot `systemd-repart` grows slot A to 1.5 GB, adds slot B (empty, labeled `_empty`) and the settings partition (`/usr/lib/repart.d`); the installer writes the same layout.
+
+The installation ISO (`image/iso/mkiso.sh`) holds slot A's image as a file, `gatenova/root.erofs`, and the ESP's files, `gatenova/esp/`. Its El Torito UEFI FAT image (`GNBOOT`) runs `systemd-boot` with two entries: `install.conf` (default, passing `gatenova.live gatenova.installer` to open the guided disk installer) and `live.conf` (`gatenova.live` only, to try GateNova directly in RAM). Both the installed UKI and ISO entries pass `systemd.show_status=true` so `[ OK ]` boot progress is visible on screen and serial. The initrd mounts the disc and system file (`rd.systemd.mount-extra`, attaching a loop device) as root by filesystem UUID. Running live, `systemd-repart` is skipped and settings stay in RAM; the guided installer builds the ESP from the files and copies the system file into slot A. A legacy BIOS boot entry only prints how to switch to UEFI. The initrd holds only what finds and mounts the system: mkosi's default modules and the disk controllers; every other driver loads from the system.
+
+`/var` is a RAM disk; an uploaded update file waits in `/var/lib/gatenova/update` on the settings partition. Each version has its own unified kernel image, `/EFI/Linux/gatenova_<version>.efi`, which names its root partition by label, so a fallback boot also falls back to the matching system. `systemd-sysupdate` (from Debian's `systemd-container`) downloads new versions from the release's `SHA256SUMS`, writes the root image into the empty or older slot, and installs the matching kernel image with boot counting. A new version counts as good once the agent and the web interface are running (`gatenova-boot-check.service`); after three starts that do not get there, systemd-boot goes back to the previous version.
+
+An uploaded `gatenova-<version>.update` is a tar of the same two files with their own `SHA256SUMS` and signature. The agent unpacks it as it arrives (only those four names), checks the signature against the image's release key with `gpg`, the checksums, and that the version is newer, then runs `systemd-sysupdate` with definitions that read the uploaded directory instead of the URL. A mirror is set by copies of the image's definitions in `/run/sysupdate.d` with another URL.
+
+## Security defaults
+
+- No inbound access from WAN; the web UI is only reachable from allowed LANs and always from the first LAN (anti-lockout). Spoofed, reserved and private sources are dropped on WANs (see the WAN guard).
+- No default password. The first-run password can be set exactly once; later changes need the current password.
+- PBKDF2-SHA256 (600k iterations). Lockout after 5 failures per client (IPv6 clients grouped by /64), a router-wide pause after 30 failures a minute, and at most two password checks running at once so sign-in floods cannot starve the CPU. Sessions end on password change or console reset.
+- DNS rebinding protection for the web UI: requests must address the router by IP, by its own name, or by a SAN on an installed custom/ACME TLS certificate.
+- The API relays only an allow-list of agent endpoints, and only canonical, unescaped paths.
+- `SameSite=Strict`, HTTP-only, Secure cookies; a custom request header on every change; strict CSP; no third-party assets.
+- DNS rebinding protection in dnsmasq; LLMNR and mDNS off.
+- Append-only audit log (`/var/lib/gatenova-api/audit.jsonl`) with no delete API; admin actions—including clearing operational log views (`/v1/events/clear`, `/v1/firewall/log/clear`), resetting firewall counters (`/v1/firewall/stats/reset`), and clearing failed service alerts (`/v1/system/reset-failed`)—are recorded.
+- Encrypted DNS runs as its own unprivileged service (`novad dns-proxy`, a dynamic user with no capabilities) on 127.0.0.1:5053 behind dnsmasq. Its settings reach it as a systemd credential, since a DNS over HTTPS address may contain a private path. It only answers unencrypted through the ISP's servers if the settings allow it.
+- SSH is optional and off by default. novad ssh (root) serves only the console menu, to admin accounts; every sign-in (password, two-step code or public key) is decided by the web interface's process over a private socket, so lockouts and alerts are shared. No commands, file transfer or forwarding.

@@ -1,0 +1,12 @@
+[Unit]
+Description=GateNova test peers
+After=systemd-udev-settle.service
+Wants=systemd-udev-settle.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/gn-world
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,3 @@
+#!/bin/sh
+# dnsmasq dhcp-script: add|old|del <mac> <ip> [hostname]
+exec /usr/bin/novad hook dhcp "$@" >/dev/null 2>&1

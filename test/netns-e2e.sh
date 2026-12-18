@@ -1,0 +1,398 @@
+#!/bin/bash
+# End-to-end test of the real agent in Linux network namespaces.
+#
+#   isp1 (11.0.0.1)    ──eth0─┐
+#                             router ──eth2── client (192.168.1.50)
+#   isp2 (100.64.0.1)  ──eth1─┘        └─ VLAN 30 ── guest (10.30.0.50)
+#
+# Both ISPs host the same "internet" server 198.51.100.10:80, which answers
+# with its ISP name and the source address it sees. The agent runs for real
+# inside the router namespace (nft, ip rule, health checks); interface
+# addresses are set by this script in place of systemd-networkd. ISP one
+# uses a public-looking range because miniupnpd refuses to map ports on a
+# reserved address; nothing leaves the namespaces.
+#
+# Usage: sudo test/netns-e2e.sh [path/to/novad]      (needs root, nft, ip, ping, conntrack, curl, python3; miniupnpd and upnpc for the UPnP checks)
+set -euo pipefail
+
+NOVAD="${1:-./build/novad}"
+NOVAD="$(readlink -f "$NOVAD")"
+PASS=0 FAIL=0
+R="gn-router" I1="gn-isp1" I2="gn-isp2" C="gn-client" G="gn-guest"
+AGENT_PID=""
+WORK="$(mktemp -d)"
+
+ok()   { echo "  ✓ $*"; PASS=$((PASS + 1)); }
+bad()  { echo "  ✗ $*"; FAIL=$((FAIL + 1)); }
+nx()   { ip netns exec "$@"; }
+check() { local name="$1"; shift; if eval "$1"; then ok "$name"; else bad "$name"; fi; }
+
+cleanup() {
+    [ -n "$AGENT_PID" ] && kill "$AGENT_PID" 2>/dev/null || true
+    pkill -f "gn-e2e-server" 2>/dev/null || true
+    pkill -f "gn-e2e-dns" 2>/dev/null || true
+    pkill -f "gn-e2e-ssh" 2>/dev/null || true
+    pkill -f "novad dns-proxy" 2>/dev/null || true
+    pkill -x miniupnpd 2>/dev/null || true
+    pkill -f "files.py 192.168.1.50" 2>/dev/null || true
+    for ns in $R $I1 $I2 $C $G; do ip netns del "$ns" 2>/dev/null || true; done
+    rm -rf "$WORK" /var/lib/gatenova /run/gatenova
+}
+trap cleanup EXIT
+cleanup 2>/dev/null || true
+WORK="$(mktemp -d)"
+
+[ "$(id -u)" = 0 ] || { echo "needs root"; exit 1; }
+[ -x "$NOVAD" ] || { echo "novad not found at $NOVAD (run make novad)"; exit 1; }
+
+echo "Setting up namespaces..."
+for ns in $R $I1 $I2 $C $G; do ip netns add "$ns"; nx "$ns" ip link set lo up; done
+ip link add eth0 netns $R type veth peer name up0 netns $I1
+ip link add eth1 netns $R type veth peer name up0 netns $I2
+ip link add eth2 netns $R type veth peer name lan0 netns $C
+nx $R ip addr add 11.0.0.2/24 dev eth0
+nx $R ip addr add 100.64.0.2/24 dev eth1
+nx $R ip addr add 192.168.1.1/24 dev eth2
+for d in eth0 eth1 eth2; do nx $R ip link set "$d" up; done
+# What networkd would install from RouteTable=/Table= in the generated units:
+nx $R ip route add default via 11.0.0.1 dev eth0 table 101
+nx $R ip route add default via 100.64.0.1 dev eth1 table 102
+
+for spec in "$I1 11.0.0.1/24 isp1" "$I2 100.64.0.1/24 isp2"; do
+    set -- $spec
+    nx "$1" ip addr add "$2" dev up0
+    nx "$1" ip link set up0 up
+    nx "$1" ip addr add 198.51.100.10/32 dev lo
+done
+nx $C ip addr add 192.168.1.50/24 dev lan0
+nx $C ip link set lan0 up
+nx $C ip route add default via 192.168.1.1
+# Guest network: VLAN 30 on the same cable. The client end of the VLAN is
+# moved into its own namespace so guest and LAN hosts are separate machines.
+if nx $R ip link add link eth2 name vl-guest type vlan id 30 2>/dev/null; then
+    nx $C ip link add link lan0 name g30 type vlan id 30
+    nx $C ip link set g30 netns $G
+else
+    # Kernel without 802.1Q: a plain link with the same name stands in, so
+    # the firewall sees exactly the interface networkd would create.
+    echo "  (no 802.1Q in this kernel; a plain link named vl-guest stands in for VLAN 30)"
+    ip link add vl-guest netns $R type veth peer name g30 netns $G
+fi
+nx $R ip addr add 10.30.0.1/24 dev vl-guest
+nx $R ip link set vl-guest up
+nx $G ip addr add 10.30.0.50/24 dev g30
+nx $G ip link set g30 up
+nx $G ip route add default via 10.30.0.1
+
+cat > "$WORK/server.py" <<'EOF'
+# gn-e2e-server: answers "<name> <peer-ip>"
+import http.server, sys
+name = sys.argv[1]
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = f"{name} {self.client_address[0]}\n".encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def log_message(self, *a): pass
+http.server.ThreadingHTTPServer((sys.argv[2], 80), H).serve_forever()
+EOF
+nx $I1 python3 -I "$WORK/server.py" isp1 198.51.100.10 gn-e2e-server &
+nx $I2 python3 -I "$WORK/server.py" isp2 198.51.100.10 gn-e2e-server &
+nx $C  python3 -I "$WORK/server.py" client 0.0.0.0 gn-e2e-server &
+nx $G  python3 -I "$WORK/server.py" guest 0.0.0.0 gn-e2e-server &
+for _ in $(seq 100); do
+    n=0
+    for ns in $I1 $I2 $C $G; do nx "$ns" ss -ltnH 'sport = :80' | grep -q . && n=$((n + 1)); done
+    [ "$n" = 4 ] && break
+    sleep 0.1
+done
+
+mkdir -p /var/lib/gatenova
+cat > /var/lib/gatenova/config.json <<'EOF'
+{
+  "schema": 1,
+  "system": { "hostname": "e2e", "domain": "lan", "timezone": "UTC", "flow_offload": false },
+  "wans": [
+    { "id": "wan1", "name": "ISP one", "device": "eth0", "type": "static", "enabled": true,
+      "static": { "address": "11.0.0.2/24", "gateway": "11.0.0.1", "dns": [] },
+      "ipv6": { "enabled": false }, "priority": 1, "weight": 1, "monitor": ["198.51.100.10"], "qos": { "enabled": false } },
+    { "id": "wan2", "name": "ISP two", "device": "eth1", "type": "static", "enabled": true,
+      "static": { "address": "100.64.0.2/24", "gateway": "100.64.0.1", "dns": [] },
+      "ipv6": { "enabled": false }, "priority": 2, "weight": 1, "monitor": ["198.51.100.10"], "qos": { "enabled": false } }
+  ],
+  "multiwan": { "mode": "balance", "interval_sec": 1, "fail_count": 2 },
+  "lans": [ { "id": "lan", "name": "LAN", "role": "trusted", "devices": ["eth2"], "address": "192.168.1.1/24",
+    "dhcp": { "enabled": true, "start": "192.168.1.100", "end": "192.168.1.200", "lease_hours": 12, "static_leases": [] },
+    "ipv6": { "enabled": false } },
+    { "id": "guest", "name": "Guest", "role": "guest", "devices": [], "vlan": 30, "parent": "eth2", "address": "10.30.0.1/24",
+    "dhcp": { "enabled": true, "start": "10.30.0.100", "end": "10.30.0.200", "lease_hours": 4, "static_leases": [] },
+    "ipv6": { "enabled": false } } ],
+  "dns": { "upstream": "auto", "servers": [], "hosts": [] },
+  "firewall": { "aliases": [], "rules": [] },
+  "port_forwards": [
+    { "id": "pf-web", "name": "Web", "enabled": true, "wan": "any", "protocol": "tcp", "external_port": "8080",
+      "internal_ip": "192.168.1.50", "internal_port": "80", "source": "any", "reflection": true } ],
+  "management": { "https_port": 443, "allow_lans": ["lan"], "confirm_seconds": 60 },
+  "upnp": { "enabled": true, "wan": "wan1", "lans": ["lan"] }
+}
+EOF
+
+mkdir -p "$WORK/bin"
+cat > "$WORK/bin/systemctl" <<'EOF'
+#!/bin/sh
+# The namespace test runs services directly inside the router netns;
+# GateNova's systemd units are not installed on the host.
+for arg in "$@"; do
+    case "$arg" in
+        gatenova-*.service) exit 0 ;;
+    esac
+done
+exec /usr/bin/systemctl "$@"
+EOF
+chmod +x "$WORK/bin/systemctl"
+
+echo "Starting agent..."
+ip netns exec $R env PATH="$WORK/bin:$PATH" "$NOVAD" agent --socket /run/gatenova/agent.sock > "$WORK/agent.log" 2>&1 &
+AGENT_PID=$!
+for _ in $(seq 50); do [ -S /run/gatenova/agent.sock ] && break; sleep 0.1; done
+sleep 3 # a few health checks
+
+api() { curl -s --unix-socket /run/gatenova/agent.sock "http://agent$1"; }
+fetch() { nx "$1" curl -s -m 2 "$2" 2>/dev/null || true; }
+wan_state() { api /v1/status | python3 -c 'import json,sys; print(json.load(sys.stdin)["wans"][int(sys.argv[1])]["state"])' "$1"; }
+first_word() { nx "$1" curl -s -m 2 "$2" 2>/dev/null | cut -d" " -f1; }
+curl_code() { nx "$1" curl -s -m 2 -o /dev/null "$2"; echo $?; }
+
+echo "Firewall and routing"
+check "ruleset loaded" 'nx $R nft list table inet gatenova >/dev/null'
+# The agent installs the rules shortly after it starts; a slow machine may
+# need a few seconds more than the sleep above.
+eventually() { for _ in $(seq 20); do eval "$1" && return 0; sleep 0.5; done; return 1; }
+check "policy rules installed" 'eventually "nx \$R ip -4 rule | grep -q \"fwmark 0x2/0xff lookup 102\""'
+check "both WANs healthy" '[ "$(wan_state 0)" = up ] && [ "$(wan_state 1)" = up ]'
+
+echo "Outbound NAT and load balancing"
+seen=""
+for _ in $(seq 24); do seen+="$(fetch $C http://198.51.100.10/)"$'\n'; done
+check "LAN reaches the internet" 'grep -q isp <<<"$seen"'
+check "source NAT to WAN address" 'grep -Eq "isp1 11.0.0.2|isp2 100.64.0.2" <<<"$seen" && ! grep -q 192.168.1.50 <<<"$seen"'
+check "connections use both lines" 'grep -q isp1 <<<"$seen" && grep -q isp2 <<<"$seen"'
+
+echo "Per-device usage"
+sleep 11 # one accounting round (every 10 s)
+usage_of() { api /v1/devices | python3 -c 'import json,sys; d=[x for x in json.load(sys.stdin) if x["ip"]==sys.argv[1]]; print(d[0]["today"]["rx"] if d else 0)' "$1"; }
+check "client's internet traffic counted" '[ "$(usage_of 192.168.1.50)" -gt 0 ]'
+state_of() { api /v1/devices | python3 -c 'import json,sys; d=[x for x in json.load(sys.stdin) if x["ip"]==sys.argv[1]]; print(d[0]["state"] if d else "missing")' "$1"; }
+check "client listed as active (neighbor table)" '[ "$(state_of 192.168.1.50)" = active ]'
+
+echo "Inbound"
+check "port forward via WAN 1" '[ "$(first_word $I1 http://11.0.0.2:8080/)" = client ]'
+check "port forward via WAN 2 (reply leaves by WAN 2)" '[ "$(first_word $I2 http://100.64.0.2:8080/)" = client ]'
+nx $I1 ip route add 192.168.1.0/24 via 11.0.0.2
+check "WAN cannot reach LAN hosts directly" '[ "$(curl_code $I1 http://192.168.1.50/)" = 28 ]'
+check "WAN cannot reach the web UI port (dropped)" '[ "$(curl_code $I1 http://11.0.0.2:443/)" = 28 ]'
+check "LAN reaches the web UI port (refused: allowed, nothing listening)" '[ "$(curl_code $C http://192.168.1.1:443/)" = 7 ]'
+check "NAT loopback from LAN" '[ "$(first_word $C http://11.0.0.2:8080/)" = client ]'
+# WAN guard: new connections with an impossible source never reach a
+# port forward. ISP 1 sends from a private address that is not on WAN 1's
+# own network, and with one of the LAN's addresses (spoofed). WAN 2's
+# own network (100.64.0.0/24, shared address space) passes: see above.
+nx $I1 ip addr add 10.99.0.1/32 dev up0
+nx $I1 ip addr add 192.168.1.77/32 dev up0
+check "private source from the internet dropped" '[ "$(nx $I1 curl -s -m 2 -o /dev/null --interface 10.99.0.1 http://11.0.0.2:8080/; echo $?)" = 28 ]'
+nx $I1 curl -s -m 2 -o /dev/null --interface 192.168.1.77 http://11.0.0.2:8080/ || true
+check "spoofed LAN source from the internet dropped" 'nx $R nft list chain inet gatenova wan_guard | grep "spoofed" | grep -Eq "packets [1-9]"'
+check "WAN 2 network kept in the exempt set" 'nx $R nft list set inet gatenova wan_nets4 | grep -q "100.64.0.0/24"'
+nx $I1 ip addr del 10.99.0.1/32 dev up0
+nx $I1 ip addr del 192.168.1.77/32 dev up0
+
+echo "UPnP"
+if command -v miniupnpd >/dev/null && command -v upnpc >/dev/null; then
+    mkdir -p "$WORK/www" && echo upnp-ok > "$WORK/www/upnp-ok"
+    # A file server that skips http.server's reverse DNS lookup on bind
+    # (there is no DNS in the namespaces, and the lookup stalls).
+    cat > "$WORK/files.py" <<'EOF2'
+import functools, http.server, socketserver, sys
+class S(http.server.ThreadingHTTPServer):
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "e2e", self.server_address[1]
+h = functools.partial(http.server.SimpleHTTPRequestHandler, directory=sys.argv[3])
+h.log_message = lambda *a: None
+S((sys.argv[1], int(sys.argv[2])), h).serve_forever()
+EOF2
+    nx $C python3 -I "$WORK/files.py" 192.168.1.50 8081 "$WORK/www" >/dev/null 2>&1 &
+    nx $R miniupnpd -d -f /run/gatenova/miniupnpd.conf > "$WORK/upnp.log" 2>&1 &
+    for _ in $(seq 100); do
+        nx $R ss -ltnH 'sport = :5000' | grep -q . && nx $C ss -ltnH 'sport = :8081' | grep -q . && break
+        sleep 0.1
+    done
+    check "table survives firewall reloads" 'nx $R nft list table inet gatenova_upnp >/dev/null'
+    nx $C timeout 10 upnpc -u http://192.168.1.1:5000/rootDesc.xml -e e2e -a 192.168.1.50 8081 9100 TCP >/dev/null 2>&1 || true
+    check "device opens a port with UPnP" '[ "$(fetch $I1 http://11.0.0.2:9100/upnp-ok)" = upnp-ok ]'
+    check "mapping listed by the agent" 'api /v1/upnp | grep -q "\"external_port\":9100"'
+    check "mapping shown in Internet Exposure" 'api /v1/exposure | grep -q "UPnP: e2e"'
+    check "low ports refused (secure rules)" '! nx $C timeout 10 upnpc -u http://192.168.1.1:5000/rootDesc.xml -a 192.168.1.50 80 9180 TCP 2>&1 | grep -q "is redirected to internal"'
+    check "guest network cannot use UPnP" '! nx $G timeout 6 upnpc -u http://10.30.0.1:5000/rootDesc.xml -a 10.30.0.50 8081 9200 TCP 2>&1 | grep -q "is redirected to internal"'
+else
+    echo "  (miniupnpd or upnpc not installed; skipped)"
+fi
+
+echo "Guest network (VLAN 30)"
+check "guest reaches the internet" 'grep -q isp <<<"$(fetch $G http://198.51.100.10/)"'
+check "guest cannot reach LAN hosts" '[ "$(curl_code $G http://192.168.1.50/)" = 28 ]'
+check "LAN cannot reach guest hosts" '[ "$(curl_code $C http://10.30.0.50/)" = 28 ]'
+check "guest cannot reach router services (dropped)" '[ "$(curl_code $G http://10.30.0.1:22/)" = 28 ]'
+check "guest cannot reach the web UI port" '[ "$(curl_code $G http://10.30.0.1:443/)" = 28 ]'
+check "LAN reaches router services (refused: allowed, nothing listening)" '[ "$(curl_code $C http://192.168.1.1:22/)" = 7 ]'
+
+echo "Encrypted DNS"
+# Each ISP hosts a DNS over TLS and HTTPS server at 198.51.100.53 whose
+# answer tells which ISP and which protocol carried the question. The
+# forwarder runs in the router's namespace like any router traffic.
+(cd "$WORK" && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ca.key -out ca.pem -days 1 -subj /CN=gn-e2e-ca \
+  && openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout srv.key -out srv.csr -subj /CN=dns.e2e.test \
+  && printf 'subjectAltName=DNS:dns.e2e.test,IP:198.51.100.53\nextendedKeyUsage=serverAuth\n' > ext \
+  && openssl x509 -req -in srv.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out srv.pem -days 1 -extfile ext) >/dev/null 2>&1
+cat > "$WORK/dnssrv.py" <<'PY'
+# gn-e2e-dns: answers every A question with one address per protocol
+import http.server, socket, ssl, struct, sys, threading
+dot_ip, doh_ip, d = sys.argv[1], sys.argv[2], sys.argv[3] # argv[4]: gn-e2e-dns, for cleanup
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain(d + "/srv.pem", d + "/srv.key")
+def answer(q, ip):
+    i = 12
+    while q[i]: i += q[i] + 1
+    r = bytearray(q[:i + 5]); r[2] |= 0x80; r[3] = 0x80
+    r[6:12] = b"\x00\x01\x00\x00\x00\x00"
+    return bytes(r) + b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04" + socket.inet_aton(ip)
+def recvn(c, n):
+    b = b""
+    while len(b) < n:
+        x = c.recv(n - len(b))
+        if not x: raise EOFError
+        b += x
+    return b
+def conn(c):
+    try:
+        c = ctx.wrap_socket(c, server_side=True)
+        while True:
+            q = recvn(c, struct.unpack("!H", recvn(c, 2))[0]); r = answer(q, dot_ip)
+            c.sendall(struct.pack("!H", len(r)) + r)
+    except Exception: pass
+    finally: c.close()
+def dot():
+    s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("198.51.100.53", 853)); s.listen()
+    while True: threading.Thread(target=conn, args=(s.accept()[0],), daemon=True).start()
+class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def do_POST(self):
+        r = answer(self.rfile.read(int(self.headers["Content-Length"])), doh_ip)
+        self.send_response(200); self.send_header("Content-Type", "application/dns-message")
+        self.send_header("Content-Length", str(len(r))); self.end_headers(); self.wfile.write(r)
+    def log_message(self, *a): pass
+threading.Thread(target=dot, daemon=True).start()
+srv = http.server.ThreadingHTTPServer(("198.51.100.53", 443), H)
+srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+srv.serve_forever()
+PY
+cat > "$WORK/ask.py" <<'PY'
+# ask PORT NAME: prints the first A record, or rcode N
+import random, socket, struct, sys
+q = struct.pack("!HHHHHH", random.randrange(65536), 0x0100, 1, 0, 0, 0)
+q += b"".join(bytes([len(l)]) + l.encode() for l in sys.argv[2].split(".")) + b"\x00\x00\x01\x00\x01"
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(9)
+s.sendto(q, ("127.0.0.1", int(sys.argv[1])))
+try: r = s.recv(4096)
+except OSError: print("timeout"); sys.exit()
+print(f"rcode {r[3] & 15}" if r[3] & 15 else socket.inet_ntoa(r[-4:]))
+PY
+for spec in "$I1 203.0.113.1 203.0.113.11" "$I2 203.0.113.2 203.0.113.12"; do
+    set -- $spec
+    nx "$1" ip addr add 198.51.100.53/32 dev lo
+    nx "$1" python3 -I "$WORK/dnssrv.py" "$2" "$3" "$WORK" gn-e2e-dns &
+done
+proxy_conf() { # file listen-port proto port path
+    printf '{"listen":"127.0.0.1:%s","servers":[{"proto":"%s","host":"dns.e2e.test","addr":"198.51.100.53","port":%s,"path":"%s"}]}\n' "$2" "$3" "$4" "$5" > "$WORK/$1"
+}
+proxy_conf dot.json 5053 dot 853 ""
+proxy_conf doh.json 5054 doh 443 /dns-query
+proxy_conf dead.json 5055 dot 8853 ""
+for f in dot doh dead; do
+    nx $R env SSL_CERT_FILE="$WORK/ca.pem" "$NOVAD" dns-proxy -c "$WORK/$f.json" > "$WORK/proxy-$f.log" 2>&1 &
+done
+sleep 1
+ask() { nx $R python3 -I "$WORK/ask.py" "$@"; }
+check "DNS over TLS answers through WAN 1" '[ "$(ask 5053 who.e2e.test)" = 203.0.113.1 ]'
+check "DNS over HTTPS answers through WAN 1" '[ "$(ask 5054 who.e2e.test)" = 203.0.113.11 ]'
+check "no encrypted server, no fallback: SERVFAIL" '[ "$(ask 5055 who.e2e.test)" = "rcode 2" ]'
+check "20 questions at once, all answered" '[ "$(for i in $(seq 20); do ask 5053 n$i.e2e.test & done; wait)" = "$(yes 203.0.113.1 | head -20)" ]'
+
+echo "Failover"
+nx $I1 ip link set up0 down
+sleep 4
+check "agent marks WAN 1 down" '[ "$(wan_state 0)" = down ]'
+seen=""
+for _ in $(seq 10); do seen+="$(fetch $C http://198.51.100.10/)"$'\n'; done
+check "all new connections use WAN 2" '[ "$(grep -c isp2 <<<"$seen")" -eq 10 ]'
+dot2="$(ask 5053 who.e2e.test)" doh2="$(ask 5054 who.e2e.test)"
+check "encrypted DNS follows the router's traffic to WAN 2" '[ "$dot2" = 203.0.113.2 ] && [ "$doh2" = 203.0.113.12 ]'
+if [ "$dot2" != 203.0.113.2 ] || [ "$doh2" != 203.0.113.12 ]; then echo "    got: TLS $dot2, HTTPS $doh2"; tail -n 5 "$WORK"/proxy-*.log; fi
+check "balance map rewritten" 'nx $R nft list map inet gatenova wan_pick | grep -q "0x00000000-0x00000063 : 0x00000002"'
+nx $I1 ip link set up0 up
+sleep 4
+check "WAN 1 comes back" '[ "$(wan_state 0)" = up ]'
+
+echo "Apply through the agent"
+api /v1/state | python3 -c '
+import json,sys
+s=json.load(sys.stdin); c=s["candidate"]
+c["port_forwards"][0]["external_port"]="9090"
+json.dump(c, open(sys.argv[1],"w"))' "$WORK/cand.json"
+curl -s --unix-socket /run/gatenova/agent.sock -X PUT --data-binary @"$WORK/cand.json" http://agent/v1/candidate > /dev/null
+res="$(curl -s --unix-socket /run/gatenova/agent.sock -X POST http://agent/v1/apply)"
+check "port forward change applied without confirmation" 'grep -q "\"reloaded\":\[\"firewall\"" <<<"$res" && ! grep -q confirm <<<"$res"'
+check "new port works" '[ "$(first_word $I2 http://100.64.0.2:9090/)" = client ]'
+check "old port closed" '[ "$(curl_code $I2 http://100.64.0.2:8080/)" = 28 ]'
+
+echo "SSH management port"
+api /v1/state | python3 -c '
+import json,sys
+s=json.load(sys.stdin); c=s["candidate"]
+c["management"]["ssh"]={"enabled":True,"port":2222,"keys_only":False}
+json.dump(c, open(sys.argv[1],"w"))' "$WORK/cand-ssh.json"
+curl -s --unix-socket /run/gatenova/agent.sock -X PUT --data-binary @"$WORK/cand-ssh.json" http://agent/v1/candidate > /dev/null
+res="$(curl -s --unix-socket /run/gatenova/agent.sock -X POST http://agent/v1/apply)"
+grep -q confirm <<<"$res" && curl -s --unix-socket /run/gatenova/agent.sock -X POST http://agent/v1/confirm > /dev/null
+cat > "$WORK/sshbanner.py" <<'PY'
+# gn-e2e-ssh: answers with a banner on TCP 2222 so namespace tests verify nftables
+import socket, sys, threading
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("0.0.0.0", 2222)); s.listen()
+while True:
+    c, _ = s.accept()
+    try: c.sendall(b"SSH-2.0-test\n")
+    except OSError: pass
+    finally: c.close()
+PY
+nx $R python3 -I "$WORK/sshbanner.py" gn-e2e-ssh &
+for _ in $(seq 50); do nx $R ss -ltnH 'sport = :2222' | grep -q . && break; sleep 0.1; done
+check "SSH firewall rule installed" 'nx $R nft list chain inet gatenova input | grep -F "tcp dport 2222 accept comment \"SSH\"" >/dev/null'
+check "allowed LAN reaches the SSH port" '[ "$(nx $C python3 -c '\''import socket; s=socket.create_connection(("192.168.1.1",2222),2); print(s.recv(32).decode().strip())'\'' 2>/dev/null)" = "SSH-2.0-test" ]'
+check "guest network cannot reach the SSH port" '[ "$(curl_code $G http://10.30.0.1:2222/)" = 28 ]'
+check "WAN cannot reach the SSH port" '[ "$(curl_code $I1 http://11.0.0.2:2222/)" = 28 ]'
+api /v1/state | python3 -c '
+import json,sys
+s=json.load(sys.stdin); c=s["candidate"]
+c["management"]["ssh"]["enabled"]=False
+json.dump(c, open(sys.argv[1],"w"))' "$WORK/cand-ssh-off.json"
+curl -s --unix-socket /run/gatenova/agent.sock -X PUT --data-binary @"$WORK/cand-ssh-off.json" http://agent/v1/candidate > /dev/null
+res="$(curl -s --unix-socket /run/gatenova/agent.sock -X POST http://agent/v1/apply)"
+grep -q confirm <<<"$res" && curl -s --unix-socket /run/gatenova/agent.sock -X POST http://agent/v1/confirm > /dev/null
+check "disabling SSH removes its firewall rule" '! nx $R nft list chain inet gatenova input | grep -F "comment \"SSH\"" >/dev/null'
+
+echo ""
+echo "$PASS passed, $FAIL failed"
+if [ "$FAIL" -gt 0 ]; then
+    echo "--- agent log ---"; tail -n 30 "$WORK/agent.log"
+    exit 1
+fi

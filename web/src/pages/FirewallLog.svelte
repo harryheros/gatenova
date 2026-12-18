@@ -1,0 +1,216 @@
+<script lang="ts">
+  import { labels } from '../lib/labels'
+  import { get, post } from '../lib/api'
+  import { clock } from '../lib/format'
+  import { app, toast, ask, readOnly, saveCandidate, uid } from '../lib/store.svelte'
+  import type { LogEntry } from '../lib/types'
+  import Icon from '../components/Icon.svelte'
+
+  let rows = $state<LogEntry[]>([])
+  let loading = $state(true)
+  let live = $state(true)
+  let clearing = $state(false)
+  let q = $state('')
+  let proto = $state<'all' | 'TCP' | 'UDP' | 'ICMP'>('all')
+
+  async function load(silent = false) {
+    if (!silent) loading = true
+    try { rows = await get<LogEntry[]>('/v1/firewall/log') }
+    catch (e) { if (!silent) toast('err', (e as Error).message) }
+    finally { loading = false }
+  }
+  $effect(() => {
+    load()
+    const t = setInterval(() => { if (live && !document.hidden) load(true) }, 3000)
+    return () => clearInterval(t)
+  })
+
+  // Log lines carry the rule id; show the rule's description instead.
+  const names = $derived(new Map((app.rs?.running.firewall.rules ?? []).map(r => [r.id, r.description])))
+  const ruleName = (id: string) => names.get(id) || (names.has(id) ? 'Untitled rule' : id)
+
+  const shown = $derived.by(() => {
+    const t = q.trim().toLowerCase()
+    return rows.filter(r => {
+      const rp = r.proto.toUpperCase()
+      if (proto !== 'all' && !(proto === 'ICMP' ? rp.startsWith('ICMP') : rp === proto)) return false
+      if (!t) return true
+      return [r.src, r.dst, r.sport, r.dport, r.in, r.out, r.proto, r.rule, ruleName(r.rule)]
+        .some(v => v?.toLowerCase().includes(t))
+    })
+  })
+
+  const topSrc = $derived.by(() => {
+    const m = new Map<string, number>()
+    for (const r of rows) if (r.src) m.set(r.src, (m.get(r.src) ?? 0) + 1)
+    let best = '', n = 0
+    for (const [k, v] of m) if (v > n) { best = k; n = v }
+    return { ip: best, n }
+  })
+  const topPort = $derived.by(() => {
+    const m = new Map<string, number>()
+    for (const r of rows) if (r.dport) m.set(r.dport, (m.get(r.dport) ?? 0) + 1)
+    let best = '', n = 0
+    for (const [k, v] of m) if (v > n) { best = k; n = v }
+    return { port: best, n }
+  })
+  const protoCounts = $derived.by(() => {
+    let tcp = 0, udp = 0, other = 0
+    for (const r of rows) {
+      const p = r.proto.toUpperCase()
+      if (p === 'TCP') tcp++
+      else if (p === 'UDP') udp++
+      else other++
+    }
+    return { tcp, udp, other }
+  })
+
+  function matchIface(inDev: string): { id: string; label: string } {
+    const st = app.status
+    const c = app.rs!.candidate
+    const wan = st?.wans.find(w => w.ifname === inDev)
+    if (wan) return { id: wan.id, label: wan.name }
+    const lan = st?.lans.find(l => l.ifname === inDev)
+    if (lan) return { id: lan.id, label: lan.name }
+    const firstWan = c.wans.find(w => w.enabled) ?? c.wans[0]
+    return firstWan ? { id: firstWan.id, label: firstWan.name } : { id: c.lans[0]?.id ?? 'lan', label: c.lans[0]?.name ?? 'LAN' }
+  }
+
+  async function blockIP(r: LogEntry) {
+    if (!r.src || readOnly()) return
+    const ifc = matchIface(r.in)
+    const family: 'ipv4' | 'ipv6' = r.src.includes(':') ? 'ipv6' : 'ipv4'
+    const ok = await ask(
+      'Block source IP',
+      `Queue a firewall block rule for ${r.src} on ${ifc.label}? It will appear in Pending changes so you can review and apply it safely.`,
+      'Queue block rule',
+      true,
+    )
+    if (!ok) return
+    const errs = await saveCandidate(c => {
+      c.firewall.rules.unshift({
+        id: uid('r'),
+        interface: ifc.id,
+        enabled: true,
+        action: 'block',
+        family,
+        protocol: 'any',
+        source: r.src,
+        destination: 'any',
+        dest_port: '',
+        log: true,
+        description: `Blocked ${r.src} from firewall log`,
+      })
+    }, `Queued block rule for ${r.src}. Apply when ready.`)
+    if (errs.length) toast('err', errs[0].message)
+  }
+
+  async function clearLog() {
+    const ok = await ask(
+      'Clear firewall log view',
+      'Hide existing entries from this operational log view? Kernel logs remain preserved in the system journal, and clearing this view is recorded in the audit log.',
+      'Clear view',
+      false,
+    )
+    if (!ok) return
+    clearing = true
+    try {
+      await post('/v1/firewall/log/clear')
+      await load()
+      toast('ok', 'Firewall log view cleared.')
+    } catch (e: any) {
+      toast('err', e?.message ?? 'Could not clear firewall log view.')
+    } finally {
+      clearing = false
+    }
+  }
+</script>
+
+<div class="page">
+  <div class="page-head">
+    <div><h1>Firewall Log</h1><p>Real-time packet matches from firewall rules with logging enabled, newest first.</p></div>
+    <div class="actions">
+      <button type="button" class="btn" class:live-on={live} onclick={() => (live = !live)}>
+        <span class="dot" class:green={live}></span>{live ? 'Live' : 'Paused'}
+      </button>
+      <button type="button" class="btn" disabled={loading} onclick={() => load()}><Icon name="refresh" size={15} />Refresh</button>
+      {#if !readOnly()}
+        <button type="button" class="btn ghost" disabled={clearing || !rows.length} onclick={clearLog}><Icon name="trash" size={15} />{clearing ? 'Clearing…' : 'Clear view'}</button>
+      {/if}
+    </div>
+  </div>
+
+  <section class="card kpi-strip" aria-label="Firewall log summary">
+    <div class="kpi">
+      <span class="kk">Logged Hits</span>
+      <span class="kv">{shown.length}</span>
+      <span class="ks">{shown.length === rows.length ? 'Recent kernel matches' : `Filtered from ${rows.length} entries`}</span>
+    </div>
+    <div class="kpi">
+      <span class="kk">Top Source IP</span>
+      <span class="kv mono">{topSrc.ip || '—'}</span>
+      <span class="ks">{topSrc.n ? `${topSrc.n} ${topSrc.n === 1 ? 'hit' : 'hits'} in view` : 'No traffic logged'}</span>
+    </div>
+    <div class="kpi">
+      <span class="kk">Top Target Port</span>
+      <span class="kv mono">{topPort.port ? ':' + topPort.port : '—'}</span>
+      <span class="ks">{topPort.n ? `${topPort.n} ${topPort.n === 1 ? 'hit' : 'hits'} targeted` : 'No destination port'}</span>
+    </div>
+    <div class="kpi">
+      <span class="kk">Protocol Split</span>
+      <span class="kv">{protoCounts.tcp} TCP · {protoCounts.udp} UDP</span>
+      <span class="ks">{protoCounts.other ? `${protoCounts.other} ICMP / other` : 'TCP & UDP matches'}</span>
+    </div>
+  </section>
+
+  <div class="toolbar">
+    <div class="search">
+      <Icon name="search" size={16} />
+      <input class="input" type="search" placeholder="Filter by IP, port, rule, or interface…" bind:value={q} aria-label="Filter firewall log" />
+    </div>
+    <div class="seg" role="group" aria-label="Filter by protocol">
+      {#each [['all', 'All'], ['TCP', 'TCP'], ['UDP', 'UDP'], ['ICMP', 'ICMP']] as [id, label]}
+        <button type="button" class:on={proto === id} onclick={() => (proto = id as typeof proto)}>{label}</button>
+      {/each}
+    </div>
+  </div>
+
+  <div class="card table-wrap">
+    <table class="t tcards" use:labels>
+      <thead><tr><th>Time</th><th>Rule</th><th>Interface</th><th>Source</th><th>Destination</th><th>Protocol</th>{#if !readOnly()}<th></th>{/if}</tr></thead>
+      <tbody>
+        {#each shown as r}
+          <tr>
+            <td class="muted nowrap">{clock(r.time)}</td>
+            <td><b>{ruleName(r.rule)}</b></td>
+            <td class="mono">{r.in}{r.out ? ' → ' + r.out : ''}</td>
+            <td class="mono">{r.src}{r.sport ? ':' + r.sport : ''}</td>
+            <td class="mono">{r.dst}{r.dport ? ':' + r.dport : ''}</td>
+            <td><span class="badge">{r.proto}</span></td>
+            {#if !readOnly()}
+              <td class="actions">
+                {#if r.src}
+                  <button type="button" class="btn ghost sm block-btn" title={`Block ${r.src}`} onclick={() => blockIP(r)}>Block IP</button>
+                {/if}
+              </td>
+            {/if}
+          </tr>
+        {:else}
+          <tr><td colspan={readOnly() ? 6 : 7} class="empty">{loading ? 'Loading…' : rows.length ? 'No entries match the current filter.' : 'No firewall log entries. Enable "Log matches" on a firewall rule to record traffic.'}</td></tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<style>
+  .actions { flex-wrap: wrap; }
+  .live-on { border-color: var(--green); }
+  .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+  .search { position: relative; flex: 1 1 240px; max-width: 380px; }
+  .search :global(svg) { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--dim); pointer-events: none; }
+  .search .input { padding-left: 34px; }
+  .block-btn { color: var(--red-text); }
+  .block-btn:hover:not(:disabled) { background: var(--red-soft); color: var(--red-text); }
+  @media (max-width: 640px) { .search { max-width: none; flex-basis: 100%; } }
+</style>

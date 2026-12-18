@@ -1,0 +1,14 @@
+[Unit]
+Description=GateNova agent
+After=gatenova-boot.service systemd-networkd.service systemd-resolved.service
+# Wants, not Requires: if the ruleset fails at boot the agent must still
+# start (in lockdown) so the problem can be fixed from the web interface.
+Wants=gatenova-boot.service
+
+[Service]
+ExecStart=/usr/bin/novad agent
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

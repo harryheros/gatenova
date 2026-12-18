@@ -1,0 +1,3 @@
+# Root is read-only. Runtime state lives in RAM; settings live on the
+# gn-persist partition (mounted by gatenova-persist.service).
+tmpfs  /var  tmpfs  mode=0755,nosuid,nodev,size=30%  0 0

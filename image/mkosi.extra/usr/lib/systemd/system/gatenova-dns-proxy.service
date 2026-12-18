@@ -1,0 +1,38 @@
+[Unit]
+Description=GateNova encrypted DNS forwarder
+After=gatenova-agent.service systemd-resolved.service
+# The agent writes this file only while encrypted DNS is chosen.
+ConditionPathExists=/run/gatenova/dns-proxy.json
+
+[Service]
+ExecStart=/usr/bin/novad dns-proxy
+# The settings may hold a private DNS over HTTPS path: the file is
+# root-only and handed to this unprivileged service as a credential.
+LoadCredential=config:/run/gatenova/dns-proxy.json
+DynamicUser=yes
+RuntimeDirectory=gatenova-dns
+RuntimeDirectoryMode=0755
+Restart=always
+RestartSec=2
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+MemoryMax=256M

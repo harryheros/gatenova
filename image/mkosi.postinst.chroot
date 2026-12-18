@@ -1,0 +1,47 @@
+#!/bin/sh
+# Runs inside the image at build time.
+set -eu
+# fstrim.timer: a weekly trim hands freed blocks back to an SSD, and to the
+# host's thin storage when a VM disk has discard on.
+systemctl enable systemd-networkd.service systemd-resolved.service systemd-timesyncd.service \
+    systemd-repart.service gatenova-persist.service gatenova-boot.service \
+    gatenova-agent.service gatenova-api.service gatenova-console@tty1.service \
+    gatenova-console@ttyS0.service gatenova-boot-check.service irqbalance.service fstrim.timer
+systemctl disable getty@tty1.service serial-getty@ttyS0.service 2>/dev/null || true
+systemctl mask systemd-networkd-wait-online.service
+# The packaged UPnP daemon would build its own "filter" table with a
+# dropping forward chain; GateNova runs miniupnpd as gatenova-upnp.service.
+systemctl mask miniupnpd.service
+# Debian maintenance timers that cannot run on a read-only image without
+# dpkg package metadata or LVM ext4 snapshots.
+systemctl mask dpkg-db-backup.timer dpkg-db-backup.service \
+    e2scrub_all.timer e2scrub_all.service e2scrub_reap.service 2>/dev/null || true
+# Writable bits of /etc point into RAM or the settings partition.
+ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+ln -sf /var/lib/gatenova/localtime /etc/localtime
+ln -sf /run/gatenova/ppp/resolv.conf /etc/ppp/resolv.conf
+mkdir -p /efi
+: > /etc/machine-id
+# Kernel modules for hardware a router has no use for: sound, TV tuners and
+# cameras, InfiniBand, industrial sensors and lab data-acquisition cards.
+# Everything that moves packets stays, Wi-Fi and Bluetooth included. A
+# module that a kept one needs stays too (graphics drivers use the HDMI-CEC
+# code under drivers/media); modules.dep lists all of a module's needs.
+for dir in /usr/lib/modules/*/; do
+    (
+        cd "$dir"
+        awk -v drop='^kernel/(sound|drivers/(media|infiniband|iio|comedi))/' '
+            { sub(":$", "", $1); mod[$1] = 1
+              if ($1 !~ drop) for (i = 2; i <= NF; i++) need[$i] = 1 }
+            END { for (m in mod) if (m ~ drop && !(m in need)) print m }' modules.dep |
+            xargs -r rm -f
+        find kernel -type d -empty -delete
+        depmod -a "$(basename "$dir")"
+    )
+done
+# Translations of the tools' messages: the system runs in C.UTF-8.
+find /usr/share/locale -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
+# The boot menu and the console show GateNova and its version.
+if [ -n "${IMAGE_VERSION:-}" ]; then
+    sed -i "s/^PRETTY_NAME=.*/PRETTY_NAME=\"GateNova ${IMAGE_VERSION}\"/" /usr/lib/os-release
+fi

@@ -1,0 +1,22 @@
+# The release ships gatenova-<version>.efi. It is installed under the name
+# of the image's own boot entry, gatenova_<version>.efi, with boot counting.
+[Transfer]
+ProtectVersion=%A
+Verify=yes
+
+[Source]
+Type=url-file
+Path=@GN_UPDATE_URL@
+MatchPattern=gatenova-@v.efi
+
+[Target]
+Type=regular-file
+Path=/EFI/Linux
+PathRelativeTo=boot
+MatchPattern=gatenova_@v+@l-@d.efi \
+             gatenova_@v+@l.efi \
+             gatenova_@v.efi
+Mode=0444
+TriesLeft=3
+TriesDone=0
+InstancesMax=2

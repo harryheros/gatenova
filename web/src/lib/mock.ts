@@ -1,0 +1,618 @@
+// In-browser stand-in for the router, used by the demo build only.
+// It mimics the agent's API closely enough to click through every page.
+import { ifName } from './net'
+import type { Config, Change, RouterState, Status, TrafficPoint, HistoryEntry, EventItem, Device, EncryptedServer } from './types'
+import { presetServers } from './dns'
+
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v))
+
+// Demo keys look real but are random: the demo cannot do X25519.
+function fakeKey(): string {
+  const b = new Uint8Array(32)
+  crypto.getRandomValues(b)
+  return btoa(String.fromCharCode(...b))
+}
+
+const initial: Config = {
+  schema: 1,
+  system: { hostname: 'gatenova', domain: 'lan', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Los_Angeles', flow_offload: true },
+  wans: [
+    { id: 'wan1', name: 'Fiber', device: 'enp1s0', type: 'dhcp', enabled: true, ipv6: { enabled: true, prefix_hint: 56 }, priority: 1, weight: 3, monitor: ['1.1.1.1', '8.8.8.8'], qos: { enabled: true, download_mbps: 940, upload_mbps: 880 } },
+    { id: 'wan2', name: 'Cable', device: 'enp2s0', type: 'pppoe', enabled: true, pppoe: { username: 'user@isp.net', password: 'secret123', service: '', vlan: 0 }, ipv6: { enabled: false, prefix_hint: 56 }, priority: 2, weight: 1, monitor: ['1.1.1.1', '9.9.9.9'], qos: { enabled: false, download_mbps: 0, upload_mbps: 0 } },
+    { id: 'wan3', name: 'LTE backup', device: 'enp5s0', type: 'static', enabled: true, static: { address: '192.0.2.10/24', gateway: '192.0.2.1', dns: [] }, ipv6: { enabled: false, prefix_hint: 56 }, priority: 3, weight: 1, monitor: ['8.8.8.8'], qos: { enabled: false, download_mbps: 0, upload_mbps: 0 } },
+  ],
+  multiwan: { mode: 'failover', interval_sec: 5, fail_count: 3 },
+  lans: [{
+    id: 'lan', name: 'LAN', role: 'trusted', devices: ['enp3s0', 'enp4s0'], address: '192.168.1.1/24',
+    dhcp: { enabled: true, start: '192.168.1.20', end: '192.168.1.250', lease_hours: 12, static_leases: [
+      { mac: '3c:22:fb:14:4a:3c', ip: '192.168.1.10', name: 'nas' },
+      { mac: '3c:22:fb:15:4a:43', ip: '192.168.1.11', name: 'printer' },
+    ], dns: [] },
+    ipv6: { enabled: true, subnet_id: 0 },
+  }, {
+    id: 'guest', name: 'Guest Wi-Fi', role: 'guest', devices: [], vlan: 30, parent: 'enp3s0', address: '192.168.30.1/24',
+    dhcp: { enabled: true, start: '192.168.30.20', end: '192.168.30.250', lease_hours: 4, static_leases: [], dns: [] },
+    ipv6: { enabled: true, subnet_id: 3 },
+  }],
+  dns: { upstream: 'auto', servers: [], encrypted: { provider: 'cloudflare', protocol: 'dot', servers: [], fallback: false }, filter: { enabled: false, malware: true, ads: false, custom_lists: [], blocked_domains: [], allowed_domains: [] }, dnssec: false, hosts: [{ name: 'nas.lan', ip: '192.168.1.10' }] },
+  firewall: {
+    aliases: [
+      { name: 'admins', type: 'hosts', values: ['192.168.1.103', '192.168.1.104'], description: 'Admin laptops' },
+      { name: 'web', type: 'ports', values: ['80', '443', '8080'], description: 'Web ports' },
+    ],
+    rules: [
+      { id: 'r-block-telnet', interface: 'lan', enabled: true, action: 'block', family: 'any', protocol: 'tcp', source: 'any', destination: 'any', dest_port: '23', log: true, description: 'Block outbound Telnet' },
+      { id: 'r-wan-ping', interface: 'wan1', enabled: false, action: 'pass', family: 'ipv4', protocol: 'icmp', source: 'any', destination: 'self', dest_port: '', log: false, description: 'Allow ping from internet' },
+    ],
+  },
+  port_forwards: [
+    { id: 'pf-nas', name: 'NAS HTTPS', enabled: true, wan: 'any', protocol: 'tcp', external_port: '8443', internal_ip: '192.168.1.10', internal_port: '443', source: 'any', reflection: true },
+  ],
+  management: { https_port: 443, allow_lans: ['lan'], confirm_seconds: 60, ssh: { enabled: false, port: 22, keys_only: false } },
+  wireguard: { enabled: true, listen_port: 51820, private_key: fakeKey(), public_key: 'xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=', address: '10.66.0.1/24', role: 'trusted', endpoint: '', peers: [
+    { id: 'p-phone', name: "Alex's phone", enabled: true, kind: 'device', public_key: fakeKey(), preshared_key: fakeKey(), address: '10.66.0.2/32', networks: [], endpoint: '', keepalive: 0, full_tunnel: true },
+    { id: 'p-office', name: 'Office', enabled: true, kind: 'site', public_key: fakeKey(), preshared_key: '', address: '', networks: ['172.16.10.0/24'], endpoint: 'office.example.com:51820', keepalive: 25, full_tunnel: false },
+  ] },
+  routes: [{ id: 'r-lab', enabled: true, destination: '10.50.0.0/16', gateway: '192.168.1.2', description: 'Lab router' }],
+  policy_routes: [
+    { id: 'pr-guest', name: 'Guest via Cable', enabled: true, source: 'guest-net', destination: 'any', protocol: 'any', dest_port: '', wan: 'wan2', fallback: 'default' },
+  ],
+  ddns: [{ id: 'd-home', enabled: true, provider: 'cloudflare', hostname: 'home.example.com', wan: 'wan1', username: '', token: 'demo-token', url: '' }],
+  upnp: { enabled: false, wan: 'wan1', lans: ['lan'] },
+  notify: { email: { enabled: false, server: '', port: 587, security: 'starttls', username: '', password: '', from: '', to: [] }, webhooks: [],
+    events: { wan_down: true, login_failures: true, new_device: false, config_change: false }, min_outage_minutes: 5 },
+  syslog: { enabled: false, server: '', port: 514, protocol: 'udp' },
+  update: { offline: false, url: '' },
+}
+
+let running = clone(initial)
+let candidate = clone(initial)
+let confirm: { deadline: number; seconds: number; prev: Config; next: Config; changes: Change[]; timer: number } | null = null
+let authed = false
+let password = ''
+let sshKeys: { type: string; fingerprint: string; comment: string }[] = []
+let apiTokens: { id: string; name: string; role: 'admin' | 'viewer'; prefix: string; owner: string; created: string; last_used?: string }[] = []
+let tlsCert = {
+  custom: false,
+  subject: 'GateNova gatenova',
+  issuer: 'GateNova gatenova',
+  sans: ['gatenova', 'gatenova.lan', 'localhost', '192.168.1.1'],
+  not_before: new Date(Date.now() - 86400e3).toISOString(),
+  not_after: new Date(Date.now() + 3650 * 86400e3).toISOString(),
+  fingerprint: '4A:9C:1E:73:2B:08:F1:5D:88:12:4C:9E:00:AB:CD:EF:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:01',
+  expired: false,
+  expiring_soon: false,
+}
+let acmeCfg = { enabled: false, domain: '', email: '', ca: 'letsencrypt', directory_url: '', provider: 'cloudflare', has_token: false, webhook_url: '', last_error: '' }
+let me = 'admin'
+let users: { name: string; role: string; totp: boolean; created: string }[] = []
+let history: HistoryEntry[] = [{ id: 1, time: new Date(Date.now() - 86400e3 * 3).toISOString(), summary: [{ section: 'system', text: 'Factory defaults' }], note: 'factory' }]
+const snapshots = new Map<number, Config>([[1, clone(initial)]])
+let events: EventItem[] = []
+let eventId = 0
+let fwLogClearedAt = 0
+let fwStatsReset = false
+const started = Date.now() - (2 * 86400 + 14 * 3600 + 32 * 60) * 1000
+
+function addEvent(level: EventItem['level'], text: string, ago = 0) {
+  events.unshift({ id: ++eventId, time: new Date(Date.now() - ago).toISOString(), level, text })
+  events = events.slice(0, 200)
+}
+addEvent('info', 'Daily report: 12.3 GB down, 4.8 GB up', 9.5 * 3600e3)
+addEvent('warn', 'Blocked inbound probe from 185.199.110.153', 1.9 * 3600e3)
+addEvent('info', 'New device: iphone (192.168.1.106)', 1.4 * 3600e3)
+addEvent('success', 'Fiber is up (203.0.113.45)', 0.3 * 3600e3)
+
+function byId<T>(a: T[], b: T[], id: (x: T) => string, label: (x: T) => string, what: string, sec: string, out: Change[]) {
+  const am = new Map(a.map(x => [id(x), x]))
+  const bs = new Set(b.map(id))
+  for (const y of b) {
+    const x = am.get(id(y))
+    if (!x) out.push({ section: sec, text: `Added ${what} "${label(y)}"` })
+    else if (JSON.stringify(x) !== JSON.stringify(y)) out.push({ section: sec, text: `Modified ${what} "${label(y)}"` })
+  }
+  for (const x of a) if (!bs.has(id(x))) out.push({ section: sec, text: `Deleted ${what} "${label(x)}"` })
+}
+
+function diff(a: Config, b: Config): Change[] {
+  const out: Change[] = []
+  const eq = (x: unknown, y: unknown) => JSON.stringify(x) === JSON.stringify(y)
+  if (!eq(a.system, b.system)) out.push({ section: 'system', text: 'System settings' })
+  byId(a.wans, b.wans, w => w.id, w => w.name, 'WAN', 'wan', out)
+  if (!eq(a.multiwan, b.multiwan)) out.push({ section: 'multiwan', text: 'Multi-WAN settings' })
+  byId(a.lans, b.lans, l => l.id, l => l.name, 'LAN', 'lan', out)
+  if (!eq(a.dns, b.dns)) out.push({ section: 'dns', text: 'DNS settings' })
+  byId(a.firewall.aliases, b.firewall.aliases, x => x.name, x => x.name, 'alias', 'alias', out)
+  byId(a.firewall.rules, b.firewall.rules, r => r.id, r => r.description || r.id, 'firewall rule', 'rule', out)
+  const ai = a.firewall.rules.map(r => r.id).join(), bi = b.firewall.rules.map(r => r.id).join()
+  if (ai !== bi && [...a.firewall.rules.map(r => r.id)].sort().join() === [...b.firewall.rules.map(r => r.id)].sort().join())
+    out.push({ section: 'rule', text: 'Reordered firewall rules' })
+  byId(a.port_forwards, b.port_forwards, p => p.id, p => p.name, 'port forward', 'forward', out)
+  if (!eq(a.management, b.management)) out.push({ section: 'management', text: 'Management settings' })
+  if (!eq({ ...a.wireguard, peers: [] }, { ...b.wireguard, peers: [] })) out.push({ section: 'vpn', text: 'WireGuard settings' })
+  byId(a.routes, b.routes, r => r.id, r => r.destination, 'route to', 'route', out)
+  byId(a.policy_routes, b.policy_routes, r => r.id, r => r.name || r.id, 'policy route', 'policy_route', out)
+  const pai = a.policy_routes.map(r => r.id).join(), pbi = b.policy_routes.map(r => r.id).join()
+  if (pai !== pbi && [...a.policy_routes.map(r => r.id)].sort().join() === [...b.policy_routes.map(r => r.id)].sort().join())
+    out.push({ section: 'policy_route', text: 'Reordered policy routes' })
+  byId(a.ddns, b.ddns, d => d.id, d => d.hostname, 'dynamic DNS', 'ddns', out)
+  if (!eq(a.upnp, b.upnp)) out.push({ section: 'upnp', text: 'UPnP settings' })
+  if (!eq(a.notify, b.notify)) out.push({ section: 'notify', text: 'Notification settings' })
+  if (!eq(a.syslog, b.syslog)) out.push({ section: 'syslog', text: 'Remote syslog settings' })
+  if (!eq(a.update, b.update)) out.push({ section: 'update', text: 'Update settings' })
+  byId(a.wireguard.peers, b.wireguard.peers, p => p.id, p => p.name, 'VPN peer', 'peer', out)
+  return out
+}
+// Like the router: a new LAN address allows at least three minutes.
+const confirmWindow = (a: Config, b: Config) =>
+  a.lans.some(l => b.lans.find(x => x.id === l.id && x.address !== l.address)) ? Math.max(180, b.management.confirm_seconds) : b.management.confirm_seconds
+const needsConfirm = (c: Change[]) => c.some(x => ['wan', 'lan', 'rule', 'alias', 'management', 'system', 'vpn'].includes(x.section))
+
+function state(): RouterState {
+  const changes = diff(running, candidate)
+  return {
+    running: clone(running), candidate: clone(candidate), changes, needs_confirm: needsConfirm(changes), version: '1.0.0',
+    confirm_seconds: confirmWindow(running, candidate),
+    confirm: confirm ? { deadline: new Date(confirm.deadline).toISOString(), seconds: confirm.seconds, changes: confirm.changes } : undefined,
+  }
+}
+
+function commit(changes: Change[]) {
+  const id = history[0].id + 1
+  history.unshift({ id, time: new Date().toISOString(), summary: changes })
+  snapshots.set(id, clone(running))
+  candidate = clone(running)
+}
+
+// Traffic simulation
+const sec: TrafficPoint[] = []
+const min: TrafficPoint[] = []
+function sim(t: number) {
+  const s = t / 1000
+  return {
+    rx: Math.max(4e6, (58 + 32 * Math.sin(s / 9) + 22 * Math.sin(s / 3.3) + 14 * Math.random() + (Math.sin(s / 40) > 0.6 ? 35 : 0)) * 1e6),
+    tx: Math.max(1e6, (13 + 7 * Math.sin(s / 7) + 5 * Math.random()) * 1e6),
+  }
+}
+;(function seed() {
+  const now = Date.now()
+  for (let i = 300; i > 0; i--) { const t = now - i * 1000; sec.push({ t: Math.floor(t / 1000), ...sim(t) }) }
+  for (let i = 1440; i > 0; i--) {
+    const t = now - i * 60000
+    const h = new Date(t).getHours()
+    const day = 0.35 + 0.65 * Math.max(0, Math.sin(((h - 6) / 24) * Math.PI * 2 - 0.3) ** 2) + (h >= 19 && h <= 23 ? 0.6 : 0)
+    const v = sim(t)
+    min.push({ t: Math.floor(t / 1000), rx: v.rx * day, tx: v.tx * day })
+  }
+})()
+setInterval(() => {
+  const now = Date.now()
+  sec.push({ t: Math.floor(now / 1000), ...sim(now) })
+  if (sec.length > 300) sec.shift()
+}, 1000)
+
+const devices: Device[] = ['macbook-pro', 'iphone', 'ipad', 'living-room-tv', 'nas', 'printer', 'xbox', 'pixel-8', 'thermostat', 'doorbell', 'office-pc', 'echo-dot', 'kitchen-speaker', 'garage-cam']
+  .map((n, i) => ({
+    mac: `3c:22:fb:${(16 + i).toString(16)}:4a:${(32 + i * 7).toString(16).padStart(2, '0')}`,
+    ip: n === 'nas' ? '192.168.1.10' : n === 'printer' ? '192.168.1.20' : `192.168.1.${100 + i * 3}`,
+    hostname: n, lan: 'lan', state: ([5, 13].includes(i) ? 'offline' : [3, 9].includes(i) ? 'idle' : 'active') as Device['state'],
+    online: ![5, 13].includes(i), static: n === 'nas' || n === 'printer',
+    ipv6: i % 3 === 0 ? [`2001:db8:4a1:0:${(0x3e00 + i * 17).toString(16)}::${i + 2}`] : [],
+    lease_end: Math.floor(Date.now() / 1000) + 3600 * (2 + i % 9),
+    rx_bps: 0, tx_bps: 0, today: { rx: 0, tx: 0 }, month: { rx: 0, tx: 0 },
+  }))
+// Demo usage: a few heavy users, stable per device; live rates wobble.
+// Heavy: TVs, consoles, computers; light: sensors and cameras' small uploads.
+const weight = (h: string) => /tv|xbox|macbook|office|pixel|iphone|ipad/.test(h) ? 1 : /nas/.test(h) ? 0.5 : 0.08
+devices.forEach((d, i) => {
+  const n = Math.max(1, Math.round(((d.hostname.length * 7 + i * 13) % 23) * weight(d.hostname)))
+  d.today = { rx: n * n * 37 * 2 ** 20, tx: n * 9 * 2 ** 20 }
+  d.month = { rx: d.today.rx * 24, tx: d.today.tx * 21 }
+})
+function liveDevices(): Device[] {
+  return devices.map((d, i) => {
+    const n = Math.max(1, Math.round(((d.hostname.length * 7 + i * 13) % 23) * weight(d.hostname)))
+    const on = d.online && n > 1
+    return { ...d, rx_bps: on ? n * n * 41e3 * (0.6 + Math.random() * 0.8) : 0, tx_bps: on ? n * 9e3 * (0.6 + Math.random() * 0.8) : 0 }
+  })
+}
+
+let staged: { version: string; size: number; uploaded: string; signed: boolean } | null = null
+let blocked = 1184
+function status(): Status {
+  const last = sec[sec.length - 1]
+  blocked += Math.floor(Math.random() * 3)
+  const wanRates: Record<string, [number, number]> = { wan1: [last.rx * 0.88, last.tx * 0.85], wan2: [last.rx * 0.12, last.tx * 0.15], wan3: [0, 0] }
+  const ips: Record<string, string> = { wan1: '203.0.113.45', wan2: '100.64.12.34', wan3: '192.0.2.10' }
+  const balance = running.multiwan.mode === 'balance'
+  return {
+    system: { hostname: running.system.hostname, version: '1.0.0', uptime_sec: Math.floor((Date.now() - started) / 1000), cpu_pct: Math.round(30 + Math.random() * 60) / 10, cpus: 4, mem_total: 8 * 1024 ** 3, mem_used: 612 * 1024 ** 2, load1: 0.12, temp_c: 41 + Math.random() * 2, conntrack: 1834 + Math.floor(Math.random() * 40), conntrack_max: 262144, kernel: '6.12.48-amd64', dry_run: true },
+    wans: running.wans.map(w => {
+      const down = false
+      return {
+        id: w.id, name: w.name, type: w.type, ifname: w.type === 'pppoe' ? `ppp-${w.id}` : w.device, enabled: w.enabled,
+        state: !w.enabled ? 'disabled' : down ? 'down' : 'up',
+        active: w.enabled && !down && (balance || w.priority === Math.min(...running.wans.filter(x => x.enabled).map(x => x.priority))),
+        ipv4: down ? '' : ips[w.id] ?? '', ipv6: w.ipv6.enabled ? ['2001:db8:4a1::2/64'] : [],
+        latency_ms: down ? 0 : Math.round((w.id === 'wan1' ? 3.8 + Math.random() : w.id === 'wan2' ? 11 + Math.random() * 3 : 38 + Math.random() * 9) * 10) / 10, loss_pct: down ? 100 : 0,
+        ...(() => { const h = w.id === 'wan1' ? probe(w.id, 3.8, 1.2) : w.id === 'wan2' ? probe(w.id, 11, 4) : probe(w.id, 38, 10); return { history: h, jitter_ms: jitterOf(h) } })(),
+        since: new Date(Date.now() - 18 * 3600e3).toISOString(),
+        rx_bps: balance ? wanRates[w.id]?.[0] ?? 0 : w.id === 'wan1' ? last.rx : w.id === 'wan2' ? 1.2e5 : 2.1e3,
+        tx_bps: balance ? wanRates[w.id]?.[1] ?? 0 : w.id === 'wan1' ? last.tx : w.id === 'wan2' ? 4e4 : 0,
+        priority: w.priority, weight: w.weight,
+      }
+    }),
+    lans: running.lans.map(l => ({ id: l.id, name: l.name, ifname: ifName(l), address: l.address, dhcp: l.dhcp.enabled, ipv6: l.ipv6.enabled ? ['2001:db8:4a1::1/64'] : [], rx_bps: last.tx, tx_bps: last.rx })),
+    firewall: { rules: running.firewall.rules.filter(r => r.enabled).length, port_forwards: running.port_forwards.filter(p => p.enabled).length, blocked, offload: running.system.flow_offload },
+    qos: { enabled: running.wans.some(w => w.enabled && w.qos.enabled), lines: running.wans.filter(w => w.enabled && w.qos.enabled).map(w => `${w.name} ${w.qos.download_mbps}/${w.qos.upload_mbps} Mbps`) },
+    ipv6: { enabled: running.wans.some(w => w.enabled && w.ipv6.enabled), wan: running.wans.find(w => w.ipv6.enabled)?.name ?? '', prefix: ['2001:db8:4a1::/56'] },
+    dns: mockDNS(),
+    devices: { online: devices.filter(d => d.online).length, total: devices.length },
+    confirm: state().confirm, pending_changes: diff(running, candidate).length, multiwan_mode: running.multiwan.mode,
+    update_available: running.update.offline ? undefined : '1.1.0',
+    health: { level: 'healthy', checks: [{ id: 'internet', level: 'healthy', title: 'Internet connected', detail: `All ${running.wans.filter(w => w.enabled).length} lines up`, page: '/routing/gateways' }] },
+  }
+}
+
+// Line quality: the last 60 probes per WAN, like the agent keeps.
+const probes: Record<string, number[]> = {}
+function probe(id: string, base: number, spread: number): number[] {
+  const h = (probes[id] ??= Array.from({ length: 60 }, (_, i) => Math.round((base + spread * (Math.sin(i / 5) + 1) / 2 + Math.random() * spread / 3) * 10) / 10))
+  h.push(Math.random() < 0.01 ? -1 : Math.round((base + Math.random() * spread) * 10) / 10)
+  if (h.length > 60) h.shift()
+  return [...h]
+}
+const jitterOf = (h: number[]) => {
+  let sum = 0, n = 0, prev = -1
+  for (const v of h) { if (v < 0) continue; if (prev >= 0) { sum += Math.abs(v - prev); n++ } prev = v }
+  return n ? Math.round(sum / n * 10) / 10 : 0
+}
+
+function mockDNS(): Status['dns'] {
+  const d = running.dns
+  const isp = ['203.0.113.53', '203.0.113.54']
+  if (d.upstream !== 'encrypted') return { upstream: d.upstream, servers: d.upstream === 'auto' ? isp : d.servers, isp, dnssec: d.dnssec }
+  let servers = presetServers(d)
+  if (!servers.length) {
+    servers = d.encrypted.servers.map(s => {
+      const doh = s.startsWith('https://')
+      const host = s.replace(/^(tls|https):\/\//, '').replace(/[/:].*$/, '')
+      return { proto: doh ? 'doh' : 'dot', host, port: doh ? 443 : 853, path: doh ? '/' + s.split('/').slice(3).join('/') : undefined, state: 'unknown', latency_ms: 0, answers: 0, errors: 0 } as EncryptedServer
+    })
+  }
+  const now = Date.now()
+  servers = servers.map((s, i) => ({ ...s, state: 'ok' as const, latency_ms: Math.round((14 + 3 * i + Math.random() * 2) * 10) / 10, answers: Math.round(18342 / (i * 40 + 1)), last_ok: new Date(now - (i * 40 + 2) * 1000).toISOString() }))
+  return { upstream: 'encrypted', servers: servers.map(s => s.host), isp, dnssec: d.dnssec, encrypted: { state: 'ok' as const, fallback: d.encrypted.fallback, servers, encrypted: 18342, clear: 0, failed: 0 } }
+}
+
+function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+}
+
+export async function mockFetch(method: string, path: string, body: any): Promise<Response> {
+  await new Promise(r => setTimeout(r, 40 + Math.random() * 60))
+  const p = path.split('?')[0]
+  const q = new URLSearchParams(path.split('?')[1] ?? '')
+
+  // Accounts: one admin from setup plus a read-only example; two-step is
+  // simulated (any 6 digits work in the demo).
+  const meOut = () => ({ name: me, role: 'admin', totp: users.find(u => u.name === me)?.totp ?? false, created: users[0]?.created ?? '', ip: '192.168.1.50', since: new Date(Date.now() - 2 * 3600e3 - 14 * 60e3).toISOString() })
+  const list = () => users.map(u => ({ name: u.name, role: u.role, totp: u.totp, created: u.created, last_login: u.name === me ? new Date(Date.now() - 2 * 3600e3 - 14 * 60e3).toISOString() : undefined }))
+  if (p === '/auth' && method === 'GET') return json(200, { setup_required: !password, authenticated: authed, user: authed ? meOut() : null })
+  if (p === '/auth/setup') {
+    if ((body?.password ?? '').length < 8) return json(400, { error: 'password must be at least 8 characters' })
+    password = body.password; me = (body.username || 'admin').toLowerCase(); authed = true
+    users = [{ name: me, role: 'admin', totp: false, created: new Date().toISOString() }, { name: 'helpdesk', role: 'viewer', totp: false, created: new Date().toISOString() }]
+    addEvent('success', `Admin account ${me} created`); return json(200, { authenticated: true, user: meOut() })
+  }
+  if (p === '/auth/login') {
+    if (body?.password !== password || (body?.username || 'admin').toLowerCase() !== me) return json(401, { error: 'incorrect username or password' })
+    if (users.find(u => u.name === me)?.totp) return json(200, { authenticated: false, code_required: true, ticket: 'demo' })
+    authed = true; return json(200, { authenticated: true, user: meOut() })
+  }
+  if (p === '/auth/login/code') {
+    if (!/^\d{6}$|^[a-z0-9]{4}-[a-z0-9]{4}$/.test(body?.code ?? '')) return json(401, { error: 'incorrect or expired code. Sign in again.' })
+    authed = true; return json(200, { authenticated: true, user: meOut() })
+  }
+  if (p === '/auth/logout') { authed = false; return json(200, { authenticated: false }) }
+  if (!authed) return json(401, { error: 'Please sign in.' })
+  if (p.startsWith('/auth/ssh-keys')) {
+    if (method === 'POST') {
+      const m = /^(ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa) (AAAA[0-9A-Za-z+/=]{20,})(?: (.*))?$/.exec((body?.key ?? '').trim())
+      if (!m) return json(400, { error: 'paste one public key, as in a .pub file (it starts with ssh-ed25519, ecdsa-sha2-… or ssh-rsa)' })
+      const fp = 'SHA256:' + btoa(m[2].slice(-32)).replace(/=+$/, '').slice(0, 43)
+      if (sshKeys.some(k => k.fingerprint === fp)) return json(400, { error: 'this key is already added' })
+      sshKeys.push({ type: m[1], fingerprint: fp, comment: m[3] ?? '' })
+    }
+    if (method === 'DELETE') sshKeys = sshKeys.filter(k => k.fingerprint !== q.get('fingerprint'))
+    return json(200, sshKeys)
+  }
+  if (p === '/auth/tls') {
+    if (method === 'PUT') {
+      if (!(body?.cert ?? '').includes('BEGIN CERTIFICATE') || !(body?.key ?? '').includes('BEGIN')) {
+        return json(400, { error: 'Certificate and private key must be valid PEM.' })
+      }
+      tlsCert = { ...tlsCert, custom: true, subject: 'router.example.com', issuer: 'Enterprise CA', sans: ['router.example.com'], not_after: new Date(Date.now() + 365 * 86400e3).toISOString() }
+    }
+    if (method === 'DELETE') {
+      tlsCert = { ...tlsCert, custom: false, subject: 'GateNova gatenova', issuer: 'GateNova gatenova', sans: ['gatenova', 'gatenova.lan', 'localhost', '192.168.1.1'], not_after: new Date(Date.now() + 3650 * 86400e3).toISOString() }
+    }
+    return json(200, tlsCert)
+  }
+  if (p === '/auth/acme') {
+    if (method === 'PUT') {
+      acmeCfg = { ...acmeCfg, ...body, has_token: Boolean(body?.token || acmeCfg.has_token) }
+    }
+    return json(200, acmeCfg)
+  }
+  if (p === '/auth/acme/renew' && method === 'POST') {
+    if (!acmeCfg.enabled || !acmeCfg.domain) return json(400, { error: 'Enable ACME and enter a domain name first.' })
+    tlsCert = { ...tlsCert, custom: true, subject: acmeCfg.domain, issuer: "Let's Encrypt", sans: [acmeCfg.domain], not_after: new Date(Date.now() + 90 * 86400e3).toISOString() }
+    acmeCfg = { ...acmeCfg, last_error: '' }
+    return json(200, { cert: tlsCert, acme: acmeCfg })
+  }
+  if (p === '/auth/tokens') {
+    if (method === 'POST') {
+      const name = (body?.name ?? '').trim()
+      if (!name) return json(400, { error: 'Token name is required.' })
+      const secret = 'gn_' + Array.from(crypto.getRandomValues(new Uint8Array(24)), b => b.toString(16).padStart(2, '0')).join('')
+      const item = { id: 'tok_' + Math.random().toString(36).slice(2, 10), name, role: (body?.role === 'admin' ? 'admin' : 'viewer') as 'admin' | 'viewer', prefix: secret.slice(0, 11), owner: me, created: new Date().toISOString() }
+      apiTokens.push(item)
+      return json(200, { token: secret, item, tokens: apiTokens })
+    }
+    return json(200, apiTokens)
+  }
+  if (p.startsWith('/auth/tokens/') && method === 'DELETE') {
+    const id = p.slice(13)
+    apiTokens = apiTokens.filter(t => t.id !== id)
+    return json(200, apiTokens)
+  }
+  if (p === '/auth/audit' && method === 'GET') {
+    const query = (q.get('q') ?? '').toLowerCase()
+    const rows = [
+      { time: new Date(Date.now() - 120e3).toISOString(), user: me, role: 'admin', ip: '192.168.1.103', via: 'web', action: 'login', outcome: 'ok' },
+      { time: new Date(Date.now() - 3600e3).toISOString(), user: me, role: 'admin', ip: '192.168.1.103', via: 'web', action: 'config_apply', outcome: 'ok' },
+      { time: new Date(Date.now() - 7200e3).toISOString(), user: 'unknown', ip: '192.168.1.188', via: 'web', action: 'login', outcome: 'denied', detail: 'incorrect username or password' },
+    ]
+    return json(200, query ? rows.filter(r => JSON.stringify(r).toLowerCase().includes(query)) : rows)
+  }
+  if (p === '/v1/system/backup/export' && method === 'POST') {
+    const pass = body?.passphrase ?? ''
+    if (pass && pass.length < 8) return json(400, { error: 'Passphrase must be at least 8 characters.' })
+    const encrypted = Boolean(pass)
+    const data = encrypted
+      ? JSON.stringify({ gatenova_backup: 1, demo_pass: pass, payload: running }, null, 2) + '\n'
+      : JSON.stringify(running, null, 2) + '\n'
+    return json(200, { filename: `gatenova-${running.system.hostname}-${new Date().toISOString().slice(0, 10)}.${encrypted ? 'gnbackup' : 'json'}`, encrypted, data })
+  }
+  if (p === '/v1/system/backup/preview' && method === 'POST') {
+    const raw = JSON.parse(body?.data ?? '{}')
+    let cfg: Config
+    let encrypted = false
+    if (raw.gatenova_backup) {
+      encrypted = true
+      if (!body?.passphrase) return json(200, { encrypted: true, need_passphrase: true })
+      if (body.passphrase !== raw.demo_pass) return json(400, { error: 'Incorrect passphrase or corrupted backup file.' })
+      cfg = raw.payload as Config
+    } else {
+      cfg = raw as Config
+    }
+    const ch = diff(running, cfg)
+    return json(200, { encrypted, valid: true, hostname: cfg.system?.hostname ?? '', wans: cfg.wans?.length ?? 0, lans: cfg.lans?.length ?? 0, changes: ch, needs_confirm: needsConfirm(ch) })
+  }
+  if (p === '/v1/system/backup/restore' && method === 'POST') {
+    const raw = JSON.parse(body?.data ?? '{}')
+    const cfg = raw.gatenova_backup ? raw.payload as Config : raw as Config
+    candidate = clone(cfg)
+    return json(200, state())
+  }
+  if (p === '/auth/password') {
+    if (body?.current !== password) return json(400, { error: 'Current password is incorrect.' })
+    if ((body?.new ?? '').length < 8) return json(400, { error: 'password must be at least 8 characters' })
+    password = body.new; return json(200, { authenticated: true, user: meOut() })
+  }
+  if (p === '/auth/totp/start') return json(200, { secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', uri: `otpauth://totp/GateNova:${me}@demo?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=GateNova` })
+  if (p === '/auth/totp/enable') {
+    if (!/^\d{6}$/.test(body?.code ?? '')) return json(400, { error: 'incorrect or expired code' })
+    users.find(u => u.name === me)!.totp = true
+    return json(200, { recovery: Array.from({ length: 10 }, (_, i) => `k7f${i}-9qz${i}`) })
+  }
+  if (p === '/auth/totp/disable') {
+    if (body?.password !== password) return json(400, { error: 'Current password is incorrect.' })
+    users.find(u => u.name === me)!.totp = false; return json(200, { authenticated: true, user: meOut() })
+  }
+  if (p === '/auth/users' && method === 'GET') return json(200, list())
+  if (p === '/auth/users' && method === 'POST') {
+    const n = (body?.username ?? '').toLowerCase()
+    if (!/^[a-z][a-z0-9._-]{0,31}$/.test(n)) return json(400, { error: 'usernames use lowercase letters, digits, dots, dashes and underscores, starting with a letter' })
+    if (users.some(u => u.name === n)) return json(400, { error: 'that username is taken' })
+    users.push({ name: n, role: body.role, totp: false, created: new Date().toISOString() }); return json(200, list())
+  }
+  if (p.startsWith('/auth/users/')) {
+    const n = decodeURIComponent(p.slice(12)), u = users.find(x => x.name === n)
+    if (!u) return json(404, { error: 'no such user' })
+    if (method === 'DELETE') { users = users.filter(x => x !== u); return json(200, list()) }
+    if (body?.role) u.role = body.role
+    if (body?.reset_totp) u.totp = false
+    return json(200, list())
+  }
+
+
+  switch (`${method} ${p}`) {
+    case 'POST /v1/diag/capture': {
+      const ifc = (body?.interface as string) || 'br-lan'
+      const pcap = btoa('\xd4\xc3\xb2\xa1\x02\x00\x04\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff\x00\x00\x01\x00\x00\x00')
+      return json(200, {
+        interface: ifc, count: 3, filename: `gatenova-${ifc}-demo.pcap`, pcap,
+        packets: [
+          { time: '12:00:01.104', proto: 'TCP', src: '192.168.1.103:52344', dst: '1.1.1.1:443', length: 74, info: 'SYN' },
+          { time: '12:00:01.108', proto: 'TCP', src: '1.1.1.1:443', dst: '192.168.1.103:52344', length: 74, info: 'SYN,ACK' },
+          { time: '12:00:01.115', proto: 'UDP', src: '192.168.1.103:54120', dst: '192.168.1.1:53', length: 68, info: 'len=34' },
+        ],
+      })
+    }
+    case 'GET /v1/state': return json(200, state())
+    case 'POST /v1/dns/filter/refresh': {
+      const f = running.dns.filter
+      return json(200, { enabled: Boolean(f?.enabled), rules: f?.enabled ? 48210 : 0, blocked: 1482, updated: new Date().toISOString(), top_blocked: [{ domain: 'telemetry.adnetwork.example', count: 412 }] })
+    }
+    case 'PUT /v1/candidate': {
+      const c = body as Config
+      const errs = []
+      for (const [i, l] of c.lans.entries()) if (!/^\d+\.\d+\.\d+\.\d+\/\d+$/.test(l.address)) errs.push({ path: `lans[${i}].address`, message: 'Enter the router LAN address with prefix, e.g. 192.168.1.1/24' })
+      for (const [i, l] of c.lans.entries()) {
+        if (l.vlan !== undefined && l.vlan !== 0 && (l.vlan < 1 || l.vlan > 4094)) errs.push({ path: `lans[${i}].vlan`, message: 'VLAN ID must be between 1 and 4094' })
+        if (l.vlan && !l.parent) errs.push({ path: `lans[${i}].parent`, message: 'Choose the port that carries this VLAN' })
+        if (!l.vlan && !l.devices.length) errs.push({ path: `lans[${i}].devices`, message: 'Select at least one interface' })
+        if (i === 0 && (l.role === 'guest' || l.role === 'iot')) errs.push({ path: `lans[${i}].role`, message: 'The first LAN always reaches the web UI, so it cannot be a guest or IoT network' })
+      }
+      for (const [i, w] of c.wans.entries()) if (!w.name.trim()) errs.push({ path: `wans[${i}].name`, message: 'Name is required' })
+      for (const [i, f] of c.port_forwards.entries()) if (!/^\d+(-\d+)?$/.test(f.external_port)) errs.push({ path: `port_forwards[${i}].external_port`, message: 'Invalid external port' })
+      if (errs.length) return json(422, { error: 'Some settings need attention.', fields: errs })
+      candidate = clone(c); return json(200, state())
+    }
+    case 'POST /v1/discard': candidate = clone(running); return json(200, state())
+    case 'POST /v1/apply': {
+      if (confirm) return json(409, { error: 'a previous change is waiting for confirmation' })
+      const changes = diff(running, candidate)
+      if (!changes.length) return json(409, { error: 'nothing to apply' })
+      const reloaded = [...new Set(changes.map(c => ({ wan: 'interfaces', lan: 'interfaces', rule: 'firewall', alias: 'firewall', forward: 'firewall', dns: 'dhcp/dns', multiwan: 'firewall', management: 'firewall', system: 'firewall' } as Record<string, string>)[c.section] ?? 'firewall'))]
+      if (needsConfirm(changes)) {
+        const secs = confirmWindow(running, candidate)
+        const prev = running
+        running = clone(candidate)
+        confirm = { deadline: Date.now() + secs * 1000, seconds: secs, prev, next: clone(candidate), changes, timer: window.setTimeout(() => {
+          if (!confirm) return
+          running = confirm.prev; candidate = confirm.next; confirm = null
+          addEvent('warn', 'Changes were not confirmed in time and have been rolled back')
+        }, secs * 1000) }
+        addEvent('info', `Applied ${changes.length} change(s); waiting for confirmation`)
+        return json(200, { changes, reloaded, confirm: state().confirm, duration: '38ms' })
+      }
+      running = clone(candidate); commit(changes); addEvent('success', `Applied ${changes.length} change(s)`)
+      return json(200, { changes, reloaded, duration: '24ms' })
+    }
+    case 'POST /v1/confirm': {
+      if (!confirm) return json(400, { error: 'nothing is waiting for confirmation' })
+      clearTimeout(confirm.timer); const ch = confirm.changes; confirm = null; commit(ch); addEvent('success', 'Changes confirmed')
+      return json(200, state())
+    }
+    case 'POST /v1/revert': {
+      if (!confirm) return json(400, { error: 'nothing is waiting for confirmation' })
+      clearTimeout(confirm.timer); running = confirm.prev; candidate = confirm.next; confirm = null; addEvent('warn', 'Changes reverted')
+      return json(200, state())
+    }
+    case 'GET /v1/history': return json(200, history)
+    case 'GET /v1/status': return json(200, status())
+    case 'GET /v1/traffic': {
+      const w = q.get('window') ?? '5m'
+      return json(200, w === '1m' ? sec.slice(-60) : w === '1h' ? min.slice(-60) : w === '24h' ? min : sec)
+    }
+    case 'GET /v1/devices': return json(200, liveDevices())
+    case 'GET /v1/events': return json(200, events.slice(0, Number(q.get('limit') ?? 50)))
+    case 'POST /v1/events/clear': events = []; return json(200, { ok: true })
+    case 'GET /v1/nics': return json(200, [
+      { name: 'enp1s0', mac: '00:e0:4c:68:01:a1', driver: 'igc', carrier: true, speed_mbps: 2500 },
+      { name: 'enp2s0', mac: '00:e0:4c:68:01:a2', driver: 'igc', carrier: true, speed_mbps: 2500 },
+      { name: 'enp3s0', mac: '00:e0:4c:68:01:a3', driver: 'igc', carrier: true, speed_mbps: 2500 },
+      { name: 'enp4s0', mac: '00:e0:4c:68:01:a4', driver: 'igc', carrier: true, speed_mbps: 1000 },
+      { name: 'enp5s0', mac: '00:e0:4c:68:01:a5', driver: 'igc', carrier: true, speed_mbps: 1000 },
+      { name: 'enp6s0', mac: '00:e0:4c:68:01:a6', driver: 'igc', carrier: false, speed_mbps: 0 },
+    ])
+    case 'GET /v1/wireguard': {
+      const wg = running.wireguard
+      const first = wg.peers.find(p => p.enabled)
+      return json(200, { enabled: wg.enabled, public_key: wg.public_key, listen_port: wg.listen_port,
+        peers: wg.enabled && first ? [{ public_key: first.public_key, endpoint: '198.51.100.7:40312', handshake: Math.floor(Date.now() / 1000) - 42, rx: 3 << 20, tx: 48 << 20 }] : [] })
+    }
+    case 'POST /v1/notify/test': {
+      const n = body as Config['notify']
+      const out = [...(n.email.enabled ? [{ channel: 'Email', ok: false, error: 'The demo cannot send email.' }] : []),
+        ...n.webhooks.filter(w => w.enabled).map(w => ({ channel: w.name, ok: true, error: '' }))]
+      return json(200, out)
+    }
+    case 'GET /v1/upnp': return json(200, running.upnp.enabled ? [{ protocol: 'UDP', external_port: 3074, target: '192.168.1.118:3074', description: 'Xbox', expires: 0 }] : [])
+    case 'GET /v1/ddns': return json(200, running.ddns.map(d => ({ id: d.id, ip: d.wan === 'wan1' ? '203.0.113.45' : '', updated: d.wan === 'wan1' ? Math.floor(Date.now() / 1000) - 3600 : 0, checked: Math.floor(Date.now() / 1000) - 30,
+      error: d.wan === 'wan2' ? 'The WAN address 100.64.12.34 is shared by your ISP (carrier-grade NAT), so the internet cannot reach this router at any name. Ask your ISP for a public IPv4 address.' : '' })))
+    case 'POST /v1/wireguard/keys': return json(200, { private_key: fakeKey(), public_key: fakeKey(), preshared_key: fakeKey() })
+    case 'GET /v1/exposure': {
+      const forwards = running.port_forwards.filter(f => f.enabled).map(f => ({ name: f.name, wan: f.wan === 'any' ? 'All WANs' : running.wans.find(w => w.id === f.wan)?.name ?? f.wan, protocol: f.protocol.toUpperCase(), port: f.external_port, target: f.internal_ip + (f.internal_port ? ':' + f.internal_port : ''), source: f.source }))
+      const wan_rules = running.firewall.rules.filter(r => r.enabled && r.action === 'pass' && running.wans.some(w => w.id === r.interface)).map(r => ({ id: r.id, wan: running.wans.find(w => w.id === r.interface)!.name, description: r.description, protocol: r.protocol, destination: r.destination, port: r.dest_port }))
+      const n = forwards.length + wan_rules.length
+      return json(200, { forwards, wan_rules, listening: [
+        { proto: 'TCP', port: 53, addr: '0.0.0.0', service: 'DNS', from_wan: false }, { proto: 'UDP', port: 53, addr: '0.0.0.0', service: 'DNS', from_wan: false },
+        { proto: 'UDP', port: 67, addr: '0.0.0.0', service: 'DHCP server', from_wan: false }, { proto: 'TCP', port: 443, addr: '::', service: 'Web UI', from_wan: false },
+        { proto: 'TCP', port: 80, addr: '::', service: 'Web UI (redirect)', from_wan: false } ],
+        summary: n === 0 ? 'Nothing behind this router is reachable from the internet.' : n === 1 ? '1 item is reachable from the internet.' : `${n} items are reachable from the internet.` })
+    }
+    case 'POST /v1/diag/ping': {
+      const h = body?.host || '1.1.1.1', n = body?.count || 4
+      let out = `PING ${h} 56(84) bytes of data.\n`
+      for (let i = 1; i <= n; i++) out += `64 bytes from ${h}: icmp_seq=${i} ttl=57 time=${(3.6 + Math.random()).toFixed(2)} ms\n`
+      out += `\n--- ${h} ping statistics ---\n${n} packets transmitted, ${n} received, 0% packet loss\nrtt min/avg/max/mdev = 3.61/4.02/4.55/0.31 ms\n`
+      await new Promise(r => setTimeout(r, 600)); return json(200, { output: out })
+    }
+    case 'POST /v1/diag/traceroute': await new Promise(r => setTimeout(r, 900)); return json(200, { output: ` 1?: [LOCALHOST]                      pmtu 1500\n 1:  203.0.113.1                                           1.204ms\n 2:  198.51.100.17                                         2.512ms\n 3:  ${body?.host}                                        3.877ms reached\n     Resume: pmtu 1500 hops 3 back 3\n` })
+    case 'POST /v1/diag/lookup': return json(200, { server: '127.0.0.1', addrs: ['93.184.215.14', '2606:2800:21f:cb07:6820:80da:af6b:8b2c'], time_ms: 11.4 })
+    case 'GET /v1/diag/states': return json(200, { total: 1834, rows: devices.filter(d => d.online).flatMap((d, i) => [
+      { proto: 'tcp', state: 'ESTABLISHED', src: d.ip, dst: ['142.250.72.14', '17.253.144.10', '151.101.1.69', '104.16.132.229'][i % 4], sport: String(50000 + i * 37), dport: '443', nat: 'via 203.0.113.45', ttl: 431000 },
+      { proto: 'udp', state: '', src: d.ip, dst: '192.168.1.1', sport: String(40000 + i * 11), dport: '53', ttl: 28 } ]) })
+    case 'GET /v1/diag/neighbors': return json(200, devices.map(d => ({ ip: d.ip, mac: d.mac, dev: 'br-lan', state: d.online ? 'REACHABLE' : 'STALE' })))
+    case 'GET /v1/diag/routes': return json(200, { output: '# IPv4 routes (all tables)\ndefault via 203.0.113.1 dev enp1s0 table 101 proto dhcp src 203.0.113.45 metric 1024\ndefault dev ppp-wan2 table 102 scope link\ndefault via 192.0.2.1 dev enp5s0 table 103 proto static onlink\n192.168.1.0/24 dev br-lan proto kernel scope link src 192.168.1.1\n203.0.113.0/24 dev enp1s0 proto kernel scope link src 203.0.113.45\n\n# IPv4 policy rules\n0:\tfrom all lookup local\n50:\tfrom all lookup main suppress_prefixlength 0\n101:\tfrom all fwmark 0x1/0xff lookup 101\n102:\tfrom all fwmark 0x2/0xff lookup 102\n103:\tfrom all fwmark 0x3/0xff lookup 103\n32766:\tfrom all lookup main\n40000:\tfrom all lookup 101\n' })
+    case 'GET /v1/firewall/log': {
+      const sample = Array.from({ length: 12 }, (_, i) => ({
+        time: new Date(Date.now() - i * 137e3).toISOString(),
+        rule: i % 3 === 0 ? 'r-block-telnet' : 'default-drop',
+        in: i % 3 === 0 ? 'br-lan' : 'enp1s0',
+        out: i % 3 === 0 ? 'enp1s0' : '',
+        src: i % 3 === 0 ? `192.168.1.${100 + (i * 7) % 40}` : `185.199.${110 + (i % 4)}.${12 + i * 9}`,
+        dst: i % 3 === 0 ? `198.51.100.${20 + i}` : '203.0.113.45',
+        proto: i % 4 === 0 ? 'UDP' : 'TCP',
+        sport: String(40000 + i * 13),
+        dport: i % 3 === 0 ? '23' : [445, 22, 3389, 8080][i % 4].toString(),
+      })).filter(r => !fwLogClearedAt || new Date(r.time).getTime() >= fwLogClearedAt)
+      return json(200, sample)
+    }
+    case 'POST /v1/firewall/log/clear': fwLogClearedAt = Date.now(); return json(200, { ok: true })
+    case 'GET /v1/firewall/stats': {
+      const rules: Record<string, { packets: number; bytes: number }> = {}
+      const forwards: Record<string, { packets: number; bytes: number }> = {}
+      if (!fwStatsReset) {
+        running.firewall.rules.forEach((r, i) => { if (r.enabled) rules[r.id] = { packets: (i + 1) * 42, bytes: (i + 1) * 18400 } })
+        running.port_forwards.forEach((pf, i) => { if (pf.enabled) forwards[pf.id] = { packets: (i + 1) * 310, bytes: (i + 1) * 392000 } })
+      }
+      return json(200, {
+        rules,
+        forwards,
+        wan_guard: fwStatsReset ? { packets: 0, bytes: 0 } : { packets: 482, bytes: 35600 },
+        default_drop: fwStatsReset ? { packets: 0, bytes: 0 } : { packets: 1420, bytes: 108400 },
+      })
+    }
+    case 'POST /v1/firewall/stats/reset': fwStatsReset = true; addEvent('info', 'Firewall rule counters reset'); return json(200, { ok: true })
+    case 'GET /v1/system/update': return json(200, { current: '1.0.0', available: running.update.offline ? '' : '1.1.0', output: '', supported: true, offline: running.update.offline, source: running.update.url, staged: staged ?? undefined })
+    case 'POST /v1/system/update': return json(200, { output: 'Installed 1.1.0.' })
+    case 'POST /v1/system/update/upload': {
+      const m = /^gatenova-(\d[\w.+~-]*)\.update$/.exec(body?.name ?? '')
+      if (!m) return json(422, { error: 'this is not a GateNova update file (gatenova-<version>.update)' })
+      staged = { version: m[1], size: body.size, uploaded: new Date().toISOString(), signed: true }
+      addEvent('info', `Update file for GateNova ${m[1]} uploaded and checked`)
+      return json(200, staged)
+    }
+    case 'POST /v1/system/update/staged': {
+      if (!staged) return json(400, { error: 'no update file has been uploaded' })
+      addEvent('success', `GateNova ${staged.version} installed; reboot to switch to it`); staged = null
+      return json(200, { output: '' })
+    }
+    case 'DELETE /v1/system/update/staged': staged = null; return json(200, { ok: true })
+    case 'POST /v1/system/reset-failed': addEvent('info', 'Failed service alerts cleared'); return json(200, { ok: true })
+    case 'POST /v1/system/reboot': addEvent('warn', 'Reboot requested'); return json(200, { ok: true })
+  }
+  const hm = p.match(/^\/v1\/history\/(\d+)(\/restore)?$/)
+  if (hm) {
+    const snap = snapshots.get(Number(hm[1]))
+    if (!snap) return json(404, { error: 'not found' })
+    if (hm[2] && method === 'POST') { candidate = clone(snap); return json(200, state()) }
+    return json(200, snap)
+  }
+  return json(404, { error: 'not found' })
+}

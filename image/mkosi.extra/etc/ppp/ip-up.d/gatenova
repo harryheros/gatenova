@@ -1,0 +1,4 @@
+#!/bin/sh
+# pppd session is up: let the agent install routes, DNS and QoS.
+[ -n "$PPP_IPPARAM" ] || exit 0
+exec /usr/bin/novad hook ppp-up "$PPP_IPPARAM" "$DNS1" "$DNS2"

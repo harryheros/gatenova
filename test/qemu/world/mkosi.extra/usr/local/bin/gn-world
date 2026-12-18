@@ -1,0 +1,93 @@
+#!/bin/bash
+# Builds the test network around the router VM. The three NICs are found by
+# the MAC addresses test/qemu/run.py gives them:
+#
+#   52:54:00:00:0f:01  isp1    PPPoE server (12.0.0.1, user gn-test / gn-pass)
+#   52:54:00:00:0f:02  isp2    DHCP server 11.0.0.1/24 (the WAN found at first boot)
+#   52:54:00:00:0f:03  lan     LAN client (DHCP), VLAN 30 goes to "guest"
+#
+# Both ISPs host the "internet" address 198.51.100.10: a web server that
+# serves /srv/www (the update files), answers /ip with "<isp> <client>",
+# and logs every POST (webhooks); and a syslog listener on UDP 514.
+# "phone" (13.0.0.2) and "branch" (13.0.1.2, office network 10.99.0.0/24)
+# sit behind isp2 and are the WireGuard peers.
+set -eu
+exec >/run/gn-world.log 2>&1
+set -x
+mkdir -p /run/gn-world /srv/www/updates
+head -c 24000000 /dev/zero > /srv/www/big
+# Update files for the router come on a second disk labelled gn-updates,
+# one directory per release offered in turn (first, second, ...); the test
+# moves /srv/www/updates from one to the next.
+if [ -e /dev/disk/by-label/gn-updates ]; then
+    mkdir -p /srv/updates-disk
+    mount -o ro /dev/disk/by-label/gn-updates /srv/updates-disk
+    rmdir /srv/www/updates
+    ln -sfn /srv/updates-disk/first /srv/www/updates
+fi
+
+nic() { # MAC -> interface name
+    for d in /sys/class/net/*; do
+        [ "$(cat "$d/address")" = "$1" ] && { basename "$d"; return; }
+    done
+    return 1
+}
+nx() { ip netns exec "$@"; }
+
+for ns in isp1 isp2 lan guest phone branch; do
+    ip netns add "$ns"
+    nx "$ns" ip link set lo up
+done
+ip link set "$(nic 52:54:00:00:0f:01)" netns isp1 name up0
+ip link set "$(nic 52:54:00:00:0f:02)" netns isp2 name up0
+ip link set "$(nic 52:54:00:00:0f:03)" netns lan name lan0
+
+for isp in isp1 isp2; do
+    nx $isp sysctl -qw net.ipv4.ip_forward=1
+    nx $isp ip link set up0 up
+    nx $isp ip addr add 198.51.100.10/32 dev lo
+    nx $isp python3 /usr/local/bin/gn-world-serve "$isp" &
+done
+
+# ISP 1: PPPoE.
+cat >/etc/ppp/pppoe-server-options <<'EOF'
+require-pap
+lcp-echo-interval 10
+lcp-echo-failure 3
+ms-dns 12.0.0.1
+noipv6
+EOF
+echo '"gn-test" * "gn-pass" *' >/etc/ppp/pap-secrets
+nx isp1 pppoe-server -I up0 -L 12.0.0.1 -R 12.0.0.10 -N 4 -O /etc/ppp/pppoe-server-options
+
+# ISP 2: DHCP.
+nx isp2 ip addr add 11.0.0.1/24 dev up0
+nx isp2 dnsmasq --conf-file=/dev/null --port=0 --interface=up0 --bind-interfaces \
+    --dhcp-range=11.0.0.100,11.0.0.150,1h --dhcp-option=option:router,11.0.0.1 \
+    --dhcp-option=option:dns-server,11.0.0.1 --dhcp-leasefile=/run/gn-world/isp2.leases \
+    --pid-file=/run/gn-world/isp2-dnsmasq.pid
+
+# Phone and branch office on the internet behind ISP 2.
+ip link add ph0 netns phone type veth peer name ph0 netns isp2
+nx phone ip addr add 13.0.0.2/24 dev ph0
+nx isp2 ip addr add 13.0.0.1/24 dev ph0
+ip link add br0 netns branch type veth peer name br0 netns isp2
+nx branch ip addr add 13.0.1.2/24 dev br0
+nx isp2 ip addr add 13.0.1.1/24 dev br0
+for p in "phone ph0 13.0.0.1" "branch br0 13.0.1.1"; do
+    set -- $p
+    nx "$1" ip link set "$2" up
+    nx isp2 ip link set "$2" up
+    nx "$1" ip route add default via "$3"
+done
+# The branch office's own network.
+nx branch ip link add office type dummy
+nx branch ip addr add 10.99.0.1/24 dev office
+nx branch ip link set office up
+
+# LAN client and, on VLAN 30 of the same cable, the guest.
+nx lan ip link set lan0 up
+nx lan ip link add link lan0 name g30 address 52:54:00:00:0f:30 type vlan id 30
+nx lan ip link set g30 netns guest
+nx guest ip link set g30 up
+touch /run/gn-world/ready

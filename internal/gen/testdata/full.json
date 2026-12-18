@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "system": { "hostname": "edge", "domain": "home.arpa", "timezone": "America/Los_Angeles", "flow_offload": true },
+  "wans": [
+    { "id": "wan1", "name": "Fiber", "device": "eth0", "type": "pppoe", "enabled": true,
+      "pppoe": { "username": "user@isp.net", "password": "p@ss word#1", "vlan": 201 },
+      "ipv6": { "enabled": true, "prefix_hint": 56 },
+      "priority": 1, "weight": 3, "monitor": ["1.1.1.1", "9.9.9.9"],
+      "qos": { "enabled": true, "download_mbps": 940, "upload_mbps": 880 } },
+    { "id": "wan2", "name": "Cable", "device": "eth1", "type": "dhcp", "enabled": true,
+      "ipv6": { "enabled": true }, "priority": 2, "weight": 1, "monitor": [],
+      "qos": { "enabled": false } },
+    { "id": "wan3", "name": "Office line", "device": "eth4", "type": "static", "enabled": true,
+      "static": { "address": "203.0.113.10/29", "gateway": "203.0.113.9", "dns": ["203.0.113.53"] },
+      "ipv6": { "enabled": false }, "priority": 3, "weight": 1, "monitor": ["8.8.8.8"],
+      "qos": { "enabled": false } }
+  ],
+  "multiwan": { "mode": "balance", "interval_sec": 5, "fail_count": 3 },
+  "lans": [
+    { "id": "lan", "name": "LAN", "devices": ["eth2", "eth3"], "address": "192.168.1.1/24",
+      "dhcp": { "enabled": true, "start": "192.168.1.100", "end": "192.168.1.250", "lease_hours": 12,
+        "static_leases": [ { "mac": "AA:BB:CC:00:11:22", "ip": "192.168.1.10", "name": "nas" } ] },
+      "ipv6": { "enabled": true, "subnet_id": 0 } },
+    { "id": "iot", "name": "IoT", "role": "iot", "devices": ["eth5"], "address": "10.20.0.1/24",
+      "dhcp": { "enabled": true, "start": "10.20.0.50", "end": "10.20.0.200", "lease_hours": 24, "static_leases": [] },
+      "ipv6": { "enabled": false } },
+    { "id": "guest", "name": "Guest", "role": "guest", "devices": [], "vlan": 30, "parent": "eth3", "address": "10.30.0.1/24",
+      "dhcp": { "enabled": true, "start": "10.30.0.100", "end": "10.30.0.250", "lease_hours": 4, "static_leases": [] },
+      "ipv6": { "enabled": true, "subnet_id": 3 } },
+    { "id": "cams", "name": "Cameras", "role": "custom", "devices": [], "vlan": 40, "parent": "eth5", "address": "10.40.0.1/24",
+      "dhcp": { "enabled": false, "start": "", "end": "", "lease_hours": 12, "static_leases": [] },
+      "ipv6": { "enabled": false } }
+  ],
+  "dns": { "upstream": "custom", "servers": ["1.1.1.1", "2606:4700:4700::1111"], "hosts": [ { "name": "nas.home.arpa", "ip": "192.168.1.10" } ] },
+  "firewall": {
+    "aliases": [
+      { "name": "admins", "type": "hosts", "values": ["192.168.1.20", "192.168.1.21", "fd00::20"], "description": "" },
+      { "name": "web", "type": "ports", "values": ["80", "443", "8000-8100"], "description": "" }
+    ],
+    "rules": [
+      { "id": "lan-any", "interface": "lan", "enabled": true, "action": "pass", "source": "lan-net", "destination": "any", "description": "Allow LAN to any" },
+      { "id": "iot-no-lan", "interface": "iot", "enabled": true, "action": "block", "source": "iot-net", "destination": "lan-net", "log": true, "description": "IoT cannot reach LAN" },
+      { "id": "iot-web", "interface": "iot", "enabled": true, "action": "pass", "protocol": "tcp", "source": "iot-net", "destination": "any", "dest_port": "alias:web", "description": "IoT web only" },
+      { "id": "iot-dns", "interface": "iot", "enabled": true, "action": "pass", "protocol": "tcp/udp", "source": "any", "destination": "self", "dest_port": "53" },
+      { "id": "wan-ping", "interface": "wan2", "enabled": true, "action": "pass", "family": "ipv4", "protocol": "icmp", "source": "any", "destination": "self", "description": "Ping from WAN" },
+      { "id": "admins-v6", "interface": "lan", "enabled": false, "action": "reject", "source": "alias:admins", "destination": "any" }
+    ]
+  },
+  "port_forwards": [
+    { "id": "pf-nas", "name": "NAS HTTPS", "enabled": true, "wan": "any", "protocol": "tcp", "external_port": "8443", "internal_ip": "192.168.1.10", "internal_port": "443", "source": "any", "reflection": true },
+    { "id": "pf-game", "name": "Game server", "enabled": true, "wan": "wan2", "protocol": "tcp/udp", "external_port": "27015-27030", "internal_ip": "192.168.1.30", "source": "any", "reflection": false }
+  ],
+  "management": { "https_port": 443, "allow_lans": ["lan"], "confirm_seconds": 60 }
+}

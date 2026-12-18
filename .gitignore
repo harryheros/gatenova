@@ -1,0 +1,14 @@
+# Build output
+/build/
+/web/node_modules/
+/web/dist/*
+!/web/dist/.gitkeep
+/web/dist-demo/
+/image/mkosi.output/
+/image/mkosi.cache/
+/image/mkosi.extra/usr/bin/novad
+/internal/gen/testdata/out/
+.DS_Store
+/test/qemu/world/gn-world*
+/test/qemu/world/mkosi.output/
+__pycache__/

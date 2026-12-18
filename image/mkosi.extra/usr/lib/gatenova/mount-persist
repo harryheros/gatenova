@@ -1,0 +1,32 @@
+#!/bin/sh
+# Mount the gn-persist partition that sits on the same disk as the running
+# system (never one on another disk, e.g. a USB stick left plugged in), then
+# bind the state directories into the RAM-backed /var.
+set -eu
+root_src=$(findmnt -no SOURCE /)
+disk=$(lsblk -no PKNAME "$root_src" | head -n1)
+# Read the labels straight from the partition table: on first boot
+# systemd-repart has only just created the partition and udev may not have
+# recorded its label yet, so lsblk would not see it.
+part=
+if [ -n "$disk" ]; then
+    for d in /sys/block/"$disk"/*/partition; do
+        [ -e "$d" ] || continue
+        p=$(basename "$(dirname "$d")")
+        if [ "$(blkid -p -s PART_ENTRY_NAME -o value "/dev/$p" 2>/dev/null)" = gn-persist ]; then
+            part=$p
+            break
+        fi
+    done
+fi
+if [ -n "$part" ]; then
+    mount -o noatime,nosuid,nodev,noexec "/dev/$part" /persist
+else
+    echo "gatenova: no gn-persist partition, settings will not survive a reboot" >&2
+    mount -t tmpfs -o mode=0755,nosuid,nodev,noexec,size=64m tmpfs /persist
+fi
+mkdir -p /persist/gatenova /persist/gatenova-api /var/lib/gatenova /var/lib/gatenova-api
+chmod 0700 /persist/gatenova /persist/gatenova-api
+chown gatenova:gatenova /persist/gatenova-api
+mount --bind /persist/gatenova /var/lib/gatenova
+mount --bind /persist/gatenova-api /var/lib/gatenova-api

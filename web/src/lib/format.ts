@@ -1,0 +1,48 @@
+export function bps(v: number, digits = 1): string {
+  if (!isFinite(v) || v <= 0) return '0 bps'
+  const u = ['bps', 'Kbps', 'Mbps', 'Gbps', 'Tbps']
+  let i = 0
+  while (v >= 1000 && i < u.length - 1) { v /= 1000; i++ }
+  return `${v.toFixed(i === 0 ? 0 : v < 100 ? digits : 0)} ${u[i]}`
+}
+
+export function bytes(v: number): string {
+  if (!isFinite(v) || v <= 0) return '0 B'
+  const u = ['B', 'KB', 'MB', 'GB', 'TB']
+  let i = 0
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++ }
+  return `${v.toFixed(i === 0 ? 0 : 1)} ${u[i]}`
+}
+
+export function duration(sec: number): string {
+  sec = Math.max(0, Math.floor(sec))
+  const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60)
+  if (d) return `${d}d ${h}h ${m}m`
+  if (h) return `${h}h ${m}m`
+  if (m) return `${m}m`
+  return `${sec}s`
+}
+
+export function since(iso?: string): string {
+  if (!iso) return ''
+  return duration((Date.now() - new Date(iso).getTime()) / 1000)
+}
+
+export function clock(iso: string): string {
+  const d = new Date(iso)
+  const today = new Date()
+  const t = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  if (d.toDateString() === today.toDateString()) return t
+  const y = new Date(today.getTime() - 86400e3)
+  if (d.toDateString() === y.toDateString()) return `Yesterday ${t}`
+  return d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + t
+}
+
+export function compact(n: number): string {
+  if (n < 1000) return String(n)
+  if (n < 1e6) return (n / 1000).toFixed(n < 1e4 ? 1 : 0) + 'K'
+  return (n / 1e6).toFixed(1) + 'M'
+}
+
+export const typeLabel: Record<string, string> = { dhcp: 'DHCP', pppoe: 'PPPoE', static: 'Static' }
+export const protoLabel: Record<string, string> = { any: 'Any', tcp: 'TCP', udp: 'UDP', 'tcp/udp': 'TCP/UDP', icmp: 'ICMP' }

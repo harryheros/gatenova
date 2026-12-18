@@ -1,0 +1,15 @@
+[Unit]
+Description=GateNova settings partition
+DefaultDependencies=no
+After=systemd-repart.service local-fs-pre.target var.mount systemd-sysusers.service
+Wants=systemd-repart.service
+Before=local-fs.target gatenova-boot.service
+RequiresMountsFor=/var
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/gatenova/mount-persist
+
+[Install]
+WantedBy=local-fs.target

@@ -1,0 +1,51 @@
+"""Internet services for one ISP namespace of the test world.
+
+HTTP on 198.51.100.10:80: GET /ip answers "<isp> <client address>",
+other GETs serve /srv/www, POSTs are appended to /run/gn-world/<isp>-posts.log.
+UDP 514: syslog datagrams appended to /run/gn-world/<isp>-syslog.log.
+"""
+import functools
+import http.server
+import socket
+import sys
+import threading
+
+ISP = sys.argv[1]
+ADDR = "198.51.100.10"
+
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/ip":
+            body = f"{ISP} {self.client_address[0]}\n".encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        super().do_GET()
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(n)
+        with open(f"/run/gn-world/{ISP}-posts.log", "ab") as f:
+            f.write(self.path.encode() + b" " + body.replace(b"\n", b" ") + b"\n")
+        self.send_response(204)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+def syslog():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind((ADDR, 514))
+    while True:
+        data, _ = s.recvfrom(65535)
+        with open(f"/run/gn-world/{ISP}-syslog.log", "ab") as f:
+            f.write(data.replace(b"\n", b" ") + b"\n")
+
+
+threading.Thread(target=syslog, daemon=True).start()
+handler = functools.partial(Handler, directory="/srv/www")
+http.server.ThreadingHTTPServer((ADDR, 80), handler).serve_forever()

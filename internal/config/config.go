@@ -1,0 +1,651 @@
+// Package config defines GateNova's single source of truth: one JSON
+// document that describes the whole router. Everything else on the system
+// (nftables rules, networkd units, dnsmasq, pppd, tc) is generated from it.
+package config
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/netip"
+	"os"
+	"reflect"
+	"sort"
+	"strings"
+)
+
+// SchemaVersion is bumped whenever the on-disk format changes in a way
+// that needs migration.
+const SchemaVersion = 1
+
+type Config struct {
+	Schema       int           `json:"schema"`
+	System       System        `json:"system"`
+	WANs         []WAN         `json:"wans"`
+	MultiWAN     MultiWAN      `json:"multiwan"`
+	LANs         []LAN         `json:"lans"`
+	DNS          DNS           `json:"dns"`
+	Firewall     Firewall      `json:"firewall"`
+	PortForwards []PortForward `json:"port_forwards"`
+	Management   Management    `json:"management"`
+	WireGuard    WireGuard     `json:"wireguard"`
+	Routes       []Route       `json:"routes"`
+	PolicyRoutes []PolicyRoute `json:"policy_routes"`
+	DDNS         []DDNS        `json:"ddns"`
+	UPnP         UPnP          `json:"upnp"`
+	Notify       Notify        `json:"notify"`
+	Syslog       Syslog        `json:"syslog"`
+	Update       Update        `json:"update"`
+}
+
+type System struct {
+	Hostname string `json:"hostname"`
+	Domain   string `json:"domain"`
+	Timezone string `json:"timezone"`
+	// FlowOffload enables the nftables software flowtable fast path.
+	// Established connections skip the full forwarding path, which is the
+	// single largest forwarding speed-up available in the kernel.
+	FlowOffload bool `json:"flow_offload"`
+}
+
+type WANType string
+
+const (
+	WANDHCP   WANType = "dhcp"
+	WANPPPoE  WANType = "pppoe"
+	WANStatic WANType = "static"
+)
+
+type WAN struct {
+	ID      string  `json:"id"`   // short stable id, e.g. "wan1"
+	Name    string  `json:"name"` // display name, e.g. "Fiber"
+	Device  string  `json:"device"`
+	Type    WANType `json:"type"`
+	Enabled bool    `json:"enabled"`
+	MTU     int     `json:"mtu,omitempty"`
+	MAC     string  `json:"mac,omitempty"` // optional MAC clone
+
+	PPPoE  *PPPoE  `json:"pppoe,omitempty"`
+	Static *Static `json:"static,omitempty"`
+	IPv6   WANIPv6 `json:"ipv6"`
+
+	// Multi-WAN
+	Priority int      `json:"priority"` // failover order, 1 = primary
+	Weight   int      `json:"weight"`   // load-balance share
+	Monitor  []string `json:"monitor"`  // hosts pinged for health checks
+
+	QoS QoS `json:"qos"`
+
+	// AllowPrivate lets new connections from private, shared (CGNAT) and
+	// link-local source addresses in on this line. Off (the default), they
+	// are dropped, except from the line's own network (a modem in front).
+	AllowPrivate bool `json:"allow_private,omitempty"`
+}
+
+type PPPoE struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+	Service  string `json:"service,omitempty"`
+	VLAN     int    `json:"vlan,omitempty"` // some ISPs require tagged PPPoE
+}
+
+type Static struct {
+	Address string   `json:"address"` // CIDR, e.g. 203.0.113.10/24
+	Gateway string   `json:"gateway"`
+	DNS     []string `json:"dns"`
+}
+
+type WANIPv6 struct {
+	Enabled bool `json:"enabled"`
+	// PrefixHint is the delegated prefix length requested from the ISP (e.g. 56, 60, 64).
+	PrefixHint int `json:"prefix_hint"`
+}
+
+type QoS struct {
+	Enabled      bool `json:"enabled"`
+	DownloadMbps int  `json:"download_mbps"`
+	UploadMbps   int  `json:"upload_mbps"`
+}
+
+type MultiWANMode string
+
+const (
+	MWFailover MultiWANMode = "failover"
+	MWBalance  MultiWANMode = "balance"
+)
+
+type MultiWAN struct {
+	Mode MultiWANMode `json:"mode"`
+	// Seconds between health probes and how many consecutive failures
+	// mark a line as down.
+	IntervalSec int `json:"interval_sec"`
+	FailCount   int `json:"fail_count"`
+}
+
+// Network roles decide what a LAN may reach once its own firewall rules
+// have had their say (rules are checked first, top to bottom).
+const (
+	RoleTrusted = "trusted" // everything, except guest networks
+	RoleIoT     = "iot"     // the internet only; trusted networks may reach in
+	RoleGuest   = "guest"   // the internet only; isolated from every other network
+	RoleCustom  = "custom"  // only what its rules allow
+)
+
+type LAN struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Role string `json:"role"`
+	// Untagged ports. More than one becomes a bridge. Empty for a VLAN.
+	Devices []string `json:"devices"`
+	// VLAN is an 802.1Q id (1-4094) carried on Parent, a port that may also
+	// belong to an untagged LAN. 0 means untagged.
+	VLAN    int     `json:"vlan,omitempty"`
+	Parent  string  `json:"parent,omitempty"`
+	Address string  `json:"address"` // router address in CIDR, e.g. 192.168.1.1/24
+	DHCP    DHCP    `json:"dhcp"`
+	IPv6    LANIPv6 `json:"ipv6"`
+}
+
+type DHCP struct {
+	Enabled      bool          `json:"enabled"`
+	Start        string        `json:"start"`
+	End          string        `json:"end"`
+	LeaseHours   int           `json:"lease_hours"`
+	StaticLeases []StaticLease `json:"static_leases"`
+	// DNS servers handed to the LAN's devices, by DHCP (IPv4) and in router
+	// advertisements (IPv6). Empty: the router itself.
+	DNS []string `json:"dns"`
+}
+
+// MaxDHCPDNS is how many DNS servers a LAN may hand out.
+const MaxDHCPDNS = 4
+
+// DNSServers splits the LAN's own DNS servers by family. Both empty when
+// devices use the router.
+func (d DHCP) DNSServers() (v4, v6 []string) {
+	for _, s := range d.DNS {
+		if a, err := netip.ParseAddr(s); err == nil {
+			if a.Is4() {
+				v4 = append(v4, a.String())
+			} else {
+				v6 = append(v6, a.String())
+			}
+		}
+	}
+	return v4, v6
+}
+
+type StaticLease struct {
+	MAC  string `json:"mac"`
+	IP   string `json:"ip"`
+	Name string `json:"name"`
+}
+
+type LANIPv6 struct {
+	Enabled  bool `json:"enabled"`
+	SubnetID int  `json:"subnet_id"`
+}
+
+type DNS struct {
+	// Upstream is where questions dnsmasq cannot answer go: "auto" (the
+	// ISP's servers), "custom" (Servers, unencrypted) or "encrypted".
+	Upstream  string       `json:"upstream"`
+	Servers   []string     `json:"servers"`
+	Encrypted EncryptedDNS `json:"encrypted"`
+	Filter    DNSFilter    `json:"filter"`
+	// DNSSEC makes dnsmasq check signatures and refuse forged answers.
+	DNSSEC bool        `json:"dnssec"`
+	Hosts  []HostEntry `json:"hosts"`
+}
+
+type HostEntry struct {
+	Name string `json:"name"`
+	IP   string `json:"ip"`
+}
+
+type Firewall struct {
+	Aliases []Alias `json:"aliases"`
+	// Rules are evaluated per ingress interface, top to bottom, first match
+	// wins. Interface is a LAN or WAN id.
+	Rules []Rule `json:"rules"`
+}
+
+type AliasType string
+
+const (
+	AliasHosts AliasType = "hosts" // IPs or CIDRs
+	AliasPorts AliasType = "ports" // ports or ranges
+)
+
+type Alias struct {
+	Name        string    `json:"name"`
+	Type        AliasType `json:"type"`
+	Values      []string  `json:"values"`
+	Description string    `json:"description"`
+}
+
+type Action string
+
+const (
+	ActPass   Action = "pass"
+	ActBlock  Action = "block"
+	ActReject Action = "reject"
+)
+
+type Rule struct {
+	ID          string `json:"id"`
+	Interface   string `json:"interface"`
+	Enabled     bool   `json:"enabled"`
+	Action      Action `json:"action"`
+	Family      string `json:"family"`   // any | ipv4 | ipv6
+	Protocol    string `json:"protocol"` // any | tcp | udp | tcp/udp | icmp
+	Source      string `json:"source"`   // any | <iface>-net | alias:<name> | CIDR | IP
+	Destination string `json:"destination"`
+	DestPort    string `json:"dest_port"` // "" | 443 | 8000-8100 | alias:<name>
+	Log         bool   `json:"log"`
+	Description string `json:"description"`
+}
+
+// PortForward is the task-shaped way to expose a LAN service. A matching
+// firewall pass rule is generated automatically and shown (read-only) in
+// the WAN rule table.
+type PortForward struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Enabled      bool   `json:"enabled"`
+	WAN          string `json:"wan"`      // WAN id or "any"
+	Protocol     string `json:"protocol"` // tcp | udp | tcp/udp
+	ExternalPort string `json:"external_port"`
+	InternalIP   string `json:"internal_ip"`
+	InternalPort string `json:"internal_port"` // empty => same as external
+	Source       string `json:"source"`        // any | CIDR | alias:<name>
+	Reflection   bool   `json:"reflection"`    // NAT loopback for LAN clients
+}
+
+type Management struct {
+	HTTPSPort int `json:"https_port"`
+	// LANs from which the web UI is reachable. The anti-lockout rule always
+	// keeps the first LAN reachable regardless of user rules.
+	AllowLANs []string `json:"allow_lans"`
+	// ConfirmSeconds is how long a risky change waits for the user to
+	// confirm before it is rolled back automatically.
+	ConfirmSeconds int `json:"confirm_seconds"`
+	// SSH opens the console menu over SSH, on the same networks as the web
+	// interface and never on a WAN. Off by default.
+	SSH SSH `json:"ssh"`
+}
+
+// SSH is the optional SSH access. Administrator accounts sign in with
+// their password (and two-step code) or with a public key added to their
+// account; read-only accounts cannot.
+type SSH struct {
+	Enabled bool `json:"enabled"`
+	Port    int  `json:"port"`
+	// KeysOnly refuses passwords: public keys only.
+	KeysOnly bool `json:"keys_only"`
+}
+
+// Load reads and decodes a config file (see Parse).
+func Load(path string) (*Config, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return Parse(b)
+}
+
+// Parse decodes a saved config. Settings this version does not know are
+// left out instead of failing: they come from a newer version, which the
+// router ran before going back to this one from the boot menu, and the
+// rest of the file is still good. Unknown reports them (for a warning).
+// Settings sent through the API are decoded strictly instead.
+func Parse(b []byte) (*Config, error) {
+	var c Config
+	if err := json.Unmarshal(b, &c); err != nil {
+		return nil, fmt.Errorf("malformed config: %w", err)
+	}
+	c.Normalize()
+	return &c, nil
+}
+
+// Unknown lists the settings in a saved config that this version does not
+// know (the first one per object), as JSON paths.
+func Unknown(b []byte) []string {
+	var out []string
+	var walk func(v reflect.Type, raw json.RawMessage, path string)
+	walk = func(t reflect.Type, raw json.RawMessage, path string) {
+		for t.Kind() == reflect.Pointer {
+			t = t.Elem()
+		}
+		switch t.Kind() {
+		case reflect.Struct:
+			var m map[string]json.RawMessage
+			if json.Unmarshal(raw, &m) != nil {
+				return
+			}
+			known := map[string]reflect.StructField{}
+			for i := 0; i < t.NumField(); i++ {
+				f := t.Field(i)
+				name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+				if name == "" {
+					name = f.Name
+				}
+				if name != "-" {
+					known[name] = f
+				}
+			}
+			keys := make([]string, 0, len(m))
+			for k := range m {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				f, ok := known[k]
+				if !ok {
+					out = append(out, strings.TrimPrefix(path+"."+k, "."))
+					continue
+				}
+				walk(f.Type, m[k], path+"."+k)
+			}
+		case reflect.Slice:
+			var items []json.RawMessage
+			if json.Unmarshal(raw, &items) != nil {
+				return
+			}
+			for i, it := range items {
+				walk(t.Elem(), it, fmt.Sprintf("%s[%d]", path, i))
+			}
+		}
+	}
+	walk(reflect.TypeOf(Config{}), b, "")
+	return out
+}
+
+func (c *Config) Marshal() []byte {
+	b, _ := json.MarshalIndent(c, "", "  ")
+	return append(b, '\n')
+}
+
+func (c *Config) Clone() *Config {
+	var out Config
+	_ = json.Unmarshal(c.Marshal(), &out)
+	return &out
+}
+
+// Normalize fills zero values with defaults so older or minimal files keep
+// working. It never changes values the user has set.
+func (c *Config) Normalize() {
+	if c.Schema == 0 {
+		c.Schema = SchemaVersion
+	}
+	if c.System.Hostname == "" {
+		c.System.Hostname = "gatenova"
+	}
+	if c.System.Domain == "" {
+		c.System.Domain = "lan"
+	}
+	if c.System.Timezone == "" {
+		c.System.Timezone = "UTC"
+	}
+	if c.MultiWAN.Mode == "" {
+		c.MultiWAN.Mode = MWFailover
+	}
+	if c.MultiWAN.IntervalSec <= 0 {
+		c.MultiWAN.IntervalSec = 5
+	}
+	if c.MultiWAN.FailCount <= 0 {
+		c.MultiWAN.FailCount = 3
+	}
+	for i := range c.WANs {
+		w := &c.WANs[i]
+		if w.Priority <= 0 {
+			w.Priority = i + 1
+		}
+		if w.Weight <= 0 {
+			w.Weight = 1
+		}
+		if len(w.Monitor) == 0 {
+			w.Monitor = []string{"1.1.1.1", "8.8.8.8"}
+		}
+		if w.IPv6.PrefixHint == 0 {
+			w.IPv6.PrefixHint = 56
+		}
+	}
+	for i := range c.LANs {
+		if c.LANs[i].DHCP.LeaseHours <= 0 {
+			c.LANs[i].DHCP.LeaseHours = 12
+		}
+		if c.LANs[i].Role == "" {
+			c.LANs[i].Role = RoleTrusted
+		}
+		if c.LANs[i].Devices == nil {
+			c.LANs[i].Devices = []string{}
+		}
+	}
+	c.WireGuard.normalize()
+	c.normalizeExtras()
+	c.normalizeUpdate()
+	c.normalizeNotify(c.Notify.MinOutageMinutes == 0 && c.Notify.Events == (NotifyEvents{}))
+	if c.DNS.Upstream == "" {
+		c.DNS.Upstream = DNSAuto
+	}
+	if c.DNS.Servers == nil {
+		c.DNS.Servers = []string{}
+	}
+	if c.DNS.Hosts == nil {
+		c.DNS.Hosts = []HostEntry{}
+	}
+	c.DNS.Encrypted.normalize()
+	c.DNS.Filter.normalize()
+	for i := range c.Firewall.Rules {
+		r := &c.Firewall.Rules[i]
+		if r.Family == "" {
+			r.Family = "any"
+		}
+		if r.Protocol == "" {
+			r.Protocol = "any"
+		}
+		if r.Source == "" {
+			r.Source = "any"
+		}
+		if r.Destination == "" {
+			r.Destination = "any"
+		}
+	}
+	for i := range c.PortForwards {
+		p := &c.PortForwards[i]
+		if p.WAN == "" {
+			p.WAN = "any"
+		}
+		if p.Protocol == "" {
+			p.Protocol = "tcp"
+		}
+		if p.Source == "" {
+			p.Source = "any"
+		}
+	}
+	if c.Management.HTTPSPort == 0 {
+		c.Management.HTTPSPort = 443
+	}
+	if len(c.Management.AllowLANs) == 0 && len(c.LANs) > 0 {
+		c.Management.AllowLANs = []string{c.LANs[0].ID}
+	}
+	if c.Management.SSH.Port == 0 {
+		c.Management.SSH.Port = 22
+	}
+	if c.Management.ConfirmSeconds == 0 {
+		c.Management.ConfirmSeconds = 60
+	}
+	if c.WANs == nil {
+		c.WANs = []WAN{}
+	}
+	if c.LANs == nil {
+		c.LANs = []LAN{}
+	}
+	if c.PortForwards == nil {
+		c.PortForwards = []PortForward{}
+	}
+	if c.Firewall.Rules == nil {
+		c.Firewall.Rules = []Rule{}
+	}
+	if c.Firewall.Aliases == nil {
+		c.Firewall.Aliases = []Alias{}
+	}
+	fillLists(reflect.ValueOf(c).Elem())
+}
+
+// fillLists turns every nil list in the config, however deep, into an
+// empty one. The web interface reads each list as an array, and a null in
+// the saved file (a console edit that filtered a list down to nothing, an
+// older file) left a page unable to open. Nil pointers stay nil: for the
+// optional sections (PPPoE, Static) that means "not set".
+func fillLists(v reflect.Value) {
+	switch v.Kind() {
+	case reflect.Pointer:
+		if !v.IsNil() {
+			fillLists(v.Elem())
+		}
+	case reflect.Struct:
+		for i := 0; i < v.NumField(); i++ {
+			if f := v.Field(i); f.CanSet() {
+				fillLists(f)
+			}
+		}
+	case reflect.Slice:
+		if v.IsNil() {
+			v.Set(reflect.MakeSlice(v.Type(), 0, 0))
+			return
+		}
+		for i := 0; i < v.Len(); i++ {
+			fillLists(v.Index(i))
+		}
+	}
+}
+
+// Default returns the factory configuration: first NIC is WAN (DHCP), the
+// rest are bridged into one LAN at 192.168.1.1/24.
+func Default(nics []string) *Config {
+	wanDev, lanDevs := "eth0", []string{"eth1"}
+	if len(nics) > 0 {
+		wanDev = nics[0]
+		if len(nics) == 1 && wanDev == "eth1" {
+			lanDevs = []string{"eth0"}
+		}
+	}
+	if len(nics) > 1 {
+		lanDevs = nics[1:]
+	}
+	c := &Config{
+		Schema: SchemaVersion,
+		System: System{Hostname: "gatenova", Domain: "lan", Timezone: "America/New_York", FlowOffload: true},
+		WANs: []WAN{{
+			ID: "wan1", Name: "WAN 1", Device: wanDev, Type: WANDHCP, Enabled: true,
+			IPv6: WANIPv6{Enabled: true, PrefixHint: 56},
+		}},
+		MultiWAN: MultiWAN{Mode: MWFailover},
+		LANs: []LAN{{
+			ID: "lan", Name: "LAN", Devices: lanDevs, Address: "192.168.1.1/24",
+			DHCP: DHCP{Enabled: true, Start: "192.168.1.20", End: "192.168.1.250", LeaseHours: 12, StaticLeases: []StaticLease{}},
+			Role: RoleTrusted, IPv6: LANIPv6{Enabled: true},
+		}},
+		DNS: DNS{Upstream: "auto", Servers: []string{}, Hosts: []HostEntry{}},
+		Firewall: Firewall{
+			Aliases: []Alias{},
+			Rules:   []Rule{},
+		},
+		PortForwards: []PortForward{},
+		Management:   Management{HTTPSPort: 443, AllowLANs: []string{"lan"}, ConfirmSeconds: 60},
+	}
+	c.Normalize()
+	return c
+}
+
+// Interface names used on the system. PPPoE WANs get a deterministic ppp
+// interface name; multi-device LANs become a bridge; VLAN LANs are vl-<id>.
+
+func (w *WAN) IfName() string {
+	if w.Type == WANPPPoE {
+		return "ppp-" + w.ID
+	}
+	return w.Device
+}
+
+// LowerDevice is the Ethernet device carrying the WAN (the VLAN sub-device
+// for tagged PPPoE).
+func (w *WAN) LowerDevice() string {
+	if w.Type == WANPPPoE && w.PPPoE != nil && w.PPPoE.VLAN > 0 {
+		return fmt.Sprintf("%s.%d", w.Device, w.PPPoE.VLAN)
+	}
+	return w.Device
+}
+
+func (l *LAN) IfName() string {
+	if l.VLAN > 0 {
+		return "vl-" + l.ID
+	}
+	if len(l.Devices) == 1 {
+		return l.Devices[0]
+	}
+	return "br-" + l.ID
+}
+
+// Mark is the firewall mark / routing table offset for a WAN (1-based by
+// position).
+func (c *Config) WANIndex(id string) int {
+	for i := range c.WANs {
+		if c.WANs[i].ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+func (c *Config) FindWAN(id string) *WAN {
+	if i := c.WANIndex(id); i >= 0 {
+		return &c.WANs[i]
+	}
+	return nil
+}
+
+func (c *Config) FindLAN(id string) *LAN {
+	for i := range c.LANs {
+		if c.LANs[i].ID == id {
+			return &c.LANs[i]
+		}
+	}
+	return nil
+}
+
+func (c *Config) FindAlias(name string) *Alias {
+	for i := range c.Firewall.Aliases {
+		if c.Firewall.Aliases[i].Name == name {
+			return &c.Firewall.Aliases[i]
+		}
+	}
+	return nil
+}
+
+func (c *Config) EnabledWANs() []*WAN {
+	var out []*WAN
+	for i := range c.WANs {
+		if c.WANs[i].Enabled {
+			out = append(out, &c.WANs[i])
+		}
+	}
+	return out
+}
+
+// IPv6WAN returns the WAN that provides the delegated IPv6 prefix: the
+// highest-priority enabled WAN with IPv6 on. GateNova 1.0 routes IPv6
+// through a single WAN.
+func (c *Config) IPv6WAN() *WAN {
+	var best *WAN
+	for _, w := range c.EnabledWANs() {
+		if !w.IPv6.Enabled {
+			continue
+		}
+		if best == nil || w.Priority < best.Priority {
+			best = w
+		}
+	}
+	return best
+}

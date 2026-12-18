@@ -1,0 +1,17 @@
+[Unit]
+Description=GateNova SSH (the console menu over SSH)
+# Started and stopped by the agent when SSH is turned on or off in the
+# settings; it reads the port from the file the agent writes.
+After=gatenova-agent.service gatenova-api.service
+Wants=gatenova-api.service
+ConditionPathExists=/run/gatenova/ssh.json
+
+[Service]
+ExecStart=/usr/bin/novad ssh
+Restart=on-failure
+RestartSec=2
+UMask=0077
+ProtectClock=yes
+ProtectKernelModules=yes
+SystemCallArchitectures=native
+MemoryMax=128M

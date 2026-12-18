@@ -1,0 +1,18 @@
+# A/B system updates. GN_UPDATE_URL is replaced at build time
+# (make image GN_UPDATE_URL=https://...); the directory must contain
+# SHA256SUMS next to the files, e.g. a GitHub "releases/latest/download/" URL.
+[Transfer]
+ProtectVersion=%A
+Verify=yes
+
+[Source]
+Type=url-file
+Path=@GN_UPDATE_URL@
+MatchPattern=gatenova-@v.root.raw.xz
+
+[Target]
+Type=partition
+Path=auto
+MatchPattern=gatenova_@v
+MatchPartitionType=root
+ReadOnly=1

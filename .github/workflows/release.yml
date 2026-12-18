@@ -1,0 +1,81 @@
+name: release
+
+# Publishing a release on GitHub (for example tag v1.0.0) builds the disk
+# images and update files and attaches them, with SHA256SUMS, to that
+# release. Routers fetch updates from the latest published release.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+  # signed build provenance (Sigstore), checked with gh attestation verify
+  id-token: write
+  attestations: write
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap systemd-boot systemd-ukify \
+            erofs-utils dosfstools mtools zstd xz-utils qemu-utils debian-archive-keyring python3-pefile \
+            xorriso fdisk binutils
+          sudo python3 -m pip install --break-system-packages "git+https://github.com/systemd/mkosi@v25.3"
+      - name: test
+        run: make check
+      - name: image
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          v="${TAG#v}"
+          case "$v" in
+            *[!0-9A-Za-z.+~_-]*|"") echo "invalid release tag: $TAG" >&2; exit 1 ;;
+          esac
+          # Build novad unprivileged before invoking sudo for mkosi.
+          make novad VERSION="$v"
+          sudo env "PATH=$PATH" make image VERSION="$v"
+          sudo env "PATH=$PATH" make vm-images VERSION="$v"
+          sudo env "PATH=$PATH" make iso VERSION="$v"
+          sudo chown -R "$(id -u):$(id -g)" build image/mkosi.output
+      - name: signing key and release assets
+        # Import the signing key only after privileged image builds complete.
+        # Routers install only updates whose SHA256SUMS is signed by the key
+        # in image/gatenova-release.gpg; its private half is this secret.
+        env:
+          GN_SIGNING_KEY: ${{ secrets.GN_SIGNING_KEY }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          v="${TAG#v}"
+          test -f image/gatenova-release.gpg || { echo "image/gatenova-release.gpg is missing"; exit 1; }
+          test -n "$GN_SIGNING_KEY" || { echo "the GN_SIGNING_KEY secret is missing"; exit 1; }
+          printf '%s\n' "$GN_SIGNING_KEY" | gpg --batch --import
+          fpr=$(gpg --with-colons --show-keys image/gatenova-release.gpg | awk -F: '/^fpr:/ { print $10; exit }')
+          gpg --list-secret-keys "$fpr" > /dev/null # the secret matches the key routers trust
+          make release-assets VERSION="$v" GN_SIGN_KEY="$fpr"
+          gpg --verify build/release/SHA256SUMS.gpg build/release/SHA256SUMS
+          cat build/release/SHA256SUMS
+      - name: attest
+        # proves each file was built by this workflow from this tag's
+        # commit: a file swapped later, with its checksum, fails the check
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: build/release/gatenova-*
+      - name: upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" build/release/* --clobber

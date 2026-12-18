@@ -1,0 +1,679 @@
+package agent
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"gatenova/internal/config"
+)
+
+// Serve exposes the agent on a Unix socket readable by the API's group.
+// Every request is structured JSON; nothing here runs caller-supplied
+// commands.
+func (a *Agent) Serve(socket string, gid int) error {
+	_ = os.Remove(socket)
+	_ = os.MkdirAll(dirOf(socket), 0o755)
+	// Create the socket without world access from the first instant.
+	old := syscall.Umask(0o117)
+	ln, err := net.Listen("unix", socket)
+	syscall.Umask(old)
+	if err != nil {
+		return err
+	}
+	if gid >= 0 {
+		_ = os.Chown(socket, 0, gid)
+	}
+	_ = os.Chmod(socket, 0o660)
+	srv := &http.Server{Handler: a.Handler(), ReadHeaderTimeout: 5 * time.Second}
+	return srv.Serve(ln)
+}
+
+func (a *Agent) Handler() http.Handler {
+	m := http.NewServeMux()
+
+	m.HandleFunc("GET /v1/state", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, a.State()) })
+	m.HandleFunc("PUT /v1/candidate", func(w http.ResponseWriter, r *http.Request) {
+		var c config.Config
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&c); err != nil {
+			writeErr(w, 400, err)
+			return
+		}
+		if err := a.SetCandidate(&c); err != nil {
+			writeErr(w, 422, err)
+			return
+		}
+		writeJSON(w, 200, a.State())
+	})
+	m.HandleFunc("POST /v1/discard", func(w http.ResponseWriter, r *http.Request) { respond(w, a.Discard(), a.State()) })
+	m.HandleFunc("POST /v1/apply", func(w http.ResponseWriter, r *http.Request) {
+		res, err := a.ApplyAs(sanitize(r.Header.Get("X-GateNova-User")))
+		switch {
+		case errors.Is(err, ErrNoChanges), errors.Is(err, ErrConfirmPending):
+			writeErr(w, 409, err)
+		case err != nil:
+			writeErr(w, 500, err)
+		default:
+			writeJSON(w, 200, res)
+		}
+	})
+	m.HandleFunc("POST /v1/confirm", func(w http.ResponseWriter, r *http.Request) { respond(w, a.Confirm(), a.State()) })
+	m.HandleFunc("POST /v1/revert", func(w http.ResponseWriter, r *http.Request) { respond(w, a.Revert(), a.State()) })
+	m.HandleFunc("POST /v1/reapply", func(w http.ResponseWriter, r *http.Request) {
+		err := a.Reapply(sanitize(r.Header.Get("X-GateNova-User")))
+		if errors.Is(err, ErrConfirmPending) {
+			writeErr(w, 409, err)
+			return
+		}
+		if err != nil {
+			writeErr(w, 500, err)
+			return
+		}
+		writeJSON(w, 200, a.State())
+	})
+	m.HandleFunc("GET /v1/history", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, nonNil(a.History())) })
+	m.HandleFunc("GET /v1/history/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.Atoi(r.PathValue("id"))
+		c, err := a.Snapshot(id)
+		if err != nil {
+			writeErr(w, 404, err)
+			return
+		}
+		writeJSON(w, 200, c)
+	})
+	m.HandleFunc("POST /v1/history/{id}/restore", func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.Atoi(r.PathValue("id"))
+		respond(w, a.Restore(id), a.State())
+	})
+
+	m.HandleFunc("GET /v1/status", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, a.Status()) })
+	m.HandleFunc("GET /v1/traffic", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, nonNil(a.stats.Traffic(r.URL.Query().Get("window"))))
+	})
+	m.HandleFunc("GET /v1/devices", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, nonNil(a.DevicesWithUsage()))
+	})
+	m.HandleFunc("GET /v1/events", func(w http.ResponseWriter, r *http.Request) {
+		n, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		if n <= 0 || n > maxEvents {
+			n = 50
+		}
+		writeJSON(w, 200, a.events.List(n))
+	})
+	m.HandleFunc("POST /v1/events/clear", func(w http.ResponseWriter, r *http.Request) {
+		a.events.Clear()
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
+	m.HandleFunc("POST /v1/events", func(w http.ResponseWriter, r *http.Request) {
+		var e struct {
+			Level Level  `json:"level"`
+			Text  string `json:"text"`
+			Kind  string `json:"kind"`
+			IP    string `json:"ip"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&e); err != nil {
+			writeErr(w, 400, err)
+			return
+		}
+		a.events.Add(e.Level, "%s", e.Text)
+		if e.Kind == "login_failed" && net.ParseIP(e.IP) != nil {
+			a.mu.Lock()
+			cfg := a.running
+			a.mu.Unlock()
+			a.notify.loginFailed(cfg, e.IP, time.Now())
+			go a.flushNotify()
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
+	m.HandleFunc("GET /v1/exposure", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, a.Exposure()) })
+	m.HandleFunc("GET /v1/nics", func(w http.ResponseWriter, r *http.Request) {
+		if a.sys.DryRun() {
+			writeJSON(w, 200, demoNICs())
+			return
+		}
+		writeJSON(w, 200, nonNil(ListNICs()))
+	})
+
+	// Diagnostics
+	m.HandleFunc("POST /v1/diag/ping", func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			Host  string `json:"host"`
+			Count int    `json:"count"`
+			WAN   string `json:"wan"`
+		}
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q) != nil {
+			writeErr(w, 400, errors.New("bad request"))
+			return
+		}
+		out, err := a.Ping(q.Host, q.Count, q.WAN)
+		respond(w, err, map[string]string{"output": out})
+	})
+	m.HandleFunc("POST /v1/diag/traceroute", func(w http.ResponseWriter, r *http.Request) {
+		var q struct{ Host string }
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q) != nil {
+			writeErr(w, 400, errors.New("bad request"))
+			return
+		}
+		out, err := a.Traceroute(q.Host)
+		respond(w, err, map[string]string{"output": out})
+	})
+	m.HandleFunc("POST /v1/diag/lookup", func(w http.ResponseWriter, r *http.Request) {
+		var q struct{ Name string }
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q) != nil {
+			writeErr(w, 400, errors.New("bad request"))
+			return
+		}
+		writeJSON(w, 200, a.Lookup(q.Name))
+	})
+	m.HandleFunc("GET /v1/diag/states", func(w http.ResponseWriter, r *http.Request) {
+		rows, total, err := a.States(1000)
+		respond(w, err, map[string]any{"rows": rows, "total": total})
+	})
+	m.HandleFunc("GET /v1/diag/neighbors", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, a.Neighbors()) })
+	m.HandleFunc("GET /v1/diag/routes", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]string{"output": a.Routes()})
+	})
+	m.HandleFunc("POST /v1/diag/capture", func(w http.ResponseWriter, r *http.Request) {
+		var q CaptureRequest
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q) != nil {
+			writeErr(w, 400, errors.New("bad request"))
+			return
+		}
+		res, err := a.Capture(q)
+		respond(w, err, res)
+	})
+	m.HandleFunc("POST /v1/notify/test", func(w http.ResponseWriter, r *http.Request) {
+		var n config.Notify
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&n); err != nil {
+			writeErr(w, 400, err)
+			return
+		}
+		a.mu.Lock()
+		check := a.running.Clone()
+		a.mu.Unlock()
+		check.Notify = n
+		check.Normalize()
+		if err := check.Validate(); err != nil {
+			var ve *config.ValidationError
+			if errors.As(err, &ve) {
+				writeJSON(w, 422, ve)
+				return
+			}
+			writeErr(w, 400, err)
+			return
+		}
+		writeJSON(w, 200, a.TestNotify(check.Notify))
+	})
+	m.HandleFunc("GET /v1/upnp", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, a.UPnPMappings()) })
+	m.HandleFunc("GET /v1/ddns", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, a.DDNSStatuses()) })
+	m.HandleFunc("POST /v1/ddns/{id}/update", func(w http.ResponseWriter, r *http.Request) {
+		a.ddnsRun(r.PathValue("id"), true)
+		writeJSON(w, 200, a.DDNSStatuses())
+	})
+	m.HandleFunc("GET /v1/wireguard", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, a.WireGuard()) })
+	m.HandleFunc("POST /v1/wireguard/keys", func(w http.ResponseWriter, r *http.Request) {
+		k, err := NewWGKeys()
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 200, k)
+	})
+	m.HandleFunc("GET /v1/firewall/log", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, a.FirewallLog(200)) })
+	m.HandleFunc("POST /v1/firewall/log/clear", func(w http.ResponseWriter, r *http.Request) {
+		a.ClearFirewallLog()
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
+	m.HandleFunc("GET /v1/firewall/stats", func(w http.ResponseWriter, r *http.Request) {
+		a.mu.Lock()
+		cfg := a.running
+		a.mu.Unlock()
+		writeJSON(w, 200, a.stats.FirewallStats(a.sys, cfg))
+	})
+	m.HandleFunc("POST /v1/firewall/stats/reset", func(w http.ResponseWriter, r *http.Request) {
+		err := a.stats.ResetFirewallStats(a.sys)
+		if err == nil {
+			if who := r.Header.Get("X-GateNova-User"); who != "" {
+				a.events.Add(LevelInfo, "Firewall rule counters reset by %s", who)
+			} else {
+				a.events.Add(LevelInfo, "Firewall rule counters reset")
+			}
+		}
+		respond(w, err, map[string]bool{"ok": true})
+	})
+	m.HandleFunc("POST /v1/dns/filter/refresh", func(w http.ResponseWriter, r *http.Request) {
+		info, err := a.RefreshBlocklists()
+		respond(w, err, info)
+	})
+
+	// System
+	m.HandleFunc("POST /v1/system/reset-failed", func(w http.ResponseWriter, r *http.Request) {
+		respond(w, a.ResetFailed(r.Header.Get("X-GateNova-User")), map[string]bool{"ok": true})
+	})
+	m.HandleFunc("POST /v1/system/reboot", func(w http.ResponseWriter, r *http.Request) {
+		if who := r.Header.Get("X-GateNova-User"); who != "" {
+			a.events.Add(LevelWarn, "Reboot requested by %s", who)
+		} else {
+			a.events.Add(LevelWarn, "Reboot requested")
+		}
+		_ = a.usage.save()
+		writeJSON(w, 200, map[string]bool{"ok": true})
+		go func() { time.Sleep(time.Second); _, _ = a.sys.Run("systemctl", "reboot") }()
+	})
+	m.HandleFunc("GET /v1/system/update", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, a.UpdateInfo()) })
+	m.HandleFunc("POST /v1/system/update", func(w http.ResponseWriter, r *http.Request) {
+		out, err := a.InstallUpdate()
+		respond(w, err, map[string]string{"output": out})
+	})
+	// An update file uploaded from the browser: the body is the file itself.
+	m.HandleFunc("POST /v1/system/update/upload", func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength > MaxUpdateFile {
+			writeErr(w, 413, errors.New("this file is too large to be a GateNova update"))
+			return
+		}
+		st, err := a.StageUpdate(http.MaxBytesReader(w, r.Body, MaxUpdateFile), r.ContentLength)
+		switch {
+		case errors.Is(err, ErrNotNewer):
+			writeErr(w, 409, err)
+		case err != nil:
+			writeErr(w, 422, err)
+		default:
+			writeJSON(w, 200, st)
+		}
+	})
+	m.HandleFunc("POST /v1/system/update/staged", func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			Version string `json:"version"`
+		}
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q) != nil {
+			writeErr(w, 400, errors.New("bad request"))
+			return
+		}
+		out, err := a.InstallStagedUpdate(q.Version)
+		respond(w, err, map[string]string{"output": out})
+	})
+	m.HandleFunc("DELETE /v1/system/update/staged", func(w http.ResponseWriter, r *http.Request) {
+		respond(w, a.DiscardStagedUpdate(), map[string]bool{"ok": true})
+	})
+	m.HandleFunc("POST /v1/system/backup/export", func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			Passphrase string `json:"passphrase"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q); err != nil {
+			writeErr(w, 400, errors.New("bad request"))
+			return
+		}
+		a.mu.Lock()
+		cfg := a.running.Clone()
+		a.mu.Unlock()
+		var data []byte
+		var err error
+		encrypted := q.Passphrase != ""
+		if encrypted {
+			data, err = config.EncryptBackup(cfg, q.Passphrase)
+		} else {
+			data, err = json.MarshalIndent(cfg, "", "  ")
+			if err == nil {
+				data = append(data, '\n')
+			}
+		}
+		if err != nil {
+			writeErr(w, 400, err)
+			return
+		}
+		ext := "json"
+		if encrypted {
+			ext = "gnbackup"
+		}
+		name := fmt.Sprintf("gatenova-%s-%s.%s", cfg.System.Hostname, time.Now().Format("2006-01-02"), ext)
+		writeJSON(w, 200, map[string]any{"filename": name, "encrypted": encrypted, "data": string(data)})
+	})
+	m.HandleFunc("POST /v1/system/backup/preview", func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			Data       string `json:"data"`
+			Passphrase string `json:"passphrase"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&q); err != nil {
+			writeErr(w, 400, errors.New("bad request"))
+			return
+		}
+		cfg, encrypted, err := config.DecodeBackup([]byte(q.Data), q.Passphrase)
+		if errors.Is(err, config.ErrBackupEncrypted) {
+			writeJSON(w, 200, map[string]any{"encrypted": true, "need_passphrase": true})
+			return
+		}
+		if err != nil {
+			var ve *config.ValidationError
+			if errors.As(err, &ve) {
+				writeJSON(w, 422, ve)
+				return
+			}
+			writeErr(w, 400, err)
+			return
+		}
+		a.mu.Lock()
+		running := a.running.Clone()
+		a.mu.Unlock()
+		changes := config.Diff(running, cfg)
+		writeJSON(w, 200, map[string]any{
+			"encrypted":     encrypted,
+			"valid":         true,
+			"hostname":      cfg.System.Hostname,
+			"wans":          len(cfg.WANs),
+			"lans":          len(cfg.LANs),
+			"changes":       nonNil(changes),
+			"needs_confirm": config.NeedsConfirm(changes),
+		})
+	})
+	m.HandleFunc("POST /v1/system/backup/restore", func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			Data       string `json:"data"`
+			Passphrase string `json:"passphrase"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&q); err != nil {
+			writeErr(w, 400, errors.New("bad request"))
+			return
+		}
+		cfg, _, err := config.DecodeBackup([]byte(q.Data), q.Passphrase)
+		if err != nil {
+			var ve *config.ValidationError
+			if errors.As(err, &ve) {
+				writeJSON(w, 422, ve)
+				return
+			}
+			writeErr(w, 400, err)
+			return
+		}
+		if err := a.SetCandidate(cfg); err != nil {
+			writeErr(w, 422, err)
+			return
+		}
+		writeJSON(w, 200, a.State())
+	})
+
+	// Hooks from pppd and dnsmasq (root-only callers via the same socket).
+	m.HandleFunc("POST /v1/hook/ppp-up", func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			WAN string   `json:"wan"`
+			DNS []string `json:"dns"`
+		}
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q) != nil {
+			writeErr(w, 400, errors.New("bad request"))
+			return
+		}
+		var dns []string
+		for _, d := range q.DNS {
+			if net.ParseIP(d) != nil {
+				dns = append(dns, d)
+			}
+		}
+		a.health.PPPUp(q.WAN, dns)
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
+	m.HandleFunc("POST /v1/hook/dhcp", func(w http.ResponseWriter, r *http.Request) {
+		var q struct{ Action, MAC, IP, Host string }
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q) != nil {
+			writeErr(w, 400, errors.New("bad request"))
+			return
+		}
+		if q.Action == "add" && net.ParseIP(q.IP) != nil {
+			name := q.Host
+			if name == "" {
+				name = q.MAC
+			}
+			a.events.Add(LevelInfo, "New device: %s (%s)", sanitize(name), q.IP)
+			a.mu.Lock()
+			cfg := a.running
+			a.mu.Unlock()
+			a.notify.event(cfg, "new_device", "New device", fmt.Sprintf("%s joined the network as %s.", sanitize(name), q.IP), time.Now())
+			go a.flushNotify()
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
+	return m
+}
+
+// Status is the dashboard payload.
+type Status struct {
+	System   SystemInfo    `json:"system"`
+	WANs     []WANStatus   `json:"wans"`
+	LANs     []LANStatus   `json:"lans"`
+	Firewall FirewallInfo  `json:"firewall"`
+	QoS      QoSInfo       `json:"qos"`
+	IPv6     IPv6Info      `json:"ipv6"`
+	DNS      DNSInfo       `json:"dns"`
+	Devices  DevCount      `json:"devices"`
+	Confirm  *ConfirmState `json:"confirm,omitempty"`
+	Pending  int           `json:"pending_changes"`
+	MultiWAN string        `json:"multiwan_mode"`
+	Health   HealthSummary `json:"health"`
+	// UpdateAvailable is the newer version the daily check found, if any.
+	UpdateAvailable string `json:"update_available,omitempty"`
+}
+
+type LANStatus struct {
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	IfName  string   `json:"ifname"`
+	Address string   `json:"address"`
+	DHCP    bool     `json:"dhcp"`
+	IPv6    []string `json:"ipv6"`
+	RxBps   float64  `json:"rx_bps"`
+	TxBps   float64  `json:"tx_bps"`
+}
+
+type FirewallInfo struct {
+	Rules        int    `json:"rules"`
+	PortForwards int    `json:"port_forwards"`
+	Blocked      uint64 `json:"blocked"`
+	Offload      bool   `json:"offload"`
+}
+
+type QoSInfo struct {
+	Enabled bool     `json:"enabled"`
+	Lines   []string `json:"lines"`
+}
+
+type IPv6Info struct {
+	Enabled bool     `json:"enabled"`
+	WAN     string   `json:"wan"`
+	Prefix  []string `json:"prefix"`
+}
+
+type DNSInfo struct {
+	Upstream string   `json:"upstream"`
+	Servers  []string `json:"servers"` // what the router asks now
+	// ISP lists the servers the WANs learned (DHCP, PPPoE), whichever
+	// upstream is in use, so the settings can show what "From ISP" means.
+	ISP       []string       `json:"isp"`
+	DNSSEC    bool           `json:"dnssec"`
+	Encrypted *EncryptedInfo `json:"encrypted,omitempty"`
+	Filter    *DNSFilterInfo `json:"filter,omitempty"`
+}
+
+type DevCount struct {
+	Online int `json:"online"`
+	Total  int `json:"total"`
+}
+
+func (a *Agent) Status() Status {
+	a.mu.Lock()
+	cfg := a.running
+	var conf *ConfirmState
+	if a.pending != nil {
+		conf = a.pending.state()
+	}
+	pending := len(config.Diff(a.running, a.candidate))
+	a.mu.Unlock()
+
+	rates := a.stats.Rates()
+	st := Status{System: a.stats.System(cfg, a.Version), Confirm: conf, Pending: pending, MultiWAN: string(cfg.MultiWAN.Mode)}
+	st.WANs = a.health.Status(rates)
+	if st.WANs == nil {
+		st.WANs = []WANStatus{}
+	}
+	for i := range cfg.LANs {
+		l := &cfg.LANs[i]
+		ls := LANStatus{ID: l.ID, Name: l.Name, IfName: l.IfName(), Address: l.Address, DHCP: l.DHCP.Enabled, IPv6: ifaceIPv6Global(l.IfName())}
+		if r, ok := rates[l.IfName()]; ok {
+			ls.RxBps, ls.TxBps = r[0], r[1]
+		}
+		if a.sys.DryRun() && l.IPv6.Enabled {
+			ls.IPv6 = []string{fmt.Sprintf("2001:db8:4a1:%x::1/64", l.IPv6.SubnetID)}
+		}
+		st.LANs = append(st.LANs, ls)
+	}
+	enabledRules := 0
+	for _, r := range cfg.Firewall.Rules {
+		if r.Enabled {
+			enabledRules++
+		}
+	}
+	enabledPF := 0
+	for _, p := range cfg.PortForwards {
+		if p.Enabled {
+			enabledPF++
+		}
+	}
+	st.Firewall = FirewallInfo{Rules: enabledRules, PortForwards: enabledPF, Blocked: a.stats.Blocked(a.sys), Offload: cfg.System.FlowOffload}
+	st.QoS.Lines = []string{}
+	for _, w := range cfg.EnabledWANs() {
+		if w.QoS.Enabled {
+			st.QoS.Enabled = true
+			st.QoS.Lines = append(st.QoS.Lines, w.Name+" "+strconv.Itoa(w.QoS.DownloadMbps)+"/"+strconv.Itoa(w.QoS.UploadMbps)+" Mbps")
+		}
+	}
+	st.IPv6.Prefix = []string{}
+	if w := cfg.IPv6WAN(); w != nil {
+		st.IPv6.Enabled, st.IPv6.WAN = true, w.Name
+		for _, ls := range st.LANs {
+			st.IPv6.Prefix = append(st.IPv6.Prefix, ls.IPv6...)
+		}
+	}
+	st.DNS = DNSInfo{Upstream: cfg.DNS.Upstream, Servers: cfg.DNS.Servers, DNSSEC: cfg.DNS.DNSSEC, Encrypted: a.encryptedInfo(cfg), Filter: a.filterInfo(cfg)}
+	st.DNS.ISP = a.upstreamDNS()
+	switch cfg.DNS.Upstream {
+	case config.DNSAuto:
+		st.DNS.Servers = st.DNS.ISP
+	case config.DNSEncrypted:
+		st.DNS.Servers = []string{}
+		for _, s := range cfg.DNS.EncryptedServers() {
+			st.DNS.Servers = append(st.DNS.Servers, cmp.Or(s.Addr, s.Host))
+		}
+	}
+	devs := Devices(a.sys, cfg)
+	st.Devices.Total = len(devs)
+	for _, d := range devs {
+		if d.Online {
+			st.Devices.Online++
+		}
+	}
+	st.Health = a.healthSummary(cfg, st.WANs, st.System)
+	if v := a.availableUpdate(); v != "" && versionNewer(v, a.Version) {
+		st.UpdateAvailable = v
+	}
+	return st
+}
+
+// upstreamDNS lists the servers systemd-resolved learned from the WANs.
+func (a *Agent) upstreamDNS() []string {
+	if a.sys.DryRun() {
+		return []string{"203.0.113.53", "203.0.113.54"}
+	}
+	out, err := a.sys.Run("resolvectl", "dns")
+	if err != nil {
+		return []string{}
+	}
+	seen := map[string]bool{}
+	res := []string{}
+	for _, line := range strings.Split(out, "\n") {
+		_, list, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		for _, f := range strings.Fields(list) {
+			if net.ParseIP(f) != nil && !seen[f] {
+				seen[f] = true
+				res = append(res, f)
+			}
+		}
+	}
+	return res
+}
+
+func demoNICs() []NIC {
+	return []NIC{
+		{Name: "enp1s0", MAC: "00:e0:4c:68:01:a1", Driver: "igc", Carrier: true, SpeedMb: 2500},
+		{Name: "enp2s0", MAC: "00:e0:4c:68:01:a2", Driver: "igc", Carrier: true, SpeedMb: 2500},
+		{Name: "enp3s0", MAC: "00:e0:4c:68:01:a3", Driver: "igc", Carrier: true, SpeedMb: 1000},
+		{Name: "enp4s0", MAC: "00:e0:4c:68:01:a4", Driver: "igc", Carrier: false},
+	}
+}
+
+func sanitize(s string) string {
+	b := []rune{}
+	for _, r := range s {
+		if r >= 0x20 && r != 0x7f && len(b) < 64 {
+			b = append(b, r)
+		}
+	}
+	return string(b)
+}
+
+func respond(w http.ResponseWriter, err error, ok any) {
+	if err != nil {
+		var ve *config.ValidationError
+		if errors.As(err, &ve) {
+			writeErr(w, 422, err)
+			return
+		}
+		writeErr(w, 400, err)
+		return
+	}
+	writeJSON(w, 200, ok)
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		slog.Debug("write", "err", err)
+	}
+}
+
+// writeErr returns {"error": "...", "fields": [...]} so the UI can mark
+// fields for validation errors.
+func writeErr(w http.ResponseWriter, code int, err error) {
+	body := map[string]any{"error": err.Error()}
+	var ve *config.ValidationError
+	if errors.As(err, &ve) {
+		body["error"] = "Some settings need attention."
+		body["fields"] = ve.Errors
+	}
+	writeJSON(w, code, body)
+}
+
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
+
+func dirOf(p string) string {
+	if i := strings.LastIndex(p, "/"); i > 0 {
+		return p[:i]
+	}
+	return "."
+}

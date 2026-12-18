@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+systemctl enable gn-world.service
+systemctl mask systemd-networkd.service systemd-networkd.socket systemd-networkd-wait-online.service 2>/dev/null || true

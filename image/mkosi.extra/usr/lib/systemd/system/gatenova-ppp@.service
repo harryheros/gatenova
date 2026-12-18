@@ -1,0 +1,8 @@
+[Unit]
+Description=GateNova PPPoE session %i
+After=gatenova-agent.service
+
+[Service]
+ExecStart=/usr/sbin/pppd nodetach file /run/gatenova/ppp/%i.options
+Restart=always
+RestartSec=5

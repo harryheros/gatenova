@@ -1,0 +1,16 @@
+[Unit]
+Description=GateNova early setup (firewall and generated config)
+DefaultDependencies=no
+Requires=gatenova-persist.service
+After=gatenova-persist.service systemd-udev-trigger.service systemd-tmpfiles-setup.service
+Before=systemd-networkd.service network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/novad boot
+TimeoutStartSec=60
+
+[Install]
+WantedBy=sysinit.target

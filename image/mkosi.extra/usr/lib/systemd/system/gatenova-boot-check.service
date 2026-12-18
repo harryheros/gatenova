@@ -1,0 +1,16 @@
+# A new system version counts as good, and stops being on trial, only once
+# the agent and the web interface are up. Until then systemd-boot keeps
+# counting the version's boot attempts, and after three failed ones it
+# starts the previous version again.
+[Unit]
+Description=GateNova start-up check
+After=gatenova-agent.service gatenova-api.service
+Before=boot-complete.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'for i in $(seq 120); do [ -S /run/gatenova/agent.sock ] && systemctl -q is-active gatenova-agent.service gatenova-api.service && exit 0; sleep 1; done; echo "agent or web interface not running" >&2; exit 1'
+
+[Install]
+RequiredBy=boot-complete.target

@@ -1,2 +1,112 @@
-# gatenova
-Modern immutable Linux firewall and router OS with nftables, WireGuard, encrypted DNS, multi-WAN, atomic A/B updates, and a clean web interface.
+# GateNova
+
+> A modern firewall and network operating system for x86 machines and virtual machines, managed from the browser.
+
+[![Version](https://img.shields.io/badge/version-v1.0.0-blue.svg)](https://github.com/harryheros/gatenova/releases)
+[![License](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](#license)
+[![Platform](https://img.shields.io/badge/platform-x86--64%20UEFI-lightgrey.svg)](#install)
+[![CI](https://github.com/harryheros/gatenova/actions/workflows/ci.yml/badge.svg)](https://github.com/harryheros/gatenova/actions/workflows/ci.yml)
+
+[Install](#install) · [Features](#features) · [How it works](#how-it-works) · [Testing](#testing) · [Build](#build) · [Changelog](./CHANGELOG.md) · [License](#license)
+
+GateNova turns an x86 machine with two or more network ports, or a virtual machine, into a modern firewall and security gateway for offices and homes. It is a read-only system image built from Debian packages, with two system slots for updates. The whole configuration is one file: every change is validated, shown as a pending change, applied as a whole, and rolled back automatically if it would cut you off from the gateway.
+
+<img src="docs/dashboard.png" alt="The GateNova dashboard" width="72%"> <img src="docs/phone.png" alt="The dashboard on a phone" width="24%">
+
+## Install
+
+You need an x86-64 machine with UEFI firmware (Secure Boot off), two network ports, 1 GB of RAM and an 8 GB disk. Each release has:
+
+| File | For |
+|---|---|
+| `gatenova-<version>.iso` | Installing from a disc or a VM's CD drive |
+| `gatenova-<version>.img.xz` | A disk or USB stick (balenaEtcher, Rufus, `dd`) |
+| `gatenova-<version>.qcow2` | Proxmox VE and other KVM hosts |
+| `gatenova-<version>.vmdk` | VMware |
+| `gatenova-<version>.vhdx` | Hyper-V (generation 2) |
+| `gatenova-<version>.update` | Updating a router from a file |
+| `SHA256SUMS` | Checking the downloads |
+
+On first boot GateNova creates its settings partition from the free disk space, makes the port where a DHCP server answers the WAN, and bridges the remaining ports into the LAN at `192.168.1.1`. From a computer on the LAN, open `https://192.168.1.1`, create the admin account, and choose how you connect to the internet. There is no default password, and nothing is reachable from the internet until you open it.
+
+[docs/INSTALL.md](docs/INSTALL.md) covers every way to install, the recommended Proxmox VM settings, the console menu, and updates.
+
+## Features
+
+| Area | What you get |
+|---|---|
+| WAN | DHCP, PPPoE (also tagged), static; IPv6 prefix delegation |
+| Multi-WAN | Failover or weighted balancing; latency, jitter and loss |
+| Networks | LANs and VLANs with trusted, IoT, guest or custom access |
+| Firewall | Rules, hit counters, aliases, live log, one-click IP block |
+| Port forwarding | Presets, NAT loopback; UPnP and NAT-PMP per network |
+| DHCP and DNS | Fixed IPs, encrypted DNS, DNSSEC, threat/ad filtering |
+| WireGuard | Phones and laptops by QR code, and site-to-site tunnels |
+| Routing | Policy routes (failover/kill switch), static routes, DDNS |
+| QoS | CAKE traffic shaping for upload and download |
+| Monitoring | Health, live map, usage, audit log, Prometheus `/metrics` |
+| Alerts | Email and webhooks for outages and sign-ins; remote syslog |
+| Diagnostics | Ping, traceroute, DNS, `.pcap` capture, states, neighbors |
+| Administration | Accounts, 2FA, SSH, custom/ACME TLS certs, API tokens |
+| System | A/B updates, guided ISO installer, encrypted `.gnbackup` |
+
+Encrypted DNS sends your devices' lookups to Cloudflare, Quad9, Google, your own DNSNova server or any DNS over TLS or HTTPS server; if none answers, lookups stop rather than go out unencrypted, unless you allow that. Dynamic DNS also supports dynv6, No-IP and any provider with an update URL. Webhooks can be plain JSON or formatted for Discord, Slack or ntfy.
+
+## How it works
+
+- **One configuration file.** `config.json` holds the whole router. The firewall (nftables), interfaces (systemd-networkd), DHCP and DNS (dnsmasq), PPPoE (pppd), WireGuard and UPnP (miniupnpd) are generated from it and reloaded only where their output changed.
+- **Changes you cannot lock yourself out with.** Edits stay pending until you apply them. A change that could cut off the web interface is undone after 60 seconds unless you confirm it, and the last 50 versions can be restored.
+- **Separated privileges.** The web interface runs as an unprivileged user and passes an allow-list of requests to the agent, the only process running as root. SSH is off unless you turn it on; it opens the console menu for admin accounts only, from the LANs you choose.
+- **Updates in a spare slot.** The system is a read-only image. An update, downloaded or uploaded as a file, is written to the spare slot and starts at the next reboot; if it fails to boot three times, the previous version starts again. Only updates signed with the GateNova release key are installed. Settings live on their own partition and are kept.
+- **A fast path for established connections.** Connections that pass the firewall move to an nftables flowtable, and still count in the per-device usage.
+
+Processes, the apply sequence, multi-WAN routing, disk layout and security defaults: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Testing
+
+| Part | How it is tested |
+|---|---|
+| Configuration and apply | Go unit tests, including rollback and history |
+| Firewall ruleset | Loaded into the kernel in a network namespace |
+| Forwarding and isolation | `test/netns-e2e.sh`: 46 checks in namespaces |
+| The disk image | `test/qemu/run.py`: 64 checks in QEMU |
+| The installation disc | `test/qemu/iso.py`: 12 checks of the ISO |
+| Web interface | Type-checked, and driven against a simulated router |
+
+The QEMU test boots the image next to a second virtual machine that plays a PPPoE ISP, a DHCP ISP, LAN and guest clients, a phone and a branch office. It checks the first boot, PPPoE, failover between the two lines, the guest VLAN and its isolation, WireGuard to the phone and to the branch office, UPnP, syslog, webhooks, flow offload, SSH, settings across a reboot, a signed A/B update to a newer version, an update uploaded as a file, and the return to that version by itself when the next one cannot start. The ISO test starts the disc with a legacy BIOS and with UEFI, runs GateNova from it, installs it on an empty disk and starts the installed system.
+
+Not tested yet: physical routers, PPPoE with a real ISP, IPv6 prefix delegation, CAKE on real links, and the USB installer.
+
+## Build
+
+Go 1.27 or later (go.mod names the exact version; with `GOTOOLCHAIN=auto` an older go command downloads it) and Node 20.19+ or 22.12+. The disk image also needs [mkosi](https://github.com/systemd/mkosi) v25 or later, root, and the Debian mirrors.
+
+```sh
+make check            # vet, unit tests, UI type check, UI build
+make novad            # build/novad with the UI embedded
+make dev              # dry-run router and UI at http://127.0.0.1:8080
+make demo             # static UI with a simulated router (web/dist-demo)
+sudo test/netns-e2e.sh build/novad
+sudo make image iso VERSION=1.0.0
+make vm-images release-assets VERSION=1.0.0
+```
+
+`make image` points updates at this repository's latest release; set `GN_UPDATE_URL` to use another server. [test/qemu/run.py](test/qemu/run.py) explains how to run the QEMU test.
+
+```
+cmd/novad/         one binary: boot, agent, api, console, dns-proxy, ssh, install, hook, render, dev
+internal/config/   configuration model, validation, readable diffs
+internal/gen/      configuration to nftables, networkd, dnsmasq, pppd, WireGuard, UPnP
+internal/agent/    privileged daemon: apply, confirm, rollback, multi-WAN, statistics
+internal/api/      unprivileged web server: sign-in, sessions, relay to the agent
+internal/console/  console menu and disk installer
+web/               Svelte web interface
+image/             mkosi image definition, systemd units, update transfers
+test/              end-to-end tests in namespaces and in QEMU
+```
+
+## License
+
+[GNU Affero General Public License v3.0](./LICENSE): free for any use, including commercial. If you modify GateNova and offer it to others, over a network or in a device, you must make your modified source available to them. For other terms, such as closed-source products built on GateNova, see [COMMERCIAL.md](./COMMERCIAL.md) or ask at [novaod.com/licensing](https://novaod.com/licensing). Contributions are welcome under the [contributor license agreement](./CONTRIBUTING.md). The disk image contains Debian packages under their own licenses: [docs/SOURCES.md](docs/SOURCES.md). The GateNova name and logo are not licensed under the AGPL: [assets/brand/README.md](assets/brand/README.md).
+
+Part of the [Nova infrastructure toolkit](https://github.com/harryheros).
