@@ -1,5 +1,21 @@
 # GateNova Changelog
 
+## 1.2.0 (2026-12-19)
+
+Redesigned web interface, guided installer and console, alongside High Availability and firewall tool upgrades. Both nodes of a High Availability pair must run 1.2.0: the settings sync key and the VRRP settings changed. Install the update on both nodes, then reboot the Standby and, as soon as it is back, the Primary: until both run 1.2.0 they do not recognize each other, and both may hold the virtual IPs.
+
+- **High Availability**: DHCP now hands out each LAN's virtual IP as gateway and DNS server, and only the MASTER serves DHCP, so a takeover no longer strands clients on the failed node and the two nodes never lease the same addresses. The peer address and virtual IPs may no longer lie in a DHCP range or static lease; a system updated with them there keeps running and asks for them to be moved before other changes can be applied.
+- **High Availability hand-over**: *Hand over to peer* replaces *Trigger failover*. It pauses VRRP on the MASTER so the peer takes the virtual IPs even with preempt on (a restart used to let the node take them straight back), until *Resume*. Settings changes reload keepalived instead of restarting it, so the virtual IPs no longer drop.
+- **High Availability security**: the sync key is derived from the shared secret with PBKDF2-SHA256, each sync message is accepted only once, and keepalived no longer sends a value derived from the secret in clear text with every VRRP advertisement.
+- **High Availability standby**: the standby's web interface says that its settings come from the primary and that changes made there are replaced at the next sync.
+- **Block IP and quarantine**: open connections are now closed after the change is applied, when the block exists. They used to be closed when the rule was only added to the pending changes, so the other side could reconnect and keep the connection open after the block. Closing by address now includes port-forwarded connections, and quarantine includes the device's IPv6 addresses.
+- **Rule match test**: uses GateNova's current addresses, WAN networks and IPv6 LAN prefixes, and the threat feed lists. It no longer reports WireGuard as blocked on a DHCP or PPPoE WAN, a private source from the WAN's own network as blocked, or a guest network's IPv6 traffic to a trusted LAN as allowed.
+- **Threat feeds**: a feed that fails to download keeps blocking with its previous list, and a failed update is retried after 5 minutes, 15 minutes, 1 hour and then every 3 hours instead of 12 hours later. Threat feeds have their own page under Firewall.
+- **Audit log**: records whether GateNova carried out an action, instead of "ok" for every request.
+- **Sizes**: disk and memory sizes are in GiB and MiB, as hypervisors and the partition layout count them: the installer showed a 12 GiB virtual disk as "12.9 GB". Traffic volumes and file sizes are in decimal GB and MB, like the rates; they were binary sizes labeled GB.
+- **Web interface**: redesigned dashboard featuring the interactive Network Command Center topology, live Security Posture ring and recommendations, circular System Health gauges, bright airy light mode by default alongside a refined slate-navy dark mode (WCAG AA contrast across all 28 pages), and full mobile responsiveness. The traffic chart shows seconds in short windows instead of minutes and seconds alone or repeated minute labels. Also fixed unsaved form resets on High Availability and Threat Feeds, masked HA sync secrets in Config History snapshots, included policy routes in Alias reference checks and renames, and improved cascade cleanup when deleting networks or WANs.
+- **Console & installer**: redesigned 5-step guided installer with a clean borderless light-gray dialog, 3D recessed inner panels, calm red/green status text, plain wording, *Power off* everywhere, and 8 GB target disk support; redesigned cyan-framed console with responsive dual-column interfaces and system telemetry on wide SSH terminals and built-in `?` / `F1` help.
+
 ## 1.1.0 (2026-12-19)
 
 High Availability, automated threat intelligence, and firewall operational polish for **GateNova**.

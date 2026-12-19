@@ -87,7 +87,7 @@ func Render(c *config.Config) (*Output, error) {
 	out := &Output{Components: map[string][]File{}, Sysctl: sysctls(c)}
 
 	out.Components["networkd"] = renderNetworkd(c)
-	out.Components["dnsmasq"] = renderDnsmasq(c)
+	out.Components["dnsmasq"] = renderDnsmasq(c, DHCPActive(c))
 	if f := renderDNSProxy(c); f != nil {
 		out.Components["dnsproxy"] = f
 	}

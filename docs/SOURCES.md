@@ -8,7 +8,7 @@ The GateNova disk image combines two kinds of software:
 - **Unmodified Debian packages** from Debian 13 "trixie": the Linux kernel,
   systemd, nftables, dnsmasq, ppp, wireguard-tools, miniupnpd and their
   dependencies. Each keeps its own license, many of them GPL-2.0 or
-  GPL-3.0. On a router, every package's copyright and license terms are in
+  GPL-3.0. On an installed system, every package's copyright and license terms are in
   `/usr/share/doc/<package>/copyright`.
 
 The image also contains firmware for network cards and processors from

@@ -29,7 +29,7 @@
 
 <section class="card top5">
   <div class="card-head">
-    <span class="hic"><Icon name="devices" size={18} /></span><h3>Active internet usage</h3>
+    <span class="hic"><Icon name="devices" size={18} /></span><h3>Active Internet Usage</h3>
     <a class="link" href="#/status/devices">All devices <Icon name="chevron" size={14} /></a>
   </div>
   {#if top.length}
@@ -48,10 +48,10 @@
 </section>
 
 <style>
-  .top5 { display: flex; flex-direction: column; }
+  .top5 { display: flex; flex-direction: column; container-type: inline-size; }
   .hic { display: inline-flex; color: var(--accent-text); }
   ol { list-style: none; margin: 0; padding: 6px 12px 14px; display: flex; flex-direction: column; gap: 4px; }
-  .drow { display: flex; align-items: center; gap: 12px; width: 100%; border: 0; background: none; padding: 6px 8px; border-radius: 10px; cursor: pointer; text-align: left; color: inherit; transition: background .12s; }
+  .drow { min-width: 0; display: flex; align-items: center; gap: 12px; width: 100%; border: 0; background: none; padding: 6px 8px; border-radius: 10px; cursor: pointer; text-align: left; color: inherit; transition: background .12s; }
   .drow:hover { background: var(--row-hover); }
   .empty { margin: 0; padding: 8px 20px 20px; color: var(--muted); font-size: 13.5px; text-align: left; }
 </style>

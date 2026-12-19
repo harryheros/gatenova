@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -21,13 +22,18 @@ import (
 	"time"
 
 	"gatenova/internal/config"
+	"gatenova/internal/gen"
 )
 
 const (
 	haUnit             = "gatenova-ha.service"
-	haEnvelopeAAD      = "gatenova-ha-v1"
+	haEnvelopeAAD      = "gatenova-ha-v2"
 	haReplayWindowSec  = 90
 	haMaxEnvelopeBytes = 2 << 20
+	// haKDFIterations makes each guess at a shared secret cost as much as
+	// a sign-in password check: the sync traffic carries the whole
+	// configuration, private keys included.
+	haKDFIterations = 600_000
 )
 
 // HAStatus is returned by GET /v1/ha/status for the High Availability UI
@@ -35,7 +41,8 @@ const (
 type HAStatus struct {
 	Enabled         bool                 `json:"enabled"`
 	Role            string               `json:"role"`
-	VRRPState       string               `json:"vrrp_state"` // master | backup | fault | disabled | unknown
+	VRRPState       string               `json:"vrrp_state"` // master | backup | fault | maintenance | disabled
+	Maintenance     bool                 `json:"maintenance"`
 	VirtualRouterID int                  `json:"virtual_router_id"`
 	Priority        int                  `json:"priority"`
 	PeerAddress     string               `json:"peer_address"`
@@ -73,17 +80,72 @@ type haState struct {
 	lastHeartbeat time.Time
 	lastError     string
 
+	// maintenance: VRRP is stopped on this node on purpose, so the peer
+	// holds the virtual IPs until the administrator resumes it.
+	maintenance bool
+	// seen holds the nonces of envelopes accepted within the replay
+	// window, so a captured envelope cannot be played back.
+	seen map[string]time.Time
+
 	listenAddr string
 	srv        *http.Server
 }
 
 func newHAState() *haState {
-	return &haState{vrrpState: "disabled"}
+	return &haState{vrrpState: "disabled", seen: map[string]time.Time{}}
 }
 
+var haKeys sync.Map // shared secret -> derived key
+
+// haCipherKey derives the AES-256 key from the shared secret with
+// PBKDF2-SHA256, once per secret.
 func haCipherKey(secret string) []byte {
-	sum := sha256.Sum256([]byte("gatenova-ha-sync-v1:" + secret))
-	return sum[:]
+	if k, ok := haKeys.Load(secret); ok {
+		return k.([]byte)
+	}
+	k, err := pbkdf2.Key(sha256.New, secret, []byte("gatenova-ha-sync-v2"), haKDFIterations, 32)
+	if err != nil {
+		// Only possible for invalid parameters, which are constants.
+		panic(err)
+	}
+	haKeys.Store(secret, k)
+	return k
+}
+
+// fresh records an envelope's nonce and reports whether it was new.
+// Nonces older than twice the replay window are forgotten: the timestamp
+// check rejects those envelopes anyway.
+func (h *haState) fresh(nonce []byte, now time.Time) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.seen == nil {
+		h.seen = map[string]time.Time{}
+	}
+	for k, t := range h.seen {
+		if now.Sub(t) > 2*haReplayWindowSec*time.Second {
+			delete(h.seen, k)
+		}
+	}
+	key := string(nonce)
+	if _, dup := h.seen[key]; dup {
+		return false
+	}
+	h.seen[key] = now
+	return true
+}
+
+// openHAEnvelope decrypts an envelope from the peer and refuses one that
+// was already accepted.
+func (a *Agent) openHAEnvelope(secret string, data []byte) (haEnvelope, error) {
+	now := time.Now()
+	env, err := decryptHAEnvelope(secret, data, now)
+	if err != nil {
+		return env, err
+	}
+	if !a.ha.fresh(data[:12], now) {
+		return env, errors.New("replayed sync message rejected")
+	}
+	return env, nil
 }
 
 func encryptHAEnvelope(secret string, env haEnvelope) ([]byte, error) {
@@ -216,7 +278,8 @@ func mergeHASyncConfig(local, remote *config.Config) *config.Config {
 	return merged
 }
 
-// SetHAState records a VRRP state transition reported by keepalived's hook.
+// SetHAState records a VRRP state transition reported by keepalived's hook
+// and starts or stops the DHCP server to match: only the MASTER serves it.
 func (a *Agent) SetHAState(state string) {
 	s := strings.ToLower(strings.TrimSpace(state))
 	switch s {
@@ -225,18 +288,78 @@ func (a *Agent) SetHAState(state string) {
 		return
 	}
 	a.ha.mu.Lock()
+	if a.ha.maintenance {
+		// keepalived reports on its way down; the node stays paused.
+		a.ha.mu.Unlock()
+		return
+	}
 	prev := a.ha.vrrpState
 	a.ha.vrrpState = s
 	a.ha.mu.Unlock()
 	if prev != s {
 		switch s {
 		case "master":
-			a.events.Add(LevelSuccess, "High Availability transitioned to MASTER — virtual IPs active on this node")
+			a.events.Add(LevelSuccess, "High Availability: this node is now MASTER and holds the virtual IPs")
 		case "backup":
-			a.events.Add(LevelInfo, "High Availability transitioned to BACKUP — standing by")
+			a.events.Add(LevelInfo, "High Availability: this node is now BACKUP")
 		case "fault":
-			a.events.Add(LevelError, "High Availability entered FAULT state")
+			a.events.Add(LevelError, "High Availability: VRRP is in FAULT state on this node")
 		}
+		go a.syncHADHCP()
+	}
+}
+
+// haDHCPActive reports whether this node serves DHCP now.
+func (a *Agent) haDHCPActive(cfg *config.Config) bool {
+	if !cfg.HA.Enabled {
+		return true
+	}
+	a.ha.mu.Lock()
+	st, paused := a.ha.vrrpState, a.ha.maintenance
+	a.ha.mu.Unlock()
+	if paused {
+		return false
+	}
+	switch st {
+	case "master":
+		return true
+	case "backup", "fault":
+		return false
+	}
+	return gen.DHCPActive(cfg)
+}
+
+// syncHADHCP rewrites the DHCP settings when the node's VRRP state calls
+// for DHCP to start or stop, and restarts the DHCP and DNS server.
+func (a *Agent) syncHADHCP() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.running == nil || a.applied == nil || !a.running.HA.Enabled {
+		return
+	}
+	on := a.haDHCPActive(a.running)
+	files := gen.RenderDnsmasq(a.running, on)
+	if sameFiles(a.applied.Components["dnsmasq"], files) {
+		return
+	}
+	out := &gen.Output{Components: map[string][]gen.File{}, WANs: a.applied.WANs, QoS: a.applied.QoS, Sysctl: a.applied.Sysctl}
+	for k, v := range a.applied.Components {
+		out.Components[k] = v
+	}
+	out.Components["dnsmasq"] = files
+	if err := a.syncFiles(a.applied, out, "dnsmasq"); err != nil {
+		a.events.Add(LevelError, "High Availability: the DHCP settings could not be written: %v", err)
+		return
+	}
+	a.applied = out
+	if _, err := a.sys.Run("systemctl", "restart", "gatenova-dnsmasq.service"); err != nil {
+		a.events.Add(LevelError, "High Availability: the DHCP server could not be restarted: %v", err)
+		return
+	}
+	if on {
+		a.events.Add(LevelInfo, "High Availability: DHCP server started on this node")
+	} else {
+		a.events.Add(LevelInfo, "High Availability: DHCP server stopped; the MASTER node serves DHCP")
 	}
 }
 
@@ -245,6 +368,7 @@ func (a *Agent) applyHA(cfg *config.Config) {
 		a.stopHASyncServer()
 		a.ha.mu.Lock()
 		a.ha.vrrpState = "disabled"
+		a.ha.maintenance = false
 		a.ha.peerReachable = false
 		a.ha.peerHostname = ""
 		a.ha.peerRole = ""
@@ -391,7 +515,7 @@ func (a *Agent) handleHAHeartbeat(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	env, err := decryptHAEnvelope(cfg.HA.SharedSecret, body, time.Now())
+	env, err := a.openHAEnvelope(cfg.HA.SharedSecret, body)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusUnauthorized)
 		return
@@ -433,7 +557,7 @@ func (a *Agent) handleHASyncPush(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	env, err := decryptHAEnvelope(cfg.HA.SharedSecret, body, time.Now())
+	env, err := a.openHAEnvelope(cfg.HA.SharedSecret, body)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusUnauthorized)
 		return
@@ -533,7 +657,7 @@ func (a *Agent) sendHAEnvelope(cfg *config.Config, endpoint string, includeCfg b
 		}
 		return reply, errors.New(msg)
 	}
-	return decryptHAEnvelope(cfg.HA.SharedSecret, raw, time.Now())
+	return a.openHAEnvelope(cfg.HA.SharedSecret, raw)
 }
 
 // PushHASync pushes the primary node's encrypted running config to the standby
@@ -584,34 +708,92 @@ func (a *Agent) PushHASync() (*HAStatus, error) {
 	return a.HAStatus(), nil
 }
 
-// TriggerHAFailover initiates a controlled failover by restarting the local
-// VRRP daemon so the peer assumes MASTER ownership of all virtual IPs.
-func (a *Agent) TriggerHAFailover(who string) (*HAStatus, error) {
+// FailoverHA hands the virtual IPs to the peer by pausing VRRP on this
+// node: keepalived stops, the peer becomes MASTER within a second or two,
+// and this node stays out of the election (whatever the preempt setting)
+// until ResumeHA. Restarting keepalived instead would let a node with
+// preempt take the virtual IPs straight back.
+func (a *Agent) FailoverHA(who string) (*HAStatus, error) {
 	a.mu.Lock()
 	cfg := a.running.Clone()
 	a.mu.Unlock()
 	if !cfg.HA.Enabled {
-		return a.HAStatus(), errors.New("High Availability is disabled")
+		return a.HAStatus(), errors.New("High Availability is off")
 	}
-	if a.sys.DryRun() {
-		a.ha.mu.Lock()
-		if a.ha.vrrpState == "master" {
-			a.ha.vrrpState = "backup"
-			a.ha.peerState = "master"
-		} else {
-			a.ha.vrrpState = "master"
-			a.ha.peerState = "backup"
+	a.ha.mu.Lock()
+	st, paused := a.ha.vrrpState, a.ha.maintenance
+	a.ha.mu.Unlock()
+	if paused {
+		return a.HAStatus(), errors.New("this node is already paused")
+	}
+	if st != "master" {
+		return a.HAStatus(), errors.New("this node is not MASTER, so there is nothing to hand over")
+	}
+	if !a.ha.peerReachableNow() && !a.sys.DryRun() {
+		return a.HAStatus(), errors.New("the peer node is not reachable, so it could not take over")
+	}
+	if !a.sys.DryRun() {
+		if _, err := a.sys.Run("systemctl", "stop", haUnit); err != nil {
+			return a.HAStatus(), fmt.Errorf("VRRP could not be stopped: %w", err)
 		}
-		st := a.ha.vrrpState
-		a.ha.mu.Unlock()
-		a.events.Add(LevelWarn, "Manual HA failover triggered%s (local state is now %s)", by(who), strings.ToUpper(st))
-		return a.HAStatus(), nil
 	}
-	if _, err := a.sys.Run("systemctl", "restart", haUnit); err != nil {
-		return a.HAStatus(), fmt.Errorf("failed to restart HA daemon: %w", err)
+	a.ha.mu.Lock()
+	a.ha.maintenance = true
+	a.ha.vrrpState = "maintenance"
+	if a.sys.DryRun() {
+		a.ha.peerState = "master"
 	}
-	a.events.Add(LevelWarn, "Manual HA failover triggered%s", by(who))
+	a.ha.mu.Unlock()
+	a.events.Add(LevelWarn, "High Availability: virtual IPs handed to the peer node%s; this node is paused", by(who))
+	go a.syncHADHCP()
 	return a.HAStatus(), nil
+}
+
+// ResumeHA lets a paused node take part in VRRP again. It comes back as
+// BACKUP, or takes the virtual IPs back if it has preempt and the higher
+// priority.
+func (a *Agent) ResumeHA(who string) (*HAStatus, error) {
+	a.mu.Lock()
+	cfg := a.running.Clone()
+	a.mu.Unlock()
+	if !cfg.HA.Enabled {
+		return a.HAStatus(), errors.New("High Availability is off")
+	}
+	a.ha.mu.Lock()
+	paused := a.ha.maintenance
+	a.ha.mu.Unlock()
+	if !paused {
+		return a.HAStatus(), errors.New("this node is not paused")
+	}
+	if !a.sys.DryRun() {
+		if _, err := a.sys.Run("systemctl", "start", haUnit); err != nil {
+			return a.HAStatus(), fmt.Errorf("VRRP could not be started: %w", err)
+		}
+	}
+	a.ha.mu.Lock()
+	a.ha.maintenance = false
+	a.ha.vrrpState = "backup"
+	if a.sys.DryRun() && cfg.HA.Preempt && cfg.HA.Role == config.HARolePrimary {
+		a.ha.vrrpState = "master"
+		a.ha.peerState = "backup"
+	}
+	a.ha.mu.Unlock()
+	a.events.Add(LevelInfo, "High Availability: VRRP resumed on this node%s", by(who))
+	go a.syncHADHCP()
+	return a.HAStatus(), nil
+}
+
+// paused reports whether VRRP is stopped on purpose on this node.
+func (h *haState) paused() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.maintenance
+}
+
+func (h *haState) peerReachableNow() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.peerReachable
 }
 
 func (a *Agent) haLoop() {
@@ -676,6 +858,7 @@ func (a *Agent) HAStatus() *HAStatus {
 		Enabled:         true,
 		Role:            cfg.HA.Role,
 		VRRPState:       a.ha.vrrpState,
+		Maintenance:     a.ha.maintenance,
 		VirtualRouterID: cfg.HA.VirtualRouterID,
 		Priority:        cfg.HA.Priority,
 		PeerAddress:     cfg.HA.PeerAddress,

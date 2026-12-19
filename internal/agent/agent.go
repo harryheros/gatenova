@@ -95,7 +95,20 @@ func (a *Agent) Load() error {
 	switch {
 	case err == nil:
 		if verr := c.Validate(); verr != nil {
-			return fmt.Errorf("running config is invalid: %w", verr)
+			if c.ValidateSaved() != nil {
+				return fmt.Errorf("running config is invalid: %w", verr)
+			}
+			// Saved by an earlier version, which accepted it: keep the
+			// router running and ask for the fix (the next edit needs it).
+			slog.Warn("the running config does not meet a rule added in this version", "err", verr)
+			var msgs []string
+			var ve *config.ValidationError
+			if errors.As(verr, &ve) {
+				for _, e := range ve.Errors {
+					msgs = append(msgs, e.Message)
+				}
+			}
+			a.events.Add(LevelWarn, "Settings from an earlier version need a change before others can be applied: %s.", strings.Join(msgs, "; "))
 		}
 	case isNotExist(err):
 		c = config.Default(a.firstBootNICs())
@@ -331,6 +344,7 @@ func (a *Agent) ApplyAs(user string) (*ApplyResult, error) {
 		return nil, err
 	}
 	res := &ApplyResult{Changes: changes, Reloaded: reloaded}
+	go a.closeNewlyBlocked(a.running.Clone(), next.Clone())
 	if config.NeedsConfirm(changes) {
 		d := confirmWindow(a.running, next)
 		p := &pendingConfirm{previous: a.running, next: next, changes: changes, deadline: time.Now().Add(d), window: d, user: user}
@@ -380,7 +394,7 @@ func (a *Agent) restoreLocked(cfg *config.Config) error {
 	a.running = cfg
 	if _, err := a.applyLocked(cfg, true); err != nil {
 		a.degraded = &Degraded{Since: time.Now(), Reason: "Going back to the saved settings did not complete: " + err.Error()}
-		a.events.Add(LevelError, "Going back to the saved settings did not complete; the router may be running a mix of old and new settings: %v", err)
+		a.events.Add(LevelError, "Going back to the saved settings did not complete; GateNova may be running a mix of old and new settings: %v", err)
 		slog.Error("restore failed", "err", err)
 		return err
 	}
@@ -517,6 +531,8 @@ func (a *Agent) applyLocked(cfg *config.Config, force bool) ([]string, error) {
 	}
 	nft := gen.RenderNft(cfg, st)
 	out.Components["nft"][0].Content = nft
+	// In a High Availability pair only the MASTER serves DHCP.
+	out.Components["dnsmasq"] = gen.RenderDnsmasq(cfg, a.haDHCPActive(cfg))
 
 	var reloaded []string
 	changed := func(name string) bool {
@@ -695,8 +711,12 @@ func (a *Agent) applyLocked(cfg *config.Config, force bool) ([]string, error) {
 		}
 		markApplied("ha")
 		if len(out.Components["ha"]) > 0 {
-			if _, err := a.sys.Run("systemctl", "restart", haUnit); err != nil {
-				return reloaded, err
+			// reload-or-restart: a running keepalived rereads its settings
+			// without dropping the virtual IPs. A paused node stays paused.
+			if !a.ha.paused() {
+				if _, err := a.sys.Run("systemctl", "reload-or-restart", haUnit); err != nil {
+					return reloaded, err
+				}
 			}
 		} else {
 			_, _ = a.sys.Run("systemctl", "stop", haUnit)

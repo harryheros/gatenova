@@ -141,8 +141,8 @@
 
     {:else if step === 2}
       <h2>Your local network</h2>
-      <p class="muted">The router's address on your LAN and the ports devices plug into.</p>
-      <div class="field"><label for="la">Router LAN address</label><input id="la" class="input mono" bind:value={lanAddr} oninput={onLanAddrInput} class:invalid={e('lans[0].address')} /><span class="err">{e('lans[0].address')}</span>
+      <p class="muted">GateNova's address on your LAN and the ports devices plug into.</p>
+      <div class="field"><label for="la">LAN address</label><input id="la" class="input mono" bind:value={lanAddr} oninput={onLanAddrInput} class:invalid={e('lans[0].address')} /><span class="err">{e('lans[0].address')}</span>
         <span class="hint">If you change this, you'll reconnect at the new address after applying.</span></div>
       <div class="field"><span class="label">LAN ports</span>
         <div class="ports">

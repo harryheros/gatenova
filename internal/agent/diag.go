@@ -217,10 +217,12 @@ func (a *Agent) KillState(req KillStateRequest) (int, error) {
 		fam = "ipv6"
 	}
 	// If only an IP is provided (e.g. dropping all active sessions for a
-	// blocked host), clear both original source and destination directions.
+	// blocked host), clear every connection it takes part in: as source,
+	// as destination, and as the inside end of a port forward (whose
+	// original destination is the WAN address).
 	if proto == "" && !dstAddr.IsValid() && sp == "" && dp == "" {
 		killed := 0
-		for _, flag := range []string{"-s", "-d"} {
+		for _, flag := range []string{"-s", "-d", "--reply-src"} {
 			out, runErr := a.sys.Run("conntrack", "-D", "-f", fam, flag, srcAddr.String())
 			killed += parseConntrackDeleted(out)
 			if runErr != nil && !strings.Contains(strings.ToLower(out), "0 flow entries") && !strings.Contains(strings.ToLower(runErr.Error()), "0 flow entries") {
@@ -505,7 +507,7 @@ func (a *Agent) Exposure() Exposure {
 func exposureSummary(n int) string {
 	switch n {
 	case 0:
-		return "Nothing behind this router is reachable from the internet."
+		return "Nothing behind GateNova is reachable from the internet."
 	case 1:
 		return "1 service or port is reachable from the internet."
 	}

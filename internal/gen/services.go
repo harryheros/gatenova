@@ -11,9 +11,42 @@ import (
 	"gatenova/internal/dnsproxy"
 )
 
+// DHCPActive reports whether this node should hand out DHCP leases when
+// nothing is known about its VRRP state yet: always without High
+// Availability, otherwise only on the primary. The agent switches DHCP on
+// and off as the node becomes MASTER or BACKUP.
+func DHCPActive(c *config.Config) bool {
+	return !c.HA.Enabled || c.HA.Role != config.HARoleStandby
+}
+
+// RenderDnsmasq renders the DHCP and DNS settings with DHCP served or not.
+// In a High Availability pair only the MASTER serves DHCP, so the two
+// nodes never hand out the same addresses.
+func RenderDnsmasq(c *config.Config, dhcpActive bool) []File {
+	return renderDnsmasq(c, dhcpActive)
+}
+
+// lanGateway is the address DHCP hands out as a LAN's router and DNS
+// server: the LAN's virtual IP in a High Availability pair, so clients
+// keep working when the other node takes over, otherwise the router's
+// own address.
+func lanGateway(c *config.Config, l *config.LAN) netip.Addr {
+	if c.HA.Enabled {
+		for _, vip := range c.HA.VirtualIPs {
+			if vip.Interface != l.ID {
+				continue
+			}
+			if p, err := netip.ParsePrefix(vip.Address); err == nil {
+				return p.Addr()
+			}
+		}
+	}
+	return lanPrefix(l).Addr()
+}
+
 // renderDnsmasq configures DHCPv4 and the DNS forwarder for every LAN.
 // IPv6 address assignment is SLAAC via networkd's router advertisements.
-func renderDnsmasq(c *config.Config) []File {
+func renderDnsmasq(c *config.Config, dhcpActive bool) []File {
 	b := &strings.Builder{}
 	w := func(format string, args ...any) { fmt.Fprintf(b, format+"\n", args...) }
 
@@ -59,19 +92,23 @@ func renderDnsmasq(c *config.Config) []File {
 	w("dhcp-authoritative")
 	w("dhcp-leasefile=%s", LeaseFile)
 	w("dhcp-script=/usr/lib/gatenova/dhcp-event")
+	if !dhcpActive {
+		w("# DHCP is served by the High Availability MASTER node.")
+	}
 	for i := range c.LANs {
 		l := &c.LANs[i]
-		if !l.DHCP.Enabled {
+		if !l.DHCP.Enabled || !dhcpActive {
 			continue
 		}
 		p := lanPrefix(l)
+		gw := lanGateway(c, l)
 		mask := netmask(p.Bits())
 		w("dhcp-range=set:%s,%s,%s,%s,%dh", l.ID, l.DHCP.Start, l.DHCP.End, mask, l.DHCP.LeaseHours)
-		w("dhcp-option=tag:%s,option:router,%s", l.ID, p.Addr())
+		w("dhcp-option=tag:%s,option:router,%s", l.ID, gw)
 		// The router, or the LAN's own DNS servers. With only IPv6 ones
 		// listed, DHCP hands out no IPv4 server rather than the router.
 		if v4, _ := l.DHCP.DNSServers(); len(l.DHCP.DNS) == 0 {
-			w("dhcp-option=tag:%s,option:dns-server,%s", l.ID, p.Addr())
+			w("dhcp-option=tag:%s,option:dns-server,%s", l.ID, gw)
 		} else if len(v4) > 0 {
 			w("dhcp-option=tag:%s,option:dns-server,%s", l.ID, strings.Join(v4, ","))
 		} else {

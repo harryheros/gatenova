@@ -50,9 +50,35 @@ func inAnyPrefix(a netip.Addr, ps []netip.Prefix) bool {
 	return false
 }
 
+// MatchLive is runtime state the configuration alone cannot tell: the
+// addresses the router has right now (dynamic WAN and IPv6 ones), the
+// networks its WANs sit in, the IPv6 prefixes in use on each LAN, and the
+// threat feed lists. Any of it may be missing; the lookup then falls back
+// to what the configuration says.
+type MatchLive struct {
+	SelfAddrs []netip.Addr
+	WANNets   []netip.Prefix
+	LANNets6  map[string][]netip.Prefix
+	Threat    func(netip.Addr) bool
+}
+
 // TestRuleMatch evaluates a simulated packet against c using the same
 // precedence as the compiled firewall ruleset.
 func TestRuleMatch(c *config.Config, req MatchRequest) (MatchResult, error) {
+	return TestRuleMatchLive(c, nil, req)
+}
+
+type matchCtx struct {
+	c        *config.Config
+	live     *MatchLive
+	ingress  string // interface ID the packet arrives on
+	egress   string // LAN ID, "wg", "wan", or "" for the router itself
+	src, dst netip.Addr
+	isSelf   bool
+}
+
+// TestRuleMatchLive is TestRuleMatch with runtime state; live may be nil.
+func TestRuleMatchLive(c *config.Config, live *MatchLive, req MatchRequest) (MatchResult, error) {
 	src, err := netip.ParseAddr(strings.TrimSpace(req.Source))
 	if err != nil || src.Zone() != "" {
 		return MatchResult{}, fmt.Errorf("enter a valid source IP address")
@@ -61,6 +87,7 @@ func TestRuleMatch(c *config.Config, req MatchRequest) (MatchResult, error) {
 	if err != nil || dst.Zone() != "" {
 		return MatchResult{}, fmt.Errorf("enter a valid destination IP address")
 	}
+	src, dst = src.Unmap(), dst.Unmap()
 	if src.Is4() != dst.Is4() {
 		return MatchResult{}, fmt.Errorf("source and destination must use the same IP version")
 	}
@@ -85,46 +112,56 @@ func TestRuleMatch(c *config.Config, req MatchRequest) (MatchResult, error) {
 	}
 	isWAN := wan != nil
 
-	isSelf := isRouterSelfAddr(c, dst)
+	m := &matchCtx{c: c, live: live, ingress: req.Interface, src: src, dst: dst}
+	m.isSelf = m.routerAddr(dst)
+	m.egress = m.egressOf(dst)
+	isSelf := m.isSelf
 	mgmtPort := proto == "tcp" && (req.DestPort == 80 || req.DestPort == c.Management.HTTPSPort || (c.Management.SSH.Enabled && req.DestPort == c.Management.SSH.Port))
 	webPort := proto == "tcp" && (req.DestPort == 80 || req.DestPort == c.Management.HTTPSPort)
 	mgmtAllowed := !isWAN && isMgmtInterface(c, req.Interface)
 
 	// 1. WAN guard (inbound from internet)
 	if isWAN {
-		if src.Is4() && isLocalSubnet4(c, src) {
+		if src.Is4() && m.localNet4(src) {
 			return MatchResult{
 				Verdict:   "block",
 				MatchedBy: "WAN guard: spoofed source",
-				Detail:    "Source address belongs to a local LAN or VPN subnet arriving on a WAN interface.",
+				Detail:    "The source address belongs to a LAN or VPN network but arrived on a WAN.",
 			}, nil
 		}
 		if (src.Is4() && inAnyPrefix(src, reservedV4)) || (src.Is6() && inAnyPrefix(src, reservedV6)) {
 			return MatchResult{
 				Verdict:   "block",
 				MatchedBy: "WAN guard: reserved range",
-				Detail:    "Source address falls in a reserved or non-routable range dropped on WAN.",
+				Detail:    "The source address is in a reserved range that never comes from the internet.",
 			}, nil
 		}
-		if !wan.AllowPrivate && ((src.Is4() && inAnyPrefix(src, privateV4)) || (src.Is6() && inAnyPrefix(src, privateV6))) {
+		if !wan.AllowPrivate && ((src.Is4() && inAnyPrefix(src, privateV4)) || (src.Is6() && inAnyPrefix(src, privateV6))) && !m.inWANNet(src) {
 			return MatchResult{
 				Verdict:   "block",
 				MatchedBy: "WAN guard: private network",
-				Detail:    "Private or CGNAT source addresses are blocked on this WAN unless explicitly allowed.",
+				Detail:    "Private and CGNAT source addresses are blocked on this WAN unless allowed in its settings.",
+			}, nil
+		}
+		if live != nil && live.Threat != nil && live.Threat(src) {
+			return MatchResult{
+				Verdict:   "block",
+				MatchedBy: "Threat feed",
+				Detail:    "The source address is on an enabled threat feed list.",
 			}, nil
 		}
 		if c.WireGuard.Enabled && isSelf && proto == "udp" && req.DestPort == c.WireGuard.ListenPort {
 			return MatchResult{
 				Verdict:   "pass",
-				MatchedBy: "WireGuard VPN service",
-				Detail:    fmt.Sprintf("Inbound UDP port %d is open for WireGuard peers.", c.WireGuard.ListenPort),
+				MatchedBy: "WireGuard",
+				Detail:    fmt.Sprintf("UDP port %d is open for WireGuard peers.", c.WireGuard.ListenPort),
 			}, nil
 		}
 		if isSelf && mgmtPort {
 			return MatchResult{
 				Verdict:   "block",
 				MatchedBy: "Management port protected",
-				Detail:    "Web and SSH administration ports are never reachable from WAN.",
+				Detail:    "Web and SSH administration ports are never reachable from a WAN.",
 			}, nil
 		}
 		// Port forwards (IPv4 inbound)
@@ -139,7 +176,7 @@ func TestRuleMatch(c *config.Config, req MatchRequest) (MatchResult, error) {
 				if !matchPortSpec(c, pf.ExternalPort, req.DestPort) {
 					continue
 				}
-				if !matchEndpoint(c, pf.Source, src, false) {
+				if !m.endpoint(pf.Source, src, true) {
 					continue
 				}
 				target := pf.InternalIP
@@ -150,38 +187,45 @@ func TestRuleMatch(c *config.Config, req MatchRequest) (MatchResult, error) {
 					Verdict:   "pass",
 					MatchedBy: "Port forward: " + pf.Name,
 					RuleID:    pf.ID,
-					Detail:    fmt.Sprintf("Matched port forward \"%s\" redirecting to %s.", pf.Name, target),
+					Detail:    fmt.Sprintf("Matched port forward \"%s\" to %s.", pf.Name, target),
 				}, nil
 			}
 		}
 	} else {
-		// 2. Built-in LAN / WireGuard router services & anti-lockout
+		// 2. Threat feeds (outbound), then router services and anti-lockout.
+		if live != nil && live.Threat != nil && live.Threat(dst) {
+			return MatchResult{
+				Verdict:   "block",
+				MatchedBy: "Threat feed",
+				Detail:    "The destination address is on an enabled threat feed list.",
+			}, nil
+		}
 		if isSelf && mgmtAllowed && webPort {
 			return MatchResult{
 				Verdict:   "pass",
 				MatchedBy: "Anti-lockout",
-				Detail:    "Web administration interface is always reachable from allowed management networks.",
+				Detail:    "The web interface is always reachable from management networks.",
 			}, nil
 		}
 		if isSelf && mgmtAllowed && c.Management.SSH.Enabled && proto == "tcp" && req.DestPort == c.Management.SSH.Port {
 			return MatchResult{
 				Verdict:   "pass",
-				MatchedBy: "SSH console access",
-				Detail:    fmt.Sprintf("SSH port %d is allowed from this management network.", c.Management.SSH.Port),
+				MatchedBy: "SSH",
+				Detail:    fmt.Sprintf("SSH port %d is allowed from management networks.", c.Management.SSH.Port),
 			}, nil
 		}
 		if isSelf && ((proto == "udp" && (req.DestPort == 53 || req.DestPort == 67)) || (proto == "tcp" && req.DestPort == 53) || proto == "icmp") {
 			return MatchResult{
 				Verdict:   "pass",
-				MatchedBy: "Essential router services",
-				Detail:    "DNS, DHCP, and ICMP ping to this router are permitted on local networks.",
+				MatchedBy: "Essential services",
+				Detail:    "DNS, DHCP and ping to GateNova are allowed from local networks.",
 			}, nil
 		}
-		if isSelf && mgmtPort && !mgmtAllowed {
+		if isSelf && webPort && !mgmtAllowed {
 			return MatchResult{
 				Verdict:   "block",
 				MatchedBy: "Management port protected",
-				Detail:    "Administration ports are restricted to allowed management LANs.",
+				Detail:    "The web interface is only reachable from management networks.",
 			}, nil
 		}
 	}
@@ -199,10 +243,10 @@ func TestRuleMatch(c *config.Config, req MatchRequest) (MatchResult, error) {
 		if !protoMatches(r.Protocol, proto) {
 			continue
 		}
-		if !matchEndpoint(c, r.Source, src, false) {
+		if !m.endpoint(r.Source, src, true) {
 			continue
 		}
-		if !matchEndpoint(c, r.Destination, dst, isSelf) {
+		if !m.endpoint(r.Destination, dst, false) {
 			continue
 		}
 		if r.DestPort != "" && !matchPortSpec(c, r.DestPort, req.DestPort) {
@@ -216,41 +260,40 @@ func TestRuleMatch(c *config.Config, req MatchRequest) (MatchResult, error) {
 			Verdict:   string(r.Action),
 			MatchedBy: name,
 			RuleID:    r.ID,
-			Detail:    fmt.Sprintf("Matched user rule #%d on %s.", evaluated, req.Interface),
+			Detail:    fmt.Sprintf("Matched rule %d on %s.", evaluated, req.Interface),
 			Evaluated: evaluated,
 		}, nil
 	}
 
-	// 4. Zone role policy (LAN / WireGuard)
+	// 4. Zone policy (LAN / WireGuard), by where the packet leaves.
 	role := ""
 	if lan != nil {
 		role = lan.Role
 	} else if isWG {
 		role = c.WireGuard.Role
 	}
-	dstLAN := findLANForAddr(c, dst)
 	switch role {
 	case config.RoleTrusted:
-		if dstLAN != nil && dstLAN.Role == config.RoleGuest {
+		if out := c.FindLAN(m.egress); out != nil && out.Role == config.RoleGuest {
 			return MatchResult{
 				Verdict:   "block",
 				MatchedBy: "Guest network isolation",
-				Detail:    fmt.Sprintf("Guest network \"%s\" is isolated from trusted zones.", dstLAN.Name),
+				Detail:    fmt.Sprintf("The guest network \"%s\" is isolated from trusted networks.", out.Name),
 				Evaluated: evaluated,
 			}, nil
 		}
 		return MatchResult{
 			Verdict:   "pass",
-			MatchedBy: "Trusted zone policy",
-			Detail:    "Trusted networks permit all remaining unmatched traffic.",
+			MatchedBy: "Trusted network policy",
+			Detail:    "Trusted networks allow all traffic no rule matched.",
 			Evaluated: evaluated,
 		}, nil
 	case config.RoleGuest, config.RoleIoT:
-		if !isSelf && dstLAN == nil && !isLocalSubnet4(c, dst) {
+		if m.egress == "wan" {
 			return MatchResult{
 				Verdict:   "pass",
-				MatchedBy: "Internet-only zone policy",
-				Detail:    "Guest and IoT networks allow outbound internet traffic while blocking local subnets.",
+				MatchedBy: "Internet-only network policy",
+				Detail:    "Guest and IoT networks reach the internet but not local networks.",
 				Evaluated: evaluated,
 			}, nil
 		}
@@ -260,7 +303,7 @@ func TestRuleMatch(c *config.Config, req MatchRequest) (MatchResult, error) {
 	return MatchResult{
 		Verdict:   "block",
 		MatchedBy: "Default deny",
-		Detail:    "No rule matched; unmatched traffic is blocked by default.",
+		Detail:    "No rule matched, so the traffic is blocked.",
 		Evaluated: evaluated,
 	}, nil
 }
@@ -272,7 +315,16 @@ func isMgmtInterface(c *config.Config, id string) bool {
 	return contains(c.Management.AllowLANs, id)
 }
 
-func isRouterSelfAddr(c *config.Config, a netip.Addr) bool {
+// routerAddr reports whether a is one of the router's own addresses.
+func (m *matchCtx) routerAddr(a netip.Addr) bool {
+	if m.live != nil {
+		for _, s := range m.live.SelfAddrs {
+			if s.Unmap() == a {
+				return true
+			}
+		}
+	}
+	c := m.c
 	for i := range c.LANs {
 		if p, err := netip.ParsePrefix(c.LANs[i].Address); err == nil && p.Addr() == a {
 			return true
@@ -291,70 +343,93 @@ func isRouterSelfAddr(c *config.Config, a netip.Addr) bool {
 	return false
 }
 
-func isLocalSubnet4(c *config.Config, a netip.Addr) bool {
+// localNet4 reports whether a is in a LAN, the WireGuard network, or a
+// network behind a WireGuard site (the lan_nets4 set).
+func (m *matchCtx) localNet4(a netip.Addr) bool {
 	if !a.Is4() {
 		return false
 	}
+	c := m.c
 	for i := range c.LANs {
 		if lanPrefix(&c.LANs[i]).Contains(a) {
 			return true
 		}
 	}
-	if c.WireGuard.Enabled {
-		if c.WireGuard.Prefix().Contains(a) {
-			return true
+	return m.wgNet(a)
+}
+
+func (m *matchCtx) wgNet(a netip.Addr) bool {
+	c := m.c
+	if !c.WireGuard.Enabled || !a.Is4() {
+		return false
+	}
+	if c.WireGuard.Prefix().Contains(a) {
+		return true
+	}
+	for _, peer := range c.WireGuard.Peers {
+		if !peer.Enabled {
+			continue
 		}
-		for _, peer := range c.WireGuard.Peers {
-			if !peer.Enabled {
-				continue
-			}
-			for _, n := range peer.Networks {
-				if p, err := netip.ParsePrefix(n); err == nil && p.Contains(a) {
-					return true
-				}
+		for _, n := range peer.Networks {
+			if p, err := netip.ParsePrefix(n); err == nil && p.Contains(a) {
+				return true
 			}
 		}
 	}
 	return false
 }
 
-func findLANForAddr(c *config.Config, a netip.Addr) *config.LAN {
-	if !a.Is4() {
-		return nil
+func (m *matchCtx) inWANNet(a netip.Addr) bool {
+	return m.live != nil && inAnyPrefix(a, m.live.WANNets)
+}
+
+// egressOf is the interface a packet to a leaves by: a LAN ID, "wg",
+// "wan", or "" when a is the router itself.
+func (m *matchCtx) egressOf(a netip.Addr) string {
+	if m.isSelf {
+		return ""
 	}
+	c := m.c
 	for i := range c.LANs {
-		if lanPrefix(&c.LANs[i]).Contains(a) {
-			return &c.LANs[i]
+		l := &c.LANs[i]
+		if a.Is4() && lanPrefix(l).Contains(a) {
+			return l.ID
+		}
+		if a.Is6() && m.live != nil && inAnyPrefix(a, m.live.LANNets6[l.ID]) {
+			return l.ID
 		}
 	}
-	return nil
-}
-
-func protoMatches(ruleProto, pktProto string) bool {
-	switch ruleProto {
-	case "", "any":
-		return true
-	case "tcp/udp":
-		return pktProto == "tcp" || pktProto == "udp"
-	default:
-		return ruleProto == pktProto
+	if m.wgNet(a) {
+		return config.WGID
 	}
+	return "wan"
 }
 
-func matchEndpoint(c *config.Config, spec string, addr netip.Addr, isSelf bool) bool {
+// endpoint matches a rule's source (isSrc) or destination like the
+// compiled ruleset does: IPv6 "<lan>-net" is the LAN interface there,
+// because IPv6 LAN prefixes are delegated at run time.
+func (m *matchCtx) endpoint(spec string, addr netip.Addr, isSrc bool) bool {
+	c := m.c
 	switch {
 	case spec == "" || spec == "any":
 		return true
 	case spec == "self":
-		return isSelf
+		return !isSrc && m.isSelf
 	case spec == config.WGID+"-net":
 		return c.WireGuard.Enabled && addr.Is4() && c.WireGuard.Prefix().Contains(addr)
 	case strings.HasSuffix(spec, "-net"):
-		l := c.FindLAN(strings.TrimSuffix(spec, "-net"))
+		id := strings.TrimSuffix(spec, "-net")
+		l := c.FindLAN(id)
 		if l == nil {
 			return false
 		}
-		return addr.Is4() && lanPrefix(l).Contains(addr)
+		if addr.Is4() {
+			return lanPrefix(l).Contains(addr)
+		}
+		if isSrc {
+			return m.ingress == id
+		}
+		return m.egress == id
 	case strings.HasPrefix(spec, "alias:"):
 		a := c.FindAlias(strings.TrimPrefix(spec, "alias:"))
 		if a == nil || a.Type != config.AliasHosts {
@@ -368,6 +443,17 @@ func matchEndpoint(c *config.Config, spec string, addr netip.Addr, isSelf bool) 
 		return false
 	default:
 		return addrMatchesSpec(spec, addr)
+	}
+}
+
+func protoMatches(ruleProto, pktProto string) bool {
+	switch ruleProto {
+	case "", "any":
+		return true
+	case "tcp/udp":
+		return pktProto == "tcp" || pktProto == "udp"
+	default:
+		return ruleProto == pktProto
 	}
 }
 

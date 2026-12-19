@@ -110,7 +110,7 @@ func (a *Agent) ddnsRun(only string, force bool) {
 		case ip == "":
 			st.Error = "WAN interface has no IPv4 address."
 		case sharedAddress(ip):
-			st.Error = fmt.Sprintf("The WAN address %s is shared by your ISP (carrier-grade NAT), so the internet cannot reach this router at any name. Ask your ISP for a public IPv4 address.", ip)
+			st.Error = fmt.Sprintf("The WAN address %s is shared by your ISP (carrier-grade NAT), so the internet cannot reach GateNova by any name. Ask your ISP for a public IPv4 address.", ip)
 		case !force && st.Error == "" && st.IP == ip && now.Sub(time.Unix(st.Updated, 0)) < ddnsRefresh:
 			// Up to date.
 		default:

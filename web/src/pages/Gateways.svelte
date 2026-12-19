@@ -52,13 +52,13 @@
           {@const monErr = errs.find(e => e.path.startsWith(`wans[${i}].monitor`))?.message ?? ''}
           <tr class:off={!w.enabled}>
             <td><b>{w.name}</b><div class="muted sm">{typeLabel[w.type]} · {s?.ifname ?? w.device}</div></td>
-            <td>{#if !w.enabled}<span class="badge">Disabled</span>{:else if s?.state === 'up'}<span class="badge green">{s.active ? 'In use' : 'Standby'}</span><div class="muted sm">up {since(s.since)}</div>{:else if s?.state === 'down'}<span class="badge red">Down</span><div class="muted sm">{since(s.since)}</div>{:else}<span class="badge amber">{s?.state ?? 'Not applied'}</span>{/if}</td>
+            <td>{#if !w.enabled}<span class="badge">Disabled</span>{:else if s?.state === 'up'}<span class="badge green">{s.active ? 'In use' : 'Backup'}</span><div class="muted sm">up {since(s.since)}</div>{:else if s?.state === 'down'}<span class="badge red">Down</span><div class="muted sm">{since(s.since)}</div>{:else}<span class="badge amber">{s?.state ?? 'Not applied'}</span>{/if}</td>
             <td class="mono">{s?.state === 'up' ? s.latency_ms.toFixed(1) + ' ms' : '—'}</td>
             <td class="mono">{s ? s.loss_pct.toFixed(0) + '%' : '—'}</td>
             <td class="sm">{#if s}↓ {bps(s.rx_bps)}<br />↑ {bps(s.tx_bps)}{/if}</td>
-            <td>{#if mw.mode === 'failover'}<input class="input narrow" type="number" min="1" bind:value={w.priority} disabled={readOnly()} class:invalid={fieldErr(errs, `wans[${i}].priority`)} /><span class="err">{fieldErr(errs, `wans[${i}].priority`)}</span>
-              {:else}<input class="input narrow" type="number" min="1" max="100" bind:value={w.weight} disabled={readOnly()} class:invalid={fieldErr(errs, `wans[${i}].weight`)} /><div class="muted sm">{w.enabled && total ? Math.round((Number(w.weight) / total) * 100) : 0}%</div><span class="err">{fieldErr(errs, `wans[${i}].weight`)}</span>{/if}</td>
-            <td><input class="input mono mon-in" bind:value={mon[i]} disabled={readOnly()} class:invalid={monErr} /><span class="err">{monErr}</span></td>
+            <td>{#if mw.mode === 'failover'}<input class="input narrow" type="number" min="1" aria-label={`${w.name} priority`} bind:value={w.priority} disabled={readOnly()} class:invalid={fieldErr(errs, `wans[${i}].priority`)} /><span class="err">{fieldErr(errs, `wans[${i}].priority`)}</span>
+              {:else}<input class="input narrow" type="number" min="1" max="100" aria-label={`${w.name} weight`} bind:value={w.weight} disabled={readOnly()} class:invalid={fieldErr(errs, `wans[${i}].weight`)} /><div class="muted sm">{w.enabled && total ? Math.round((Number(w.weight) / total) * 100) : 0}%</div><span class="err">{fieldErr(errs, `wans[${i}].weight`)}</span>{/if}</td>
+            <td><input class="input mono mon-in" aria-label={`${w.name} monitor IPs`} bind:value={mon[i]} disabled={readOnly()} class:invalid={monErr} /><span class="err">{monErr}</span></td>
           </tr>
         {/each}
       </tbody>

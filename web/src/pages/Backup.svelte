@@ -96,7 +96,7 @@
 </script>
 
 <div class="page">
-  <div class="page-head"><div><h1>Backup &amp; Restore</h1><p>Export the router configuration (plain or encrypted) and preview changes before restoring.</p></div></div>
+  <div class="page-head"><div><h1>Backup &amp; Restore</h1><p>Export the configuration (plain or encrypted) and preview changes before restoring.</p></div></div>
   {#if readOnly()}
     <div class="callout"><Icon name="info" /><div>Administrator access is required to download full backups (which include credentials and keys) or restore configurations.</div></div>
   {:else}
@@ -149,7 +149,7 @@
     <div class="stack">
       <div class="row wrap meta">
         <span class="badge {preview.encrypted ? 'green' : ''}">{preview.encrypted ? 'Encrypted backup' : 'Plain JSON'}</span>
-        <span class="muted">Router: <b class="mono">{preview.hostname}</b></span>
+        <span class="muted">Hostname: <b class="mono">{preview.hostname}</b></span>
         <span class="muted">{preview.wans} WAN · {preview.lans} LAN</span>
       </div>
       {#if preview.changes?.length}

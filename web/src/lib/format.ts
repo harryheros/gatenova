@@ -6,9 +6,19 @@ export function bps(v: number, digits = 1): string {
   return `${v.toFixed(i === 0 ? 0 : v < 100 ? digits : 0)} ${u[i]}`
 }
 
+/** Traffic and file sizes, in decimal units like the rates (1 GB = 1000 MB). */
 export function bytes(v: number): string {
   if (!isFinite(v) || v <= 0) return '0 B'
   const u = ['B', 'KB', 'MB', 'GB', 'TB']
+  let i = 0
+  while (v >= 1000 && i < u.length - 1) { v /= 1000; i++ }
+  return `${v.toFixed(i === 0 ? 0 : 1)} ${u[i]}`
+}
+
+/** Memory and disk sizes, in binary units as the kernel and hypervisors count them (1 GiB = 1024 MiB). */
+export function ibytes(v: number): string {
+  if (!isFinite(v) || v <= 0) return '0 B'
+  const u = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
   let i = 0
   while (v >= 1024 && i < u.length - 1) { v /= 1024; i++ }
   return `${v.toFixed(i === 0 ? 0 : 1)} ${u[i]}`

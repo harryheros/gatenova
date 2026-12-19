@@ -70,7 +70,7 @@
     {:else}
       {#if setup}
         <h1>Welcome</h1>
-        <p class="muted">Create the administrator account for this router.</p>
+        <p class="muted">Create the administrator account.</p>
       {:else}
         <h1>Sign in</h1>
       {/if}
@@ -108,9 +108,15 @@
 
 <style>
   .big-in { font-size: 20px; letter-spacing: .2em; text-align: center; height: 46px; }
-  .wrap { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 24px; }
-  .box { width: min(420px, 100%); padding: 34px 32px; display: flex; flex-direction: column; gap: 16px; }
-  .brand { display: flex; align-items: center; gap: 12px; font-size: 24px; font-weight: 650; margin-bottom: 6px; }
+  .wrap { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; padding: 24px; position: relative; overflow: hidden; }
+  :global(:root[data-theme='dark']) .wrap::before {
+    content: ''; position: absolute; left: 50%; top: -120px; width: 760px; height: 420px; transform: translateX(-50%);
+    background: radial-gradient(ellipse at 50% 45%, rgba(34, 211, 238, 0.22) 0%, rgba(14, 165, 233, 0.10) 45%, transparent 72%);
+    pointer-events: none;
+  }
+  .box { width: min(430px, 100%); padding: 34px 32px; display: flex; flex-direction: column; gap: 16px; position: relative; z-index: 1; backdrop-filter: var(--material); -webkit-backdrop-filter: var(--material); }
+  .brand { display: flex; align-items: center; gap: 12px; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 6px; }
+  .brand :global(.logo) { filter: var(--logo-glow); }
   h1 { margin: 0; font-size: 22px; }
   p { margin: -8px 0 4px; font-size: 13.5px; }
   .pw { position: relative; }

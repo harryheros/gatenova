@@ -63,8 +63,9 @@
         }
         c.lans[idx] = l
       }
-      // Guest and IoT networks never reach the web interface.
+      // Guest and IoT networks never reach the web interface; guests cannot use UPnP.
       if (l.role === 'guest' || l.role === 'iot') c.management.allow_lans = c.management.allow_lans.filter(x => x !== l.id)
+      if (l.role === 'guest' && c.upnp) c.upnp.lans = c.upnp.lans.filter(x => x !== l.id)
     })
     if (!errs.length) edit = null
   }
@@ -75,6 +76,9 @@
       c.lans.splice(i, 1)
       c.firewall.rules = c.firewall.rules.filter(r => r.interface !== id && r.source !== id + '-net' && r.destination !== id + '-net')
       c.management.allow_lans = c.management.allow_lans.filter(x => x !== id)
+      if (c.upnp) c.upnp.lans = c.upnp.lans.filter(x => x !== id)
+      c.policy_routes = (c.policy_routes ?? []).filter(r => r.source !== id + '-net' && r.destination !== id + '-net')
+      if (c.ha?.virtual_ips) c.ha.virtual_ips = c.ha.virtual_ips.filter(v => v.interface !== id)
     })
   }
   const p = (f: string) => fieldErr(errs, `lans[${edit!.index < 0 ? lans.length : edit!.index}].${f}`)
@@ -136,7 +140,7 @@
     <div class="stack">
       <div class="grid2">
         <div class="field"><label for="n">Name</label><input id="n" class="input" bind:value={edit.l.name} class:invalid={p('name')} /><span class="err">{p('name')}</span></div>
-        <div class="field"><label for="a">Router address / prefix</label><input id="a" class="input mono" bind:value={edit.l.address} class:invalid={p('address')} /><span class="err">{p('address')}</span></div>
+        <div class="field"><label for="a">Address / prefix</label><input id="a" class="input mono" bind:value={edit.l.address} class:invalid={p('address')} /><span class="err">{p('address')}</span></div>
       </div>
       <div class="field"><span class="label">Role</span>
         <div class="seg wide" role="radiogroup" aria-label="Role">

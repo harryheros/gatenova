@@ -52,10 +52,10 @@
         <span>{left}</span>
       </div>
       <h2 id="cf-t">Keep these changes?</h2>
-      <p id="cf-d" class="muted">The new settings are active. If you do not confirm within {left} {left === 1 ? 'second' : 'seconds'}, the router reverts automatically. If this page stops responding, wait for the rollback to complete.</p>
+      <p id="cf-d" class="muted">The new settings are active. If you do not confirm within {left} {left === 1 ? 'second' : 'seconds'}, the previous settings come back automatically. If this page stops responding, wait for the rollback to complete.</p>
       <ul>{#each c.changes as ch}<li>{ch.text}</li>{/each}</ul>
       {#if moved}
-        <div class="callout move"><Icon name="info" /><div>The router address changed to <b>{newHost}</b>. Reconnect your device to obtain a new IP address, then open <a href={newUrl}>{newUrl.replace(/\/$/, '')}</a>, sign in, and confirm the change.</div></div>
+        <div class="callout move"><Icon name="info" /><div>GateNova's address changed to <b>{newHost}</b>. Reconnect your device to obtain a new IP address, then open <a href={newUrl}>{newUrl.replace(/\/$/, '')}</a>, sign in, and confirm the change.</div></div>
       {/if}
       <div class="row btns">
         <button class="btn" disabled={busy} onclick={revert}><Icon name="history" size={16} />Revert now</button>

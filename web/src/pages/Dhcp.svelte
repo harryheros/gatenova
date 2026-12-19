@@ -11,6 +11,7 @@
 
   const c = $derived(app.rs!.candidate)
   let tab = $state(app.rs!.candidate.lans[0].id)
+  $effect(() => { if (c.lans.length && !c.lans.some(l => l.id === tab)) tab = c.lans[0].id })
   const li = $derived(c.lans.findIndex(l => l.id === tab))
   const lan = $derived(c.lans[li])
   let form = $state(clone(app.rs!.candidate.lans[0].dhcp))
@@ -71,7 +72,7 @@
       <div class="dns" role="radiogroup" aria-label="DNS server for devices">
         <span class="label">DNS server for devices</span>
         <label class="opt"><input type="radio" name="dns" checked={!dnsOwn} disabled={!form.enabled || readOnly()} onchange={() => (dnsOwn = false)} />
-          <span><span><b>This router</b> <span class="mono">({lan.address.split('/')[0]})</span></span>
+          <span><span><b>GateNova</b> <span class="mono">({lan.address.split('/')[0]})</span></span>
             <span class="hint">Caches lookups, resolves local hostnames (name.{app.rs!.candidate.system.domain}), and uses Services › DNS settings.</span></span></label>
         <label class="opt"><input type="radio" name="dns" checked={dnsOwn} disabled={!form.enabled || readOnly()} onchange={() => (dnsOwn = true)} />
           <span><b>Custom servers</b>

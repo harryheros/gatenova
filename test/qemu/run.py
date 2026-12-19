@@ -87,14 +87,14 @@ def api(method, path, body=None, timeout=90, jar="/run/gn-world/jar"):
         return 0, out
 
 
-def totp_code(secret):
-    """Return the current 6-digit RFC 6238 TOTP code for a base32 secret."""
-    if time.time() % 30 >= 28:
+def totp_code(secret, offset=0):
+    """Return a 6-digit RFC 6238 TOTP code for a base32 secret."""
+    if offset == 0 and time.time() % 30 >= 28:
         time.sleep(3)
     s = secret.strip().upper().replace(" ", "")
     s += "=" * ((8 - len(s) % 8) % 8)
     key = base64.b32decode(s)
-    counter = int(time.time() // 30)
+    counter = int(time.time() // 30) + offset
     digest = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
     off = digest[-1] & 0x0F
     code = (struct.unpack(">I", digest[off:off + 4])[0] & 0x7FFFFFFF) % 1_000_000
@@ -356,16 +356,21 @@ def test_upnp_syslog_offload():
 
 
 def ssh_pty(args, replies=None):
-    """Run ssh inside a PTY in the lan namespace, feeding prompt replies and '9' to log out."""
+    """Run ssh inside a PTY with a controlling terminal in the lan namespace, feeding prompt replies and '9' to log out."""
     script = r"""
-import json, os, pty, select, subprocess, sys, time
+import json, os, pty, select, signal, sys, time
 args, replies = json.loads(sys.argv[1]), json.loads(sys.argv[2])
-master, slave = pty.openpty()
-p = subprocess.Popen(args, stdin=slave, stdout=slave, stderr=slave, close_fds=True)
-os.close(slave)
+pid, master = pty.fork()
+if pid == 0:
+    try:
+        os.execvp(args[0], args)
+    except OSError as e:
+        sys.stderr.write(str(e) + "\n")
+        os._exit(127)
 buf = bytearray()
 sent = [False] * len(replies)
 logged_out = False
+status = None
 deadline = time.time() + 20
 try:
     while time.time() < deadline:
@@ -387,18 +392,41 @@ try:
             if not logged_out and "Log out" in text:
                 os.write(master, b"9")
                 logged_out = True
-        if p.poll() is not None:
+        wpid, st = os.waitpid(pid, os.WNOHANG)
+        if wpid == pid:
+            status = st
             break
-    if p.poll() is None:
-        p.terminate()
+    if status is None:
+        end = time.time() + 1
+        while time.time() < end:
+            wpid, st = os.waitpid(pid, os.WNOHANG)
+            if wpid == pid:
+                status = st
+                break
+            time.sleep(0.05)
+    if status is None:
         try:
-            p.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            p.kill()
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+        end = time.time() + 3
+        while time.time() < end:
+            wpid, st = os.waitpid(pid, os.WNOHANG)
+            if wpid == pid:
+                status = st
+                break
+            time.sleep(0.1)
+        if status is None:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+            _, status = os.waitpid(pid, 0)
 finally:
     os.close(master)
 sys.stdout.write(buf.decode("utf-8", "replace"))
-sys.exit(p.returncode if p.returncode is not None else 1)
+rc = os.waitstatus_to_exitcode(status) if status is not None else 1
+sys.exit(rc if rc >= 0 else 128 - rc)
 """
     wsh("cat > /run/gn-world/ssh_pty.py <<'EOF'\n" + script + "\nEOF")
     cmd = f"python3 /run/gn-world/ssh_pty.py {shlex.quote(json.dumps(args))} {shlex.quote(json.dumps(replies or []))}"
@@ -437,8 +465,15 @@ def test_ssh():
     api("POST", "/auth/login", {"username": "sshadmin", "password": PASSWORD}, jar=jar2)
     tcode, totp = api("POST", "/auth/totp/start", {}, jar=jar2)
     secret = totp.get("secret", "") if isinstance(totp, dict) else ""
-    ecode, _ = api("POST", "/auth/totp/enable", {"code": totp_code(secret)}, jar=jar2) if secret else (0, None)
-    otp = totp_code(secret) if secret else ""
+    # Enable TOTP with the previous 30s step so the current step stays unused
+    # for the immediate SSH sign-in (replay protection rejects step reuse).
+    rem = time.time() % 30
+    if rem >= 25:
+        time.sleep(32 - rem)
+    elif rem < 2:
+        time.sleep(2 - rem)
+    ecode, _ = api("POST", "/auth/totp/enable", {"code": totp_code(secret, -1)}, jar=jar2) if secret else (0, None)
+    otp = totp_code(secret, 0) if secret else ""
     rc, out = ssh_pty(
         base + ["-tt", "-o", "PubkeyAuthentication=no",
                 "-o", "PreferredAuthentications=keyboard-interactive,password", "sshadmin@192.168.1.1"],

@@ -142,7 +142,8 @@ export interface HAConfig {
 export interface HAStatus {
   enabled: boolean
   role: 'primary' | 'standby' | string
-  vrrp_state: 'master' | 'backup' | 'fault' | 'disabled' | string
+  vrrp_state: 'master' | 'backup' | 'fault' | 'maintenance' | 'disabled' | string
+  maintenance?: boolean
   virtual_router_id: number
   priority: number
   peer_address: string

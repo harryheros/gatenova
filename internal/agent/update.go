@@ -355,7 +355,7 @@ func (a *Agent) StageUpdate(r io.Reader, size int64) (*StagedUpdate, error) {
 		}
 	}
 	if !versionNewer(version, a.Version) {
-		return fail(fmt.Errorf("%w: this file holds GateNova %s and the router runs %s. Only a newer version can be installed this way; to go back, choose the previous version in the boot menu", ErrNotNewer, version, a.Version))
+		return fail(fmt.Errorf("%w: this file holds GateNova %s and %s is running. Only a newer version can be installed this way; to go back, choose the previous version in the boot menu", ErrNotNewer, version, a.Version))
 	}
 	st := &StagedUpdate{Version: version, Size: total, Uploaded: time.Now().UTC(), Signed: signed}
 	b, _ := json.Marshal(st)
@@ -440,7 +440,7 @@ func (a *Agent) InstallStagedUpdate(version string) (string, error) {
 // pubring, the way systemd-sysupdate checks online updates.
 func verifySignature(pubring, sig, data string) error {
 	if _, err := os.Stat(pubring); err != nil {
-		return errors.New("this router has no release key to check updates with")
+		return errors.New("no release key is installed to check updates with")
 	}
 	home, err := os.MkdirTemp("", "gn-gpg-")
 	if err != nil {
@@ -455,7 +455,7 @@ func verifySignature(pubring, sig, data string) error {
 	s := string(out)
 	if err != nil || !strings.Contains(s, "[GNUPG:] VALIDSIG ") || !strings.Contains(s, "[GNUPG:] GOODSIG ") ||
 		strings.Contains(s, "[GNUPG:] REVKEYSIG ") || strings.Contains(s, "[GNUPG:] EXPKEYSIG ") {
-		return errors.New("update file is not validly signed by GateNova (the signature does not match the router's release key)")
+		return errors.New("update file is not validly signed by GateNova (the signature does not match the installed release key)")
 	}
 	return nil
 }

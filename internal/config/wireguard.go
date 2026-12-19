@@ -159,7 +159,7 @@ func (c *Config) validateWireGuard(v *validator) {
 	}
 	tun, err := netip.ParsePrefix(w.Address)
 	if err != nil || !tun.Addr().Is4() || tun.Bits() < 16 || tun.Bits() > 30 || tun.Addr() == tun.Masked().Addr() || tun.Addr() == broadcast4(tun) {
-		v.add(p+".address", "Enter the router's tunnel address with prefix, e.g. 10.66.0.1/24")
+		v.add(p+".address", "Enter the tunnel address with prefix, e.g. 10.66.0.1/24")
 		tun = netip.Prefix{}
 	} else {
 		for _, t := range taken {
@@ -190,7 +190,7 @@ func (c *Config) validateWireGuard(v *validator) {
 		case keys[pr.PublicKey]:
 			v.add(pp+".public_key", "Another peer already uses this key")
 		case pr.PublicKey == routerPub:
-			v.add(pp+".public_key", "This is the router's own key")
+			v.add(pp+".public_key", "This is GateNova's own key")
 		}
 		keys[pr.PublicKey] = true
 		if pr.PresharedKey != "" {
@@ -236,7 +236,7 @@ func (c *Config) validateWireGuard(v *validator) {
 			}
 			for _, t := range taken {
 				if t.Overlaps(np) {
-					v.add(fmt.Sprintf("%s.networks[%d]", pp, j), "Overlaps a network the router already has")
+					v.add(fmt.Sprintf("%s.networks[%d]", pp, j), "Overlaps a network GateNova already has")
 					break
 				}
 			}

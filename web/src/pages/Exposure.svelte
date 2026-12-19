@@ -21,7 +21,7 @@
 
 <div class="page">
   <div class="page-head">
-    <div><h1>Internet Exposure</h1><p>Live audit of every port, rule, and router service reachable from the internet.</p></div>
+    <div><h1>Internet Exposure</h1><p>Live audit of every port, rule, and service reachable from the internet.</p></div>
     <div class="actions"><button type="button" class="btn" disabled={loading} onclick={load}><Icon name="refresh" size={15} />Re-scan</button></div>
   </div>
   {#if loading}
@@ -42,7 +42,7 @@
         <div class="kpi">
           <span class="kk">Port Forwards</span>
           <span class="kv">{ex.forwards.length}</span>
-          <span class="ks">{ex.forwards.length ? 'Active inbound DNAT rules' : 'None configured'}</span>
+          <span class="ks">{ex.forwards.length ? 'Active port forwards' : 'None configured'}</span>
         </div>
         <div class="kpi">
           <span class="kk">WAN Allow Rules</span>
@@ -50,7 +50,7 @@
           <span class="ks">{ex.wan_rules.length ? 'Explicit WAN pass rules' : 'Default deny enforced'}</span>
         </div>
         <div class="kpi">
-          <span class="kk">Router Daemons</span>
+          <span class="kk">GateNova Services</span>
           <span class="kv" class:ok={wanListening === 0} class:warn={wanListening > 0}>{wanListening} reachable</span>
           <span class="ks">{ex.listening.length} local {ex.listening.length === 1 ? 'listener' : 'listeners'} audited</span>
         </div>
@@ -67,11 +67,11 @@
     <div class="section-title sp">WAN allow rules<a href="#/firewall/rules">Manage <Icon name="chevron" size={13} /></a></div>
     <div class="card table-wrap">
       <table class="t tcards" use:labels><thead><tr><th>Rule</th><th>WAN</th><th>Protocol</th><th>Destination</th><th>Port</th></tr></thead>
-        <tbody>{#each ex.wan_rules as r}<tr><td>{r.description || 'Untitled rule'}</td><td>{r.wan}</td><td>{protoLabel[r.protocol.toLowerCase()] ?? r.protocol.toUpperCase()}</td><td>{r.destination === 'self' ? 'This router' : r.destination}</td><td class="mono">{r.port || 'Any'}</td></tr>
+        <tbody>{#each ex.wan_rules as r}<tr><td>{r.description || 'Untitled rule'}</td><td>{r.wan}</td><td>{protoLabel[r.protocol.toLowerCase()] ?? r.protocol.toUpperCase()}</td><td>{r.destination === 'self' ? 'GateNova' : r.destination}</td><td class="mono">{r.port || 'Any'}</td></tr>
         {:else}<tr><td colspan="5" class="empty">None</td></tr>{/each}</tbody></table>
     </div>
 
-    <div class="section-title sp">Router services<a href="#/system/admin">Admin access <Icon name="chevron" size={13} /></a></div>
+    <div class="section-title sp">GateNova services<a href="#/system/admin">Admin access <Icon name="chevron" size={13} /></a></div>
     <div class="card table-wrap">
       <table class="t tcards" use:labels><thead><tr><th>Service</th><th>Port</th><th>Listening on</th><th>Internet access</th></tr></thead>
         <tbody>{#each ex.listening as l}<tr><td>{l.service || 'Unknown'}</td><td class="mono">{protoLabel[l.proto.toLowerCase()] ?? l.proto.toUpperCase()} {l.port}</td><td class="mono">{l.addr}</td>

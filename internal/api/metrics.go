@@ -66,7 +66,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	err = json.NewDecoder(resp.Body).Decode(&st)
 	resp.Body.Close()
 	if err != nil {
-		http.Error(w, "failed to read router status", http.StatusBadGateway)
+		http.Error(w, "failed to read status", http.StatusBadGateway)
 		return
 	}
 

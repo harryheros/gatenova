@@ -113,7 +113,7 @@
 {#if app.rs?.degraded}
   <div class="pending degraded" class:tl={top} role="alert">
     <Icon name="alert" size={18} />
-    <span class="ptxt"><b>Settings not fully loaded.</b> {app.rs.degraded.reason.replace(/\.+$/, '')}. Parts of the router may still run the previous failed change.</span>
+    <span class="ptxt"><b>Settings not fully loaded.</b> {app.rs.degraded.reason.replace(/\.+$/, '')}. Parts of the system may still run the previous failed change.</span>
     <div class="grow"></div>
     {#if app.me?.role !== 'viewer'}
       <button class="btn primary sm" disabled={app.applying} onclick={reapplySettings}>{app.applying ? 'Loading…' : 'Load saved settings'}</button>
@@ -131,6 +131,14 @@
     </button>
   </div>
 {/if}
+{#if app.rs?.running.ha?.enabled && app.rs.running.ha.role === 'standby'}
+  <!-- Changes made on the standby are replaced at the primary's next sync. -->
+  <div class="standby" class:tl={top} role="note">
+    <Icon name="info" size={16} />
+    <span>This node is the High Availability standby. Its settings come from the primary node; changes made here are replaced at the next sync.</span>
+    <button class="btn ghost sm" onclick={() => go('/system/ha')}>High Availability</button>
+  </div>
+{/if}
 
 {#if showChanges}
   <Modal title="Pending changes" onclose={() => (showChanges = false)}>
@@ -138,7 +146,7 @@
       {#each changes as c}<li>{c.text}</li>{/each}
     </ul>
     {#if app.rs?.needs_confirm}
-      <div class="callout"><Icon name="info" /><div>Pending changes affect router connectivity. After applying, confirm within {app.rs.confirm_seconds || app.rs.candidate.management.confirm_seconds} seconds or the router reverts automatically.</div></div>
+      <div class="callout"><Icon name="info" /><div>Pending changes affect how GateNova is reached. After applying, confirm within {app.rs.confirm_seconds || app.rs.candidate.management.confirm_seconds} seconds or the previous settings come back automatically.</div></div>
     {/if}
     {#snippet footer()}
       <button class="btn" onclick={() => (showChanges = false)}>Close</button>
@@ -157,7 +165,7 @@
   .wans.fill { flex: 1 1 0; position: relative; overflow: hidden; }
   .measure { position: absolute; left: 0; top: 0; display: flex; gap: 8px; visibility: hidden; pointer-events: none; }
   .wan { flex: none; }
-  .wan { display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px; color: var(--text); font-size: 13px; white-space: nowrap; background: var(--card); }
+  .wan { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 11px; border: 1px solid var(--border); border-radius: 8px; color: var(--text); font-size: 13px; white-space: nowrap; background: var(--card); }
   .wan:hover { border-color: var(--accent-line); color: var(--text); }
   .wan b { font-weight: 600; }
   .rate { display: inline-flex; align-items: center; gap: 2px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 46px; }
@@ -167,7 +175,7 @@
   .sbox { flex: 0 1 280px; min-width: 170px; }
   .mbrand { display: none; }
   .bell { position: relative; }
-  .nb { position: absolute; top: 1px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--red); color: #fff; font-size: 10.5px; font-weight: 700; display: grid; place-items: center; border: 2px solid var(--bg-side); }
+  .nb { position: absolute; top: 1px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--red); color: #fff; font-size: 10.5px; font-weight: 700; display: grid; place-items: center; border: 2px solid var(--card); }
   .pill { white-space: nowrap; display: inline-flex; align-items: center; gap: 9px; font-size: 13px; color: var(--muted); padding: 0 12px; height: 32px; border-right: 1px solid var(--border); }
   .user { display: inline-flex; align-items: center; gap: 8px; background: none; border: 0; color: var(--text); cursor: pointer; padding: 4px 6px; border-radius: 8px; font-weight: 500; }
   .user:hover { background: var(--card-2); }
@@ -206,6 +214,9 @@
   .pending :global(svg) { color: var(--accent-text); }
   .pending.degraded { background: linear-gradient(var(--red-soft), var(--red-soft)), var(--card); border-bottom-color: var(--red); }
   .pending.degraded :global(svg) { color: var(--red-text); }
+  .standby { display: flex; align-items: center; gap: 10px; padding: 8px 32px; background: var(--card-2); border-bottom: 1px solid var(--border); color: var(--muted); font-size: 13px; flex-wrap: wrap; }
+  .standby :global(svg) { color: var(--accent-text); flex: none; }
+  .standby span { flex: 1; min-width: 200px; }
   .changes { margin: 0 0 14px; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
   @media (max-width: 1000px) {
     .wide { display: none; }
@@ -217,7 +228,7 @@
     .demo { margin-left: auto; }
     .demo + .bell { margin-left: 0; }
     .mbrand { display: flex; align-items: center; gap: 9px; position: absolute; left: 50%; transform: translateX(-50%); color: var(--text); font-size: 20px; font-weight: 650; letter-spacing: -0.01em; }
-    .top, .pending { padding-left: 14px; padding-right: 14px; }
+    .top, .pending, .standby { padding-left: 14px; padding-right: 14px; }
     .pill { display: none; }
   }
   @media (max-width: 760px), (max-height: 520px) and (max-width: 1000px) {

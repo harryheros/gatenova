@@ -309,10 +309,9 @@ func TestAccountCards(t *testing.T) {
 	}
 }
 
-// On a phone: the top bar has room for the logo; the health card's arrow
-// is a bare chevron in the card's colour, with no grey disc; and only the
-// line into the device list ends in a dot, none half-hidden under the
-// router box.
+// On a phone: the top bar has room for the logo, the pending-changes bar
+// sits right below it, and the bell keeps to the right edge. The dashboard
+// command center topology switches to compact mode cleanly on narrow screens.
 func TestPhoneDashboardDetails(t *testing.T) {
 	top := readSrc(t, "src/components/Topbar.svelte")
 	if !strings.Contains(top, `<a class="mbrand" href="#/"><Logo size={30} />`) || !strings.Contains(top, "padding-top: calc(12px + env(safe-area-inset-top))") {
@@ -322,27 +321,14 @@ func TestPhoneDashboardDetails(t *testing.T) {
 	if !strings.Contains(top, ".pending { top: calc(57px + env(safe-area-inset-top));") {
 		t.Error("the pending-changes bar does not sit right under the phone top bar")
 	}
-	d := readSrc(t, "src/pages/Dashboard.svelte")
-	i := strings.Index(d, "    .go {")
-	if i < 0 {
-		t.Fatal("no .go rule")
-	}
-	if rule := d[i : i+strings.Index(d[i:], "}")]; strings.Contains(rule, "background") {
-		t.Errorf("the arrow still has a disc: %s", rule)
-	}
 	// With the chips hidden on a phone, the bell keeps to the right edge
 	// instead of sliding under the centred logo.
 	if !strings.Contains(top, "    .bell { margin-left: auto; }") {
 		t.Error("nothing keeps the bell at the right edge on a phone")
 	}
-	// The router box is outlined in the lines' blue, so it reads as the
-	// node the lines meet.
-	if !strings.Contains(d, "border: 1.5px solid var(--accent-line); display: grid; place-items: center; position: relative; }") {
-		t.Error("the router box is not outlined like the lines")
-	}
-	if strings.Contains(d, ".tl.live::after") || !strings.Contains(d, ".tl.junction::after") ||
-		strings.Count(d, "junction") != 2 || !strings.Contains(d, "<div class=\"tl live junction\"></div>\n      <div class=\"tgrp\">") {
-		t.Error("the router box still has a dot squeezed against it")
+	d := readSrc(t, "src/pages/Dashboard.svelte")
+	if !strings.Contains(d, "<CommandTopo ") || !strings.Contains(d, "compact={phone}") {
+		t.Error("the dashboard does not render the compact command topology on phones")
 	}
 }
 
@@ -403,7 +389,7 @@ func TestDeviceGroupLabels(t *testing.T) {
 	if got != "1 Computer, 3 Computers, 1 Phone, 0 Phones, 1 Other, 6 Other" {
 		t.Error(got)
 	}
-	if !strings.Contains(readSrc(t, "src/pages/Dashboard.svelte"), "{groupLabel(g.g, g.n)}") {
+	if !strings.Contains(readSrc(t, "src/components/CommandTopo.svelte"), "l.count === 1 ? 'device' : 'devices'") {
 		t.Error("the dashboard map does not use the singular for one device")
 	}
 }

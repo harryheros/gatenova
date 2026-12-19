@@ -111,7 +111,9 @@ func (c *Config) validateHA(v *validator) {
 		case !lp.Masked().Contains(a) || a == lp.Masked().Addr() || a == broadcast4(lp):
 			v.add("ha.peer_address", "Peer address must be a valid host inside %s", lp.Masked())
 		case a == lp.Addr():
-			v.add("ha.peer_address", "Peer address cannot be this router's own address")
+			v.add("ha.peer_address", "Peer address cannot be this node's own address")
+		case !v.saved && dhcpUses(syncLAN, a) != "": // since 1.2.0
+			v.add("ha.peer_address", "Peer address is %s on %s", dhcpUses(syncLAN, a), syncLAN.Name)
 		default:
 			peerAddr = a
 		}
@@ -124,7 +126,9 @@ func (c *Config) validateHA(v *validator) {
 	for i, vip := range h.VirtualIPs {
 		p := fmt.Sprintf("ha.virtual_ips[%d]", i)
 		var targetPfx netip.Prefix
+		var vipLAN *LAN
 		if l := c.FindLAN(vip.Interface); l != nil {
+			vipLAN = l
 			targetPfx, _ = netip.ParsePrefix(l.Address)
 		} else if w := c.FindWAN(vip.Interface); w != nil && w.Enabled && w.Type == WANStatic && w.Static != nil {
 			targetPfx, _ = netip.ParsePrefix(w.Static.Address)
@@ -141,13 +145,34 @@ func (c *Config) validateHA(v *validator) {
 		case !targetPfx.Masked().Contains(vp.Addr()) || vp.Addr() == targetPfx.Masked().Addr() || vp.Addr() == broadcast4(targetPfx):
 			v.add(p+".address", "Virtual IP must be a valid host inside %s", targetPfx.Masked())
 		case vp.Addr() == targetPfx.Addr():
-			v.add(p+".address", "Virtual IP cannot match this router's own interface address")
+			v.add(p+".address", "Virtual IP cannot match this node's own interface address")
 		case peerAddr.IsValid() && vp.Addr() == peerAddr:
 			v.add(p+".address", "Virtual IP cannot match the peer address")
 		case seenVIP[vp.Addr()]:
 			v.add(p+".address", "Duplicate virtual IP address")
+		case !v.saved && vipLAN != nil && dhcpUses(vipLAN, vp.Addr()) != "": // since 1.2.0
+			v.add(p+".address", "Virtual IP is %s on %s", dhcpUses(vipLAN, vp.Addr()), vipLAN.Name)
 		default:
 			seenVIP[vp.Addr()] = true
 		}
 	}
+}
+
+// dhcpUses says how a LAN's DHCP server could hand out a: "in the DHCP
+// range" or "a DHCP static lease", or "" when it cannot.
+func dhcpUses(l *LAN, a netip.Addr) string {
+	if !l.DHCP.Enabled {
+		return ""
+	}
+	start, err1 := netip.ParseAddr(l.DHCP.Start)
+	end, err2 := netip.ParseAddr(l.DHCP.End)
+	if err1 == nil && err2 == nil && a.Compare(start) >= 0 && a.Compare(end) <= 0 {
+		return "in the DHCP range"
+	}
+	for _, sl := range l.DHCP.StaticLeases {
+		if ip, err := netip.ParseAddr(sl.IP); err == nil && ip == a {
+			return "a DHCP static lease"
+		}
+	}
+	return ""
 }

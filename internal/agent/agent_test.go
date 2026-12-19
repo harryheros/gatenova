@@ -131,7 +131,7 @@ func TestRestoreFromHistory(t *testing.T) {
 
 func TestExposureSummaryWording(t *testing.T) {
 	for n, want := range map[int]string{
-		0: "Nothing behind this router is reachable from the internet.",
+		0: "Nothing behind GateNova is reachable from the internet.",
 		1: "1 service or port is reachable from the internet.",
 		3: "3 services or ports are reachable from the internet.",
 	} {

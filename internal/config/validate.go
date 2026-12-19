@@ -66,7 +66,12 @@ func (v *ValidationError) Error() string {
 	return "invalid config: " + strings.Join(parts, "; ")
 }
 
-type validator struct{ errs []FieldError }
+type validator struct {
+	errs []FieldError
+	// saved: the config is one this router already ran (see
+	// ValidateSaved), so rules added in a later version are not applied.
+	saved bool
+}
 
 func (v *validator) add(path, format string, args ...any) {
 	v.errs = append(v.errs, FieldError{Path: path, Message: fmt.Sprintf(format, args...)})
@@ -98,8 +103,16 @@ func validTZ(tz string) bool {
 
 // Validate checks the whole config and returns *ValidationError listing
 // every problem, or nil.
-func (c *Config) Validate() error {
-	v := &validator{}
+func (c *Config) Validate() error { return c.validate(false) }
+
+// ValidateSaved checks a config saved by this or an earlier version, as
+// the router loads it at start-up. Rules added later, which a config an
+// earlier version accepted may not meet, are left out: the router keeps
+// running with it, and the next edit must fix it (Validate).
+func (c *Config) ValidateSaved() error { return c.validate(true) }
+
+func (c *Config) validate(saved bool) error {
+	v := &validator{saved: saved}
 
 	if !reHostname.MatchString(c.System.Hostname) {
 		v.add("system.hostname", "Hostname may only contain letters, digits and hyphens")
@@ -310,12 +323,12 @@ func (c *Config) Validate() error {
 		}
 		pfx, err := netip.ParsePrefix(l.Address)
 		if err != nil || !pfx.Addr().Is4() || pfx.Bits() < 8 || pfx.Bits() > 30 {
-			v.add(p+".address", "Enter the router LAN address with prefix, e.g. 192.168.1.1/24")
+			v.add(p+".address", "Enter the LAN address with prefix, e.g. 192.168.1.1/24")
 			continue
 		}
 		bcast := broadcast4(pfx)
 		if pfx.Addr() == pfx.Masked().Addr() || pfx.Addr() == bcast {
-			v.add(p+".address", "Router address cannot be the network or broadcast address")
+			v.add(p+".address", "The address cannot be the network or broadcast address")
 		}
 		for _, other := range lanNets {
 			if other.Overlaps(pfx.Masked()) {
@@ -334,7 +347,7 @@ func (c *Config) Validate() error {
 			case e.Less(s):
 				v.add(p+".dhcp.end", "End address must not be lower than start address")
 			case !pfx.Addr().Less(s) && !e.Less(pfx.Addr()):
-				v.add(p+".dhcp.start", "DHCP range cannot include the router's own address")
+				v.add(p+".dhcp.start", "DHCP range cannot include GateNova's own address")
 			}
 			if l.DHCP.LeaseHours < 1 || l.DHCP.LeaseHours > 720 {
 				v.add(p+".dhcp.lease_hours", "Lease time must be between 1 and 720 hours")
@@ -371,7 +384,7 @@ func (c *Config) Validate() error {
 			if a, err := parsePlainAddr(sl.IP); err != nil || !a.Is4() || !pfx.Masked().Contains(a) || a == pfx.Masked().Addr() || a == bcast {
 				v.add(sp+".ip", "Address must be a valid host inside the LAN subnet")
 			} else if a == pfx.Addr() {
-				v.add(sp+".ip", "Static lease IP cannot be the router's own address")
+				v.add(sp+".ip", "Static lease IP cannot be GateNova's own address")
 			} else if seenIP[a] {
 				v.add(sp+".ip", "Address already reserved for another device")
 			} else {
@@ -520,7 +533,7 @@ func (c *Config) Validate() error {
 		if !inLAN {
 			v.add(p+".internal_ip", "Internal address must be a valid host inside a LAN subnet")
 		} else if routerAddrs[a] {
-			v.add(p+".internal_ip", "Forward to a device, not to the router itself")
+			v.add(p+".internal_ip", "Forward to a device, not to GateNova itself")
 		}
 		if lo, hi, ok := ParsePortRange(f.ExternalPort); ok && f.Enabled {
 			for _, proto := range []string{"tcp", "udp"} {

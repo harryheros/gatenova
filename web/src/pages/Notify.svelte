@@ -74,7 +74,7 @@
         <div class="grid2">
           <div class="field"><label for="eu">Username</label><input id="eu" class="input" autocomplete="off" bind:value={n.email.username} disabled={readOnly()} /></div>
           <div class="field"><label for="ew">Password</label><input id="ew" class="input" type="password" autocomplete="new-password" bind:value={n.email.password} disabled={readOnly()} /></div>
-          <div class="field"><label for="ef">From</label><input id="ef" class="input mono" placeholder="router@example.com" bind:value={n.email.from} disabled={readOnly()} class:invalid={e('notify.email.from')} /><span class="err">{e('notify.email.from')}</span></div>
+          <div class="field"><label for="ef">From</label><input id="ef" class="input mono" placeholder="gatenova@example.com" bind:value={n.email.from} disabled={readOnly()} class:invalid={e('notify.email.from')} /><span class="err">{e('notify.email.from')}</span></div>
           <div class="field"><label for="et">To</label><input id="et" class="input mono" placeholder="you@example.com" bind:value={to} disabled={readOnly()} class:invalid={e('notify.email.to') || errs.some(x => x.path.startsWith('notify.email.to['))} /><span class="err">{e('notify.email.to') || errs.find(x => x.path.startsWith('notify.email.to['))?.message || ''}</span></div>
         </div>
       {/if}
@@ -105,14 +105,14 @@
       {#each events as ev}
         <label class="ev"><input type="checkbox" bind:checked={n.events[ev.key]} disabled={readOnly()} /><span><b>{ev.label}</b><span class="muted">{ev.hint}</span></span></label>
       {/each}
-      <div class="row wrap-row"><span>Report outages longer than</span><input class="input narrow mono" type="number" min="1" max="1440" bind:value={n.min_outage_minutes} disabled={readOnly()} class:invalid={e('notify.min_outage_minutes')} /><span>minutes</span></div>
+      <div class="row wrap-row"><span>Report outages longer than</span><input class="input narrow mono" type="number" min="1" max="1440" aria-label="Minimum outage in minutes" bind:value={n.min_outage_minutes} disabled={readOnly()} class:invalid={e('notify.min_outage_minutes')} /><span>minutes</span></div>
       <span class="err">{e('notify.min_outage_minutes')}</span>
       <span class="hint">Reboots, redialing, and moved cables take less time than this and are not reported.</span>
     </section>
 
     <section class="card card-pad stack">
       <div class="section-title">Remote syslog</div>
-      <Toggle bind:checked={sl.enabled} label="Forward router logs to a syslog server" disabled={readOnly()} />
+      <Toggle bind:checked={sl.enabled} label="Forward logs to a syslog server" disabled={readOnly()} />
       {#if sl.enabled}
         <div class="grid3">
           <div class="field"><label for="ss">Server</label><input id="ss" class="input mono" placeholder="192.168.1.30" bind:value={sl.server} disabled={readOnly()} class:invalid={e('syslog.server')} /><span class="err">{e('syslog.server')}</span></div>

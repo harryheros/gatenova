@@ -36,7 +36,17 @@ const espType = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
 const (
 	SlotSize = "1536M"
 	ESPSize  = "512M"
+	// MinDisk is the smallest target disk: 8 GB as disks are sold (an
+	// "8 GB" USB stick holds 8,000,000,000 bytes or a little more).
+	MinDisk = 8_000_000_000
 )
+
+// gib states a disk size in GiB (1024³ bytes), the unit Proxmox, VMware,
+// Hyper-V and lsblk use and the partition layout is given in: a 12 GiB
+// virtual disk shows as 12.0 GiB, not as 12.9 decimal GB.
+func gib(b int64) string {
+	return fmt.Sprintf("%.1f GiB", float64(b)/(1<<30))
+}
 
 // Media is where the installation disc is mounted when GateNova runs
 // from it (image/iso/mkiso.sh): the system partition as a file and the
@@ -123,11 +133,11 @@ func hasMounted(d blockDev) bool {
 }
 
 // targets are the disks GateNova can be installed on: whole writable disks
-// of 8 GiB or more, not the active boot drive, not mounted, and not CD/loop/zram.
+// of MinDisk or more, not the active boot drive, not mounted, and not CD/loop/zram.
 func targets(devs []blockDev, src source) []blockDev {
 	var out []blockDev
 	for _, d := range devs {
-		if d.Type == "disk" && !d.RO && !hasMounted(d) && d.Name != src.disk && d.Size >= 8<<30 && !strings.HasPrefix(d.Name, "zram") {
+		if d.Type == "disk" && !d.RO && !hasMounted(d) && d.Name != src.disk && d.Size >= MinDisk && !strings.HasPrefix(d.Name, "zram") {
 			out = append(out, d)
 		}
 	}
@@ -141,26 +151,27 @@ func installerBanner(version string) string {
 	return "GateNova " + version + " Installer"
 }
 
+func installerStepBanner(version, step string) string {
+	base := installerBanner(version)
+	if step == "" {
+		return base
+	}
+	return base + " | " + step
+}
+
 // runInstaller presents the dedicated guided installer when booted from the
 // ISO's default entry. It returns true if the user chooses to continue into
 // the live router console.
 func runInstaller(version string) bool {
 	banner := installerBanner(version)
+	welcomeBanner := installerStepBanner(version, "1 / 5  Welcome")
 	for {
-		header := installerWelcomeLines(version)
-		items := []item{
-			{Label: "Install", Detail: "Install GateNova to an internal drive"},
-			{Label: "Live", Detail: "Open router console without installing"},
-			{Label: "Shell", Detail: "Root shell for troubleshooting"},
-			{Label: "Reboot", Detail: "Restart the machine"},
-			{Label: "Poweroff", Detail: "Shut down safely"},
-		}
-		switch chooseDialog(banner, "GateNova Installer", header, items, "↑↓ Move   Enter Select   1-5 Shortcut") {
+		switch chooseDialog(welcomeBanner, "Welcome", installerWelcomeLines(), installerWelcomeItems(), "↑↓ Move   Enter Select   1-5 Shortcut") {
 		case chooseEOF:
 			return false
 		case 0:
 			if err := Install(); err != nil {
-				screenDialog(banner, "Install Failed", formatErrLinesDialog(err))
+				screenDialog(banner, "Installation failed", formatErrLinesDialog(err))
 			}
 		case 1:
 			return true
@@ -169,29 +180,36 @@ func runInstaller(version string) bool {
 		case 3:
 			if chooseDialogButtons(banner, "Reboot", []string{"Reboot the machine now?"}, []button{{Label: "No"}, {Label: "Yes", Danger: true}}, 0, "←→ Switch   Enter Confirm   Esc Cancel") == 1 {
 				if err := exec.Command("systemctl", "reboot").Run(); err != nil {
-					screenDialog(banner, "Reboot", []string{dlgRed("Reboot failed: ") + err.Error()})
+					screenDialog(banner, "Reboot", []string{dlgRed("Reboot failed:") + " " + err.Error()})
 				}
 			}
 		case 4:
-			if chooseDialogButtons(banner, "Power Off", []string{"Power off the machine now?"}, []button{{Label: "No"}, {Label: "Yes", Danger: true}}, 0, "←→ Switch   Enter Confirm   Esc Cancel") == 1 {
+			if chooseDialogButtons(banner, "Power off", []string{"Power off the machine now?"}, []button{{Label: "No"}, {Label: "Yes", Danger: true}}, 0, "←→ Switch   Enter Confirm   Esc Cancel") == 1 {
 				if err := exec.Command("systemctl", "poweroff").Run(); err != nil {
-					screenDialog(banner, "Power Off", []string{dlgRed("Power off failed: ") + err.Error()})
+					screenDialog(banner, "Power off", []string{dlgRed("Power off failed:") + " " + err.Error()})
 				}
 			}
 		}
 	}
 }
 
-func installerWelcomeLines(version string) []string {
-	lines := []string{
-		"Welcome to GateNova " + version + ".",
-		"Select Install to write GateNova to an internal drive, or Live",
-		"to run the router console in memory (A/B immutable erofs).",
+// installerWelcomeItems is the welcome menu; each item says what it does,
+// so the screen above it needs no introduction.
+func installerWelcomeItems() []item {
+	return []item{
+		{Label: "Install", Detail: "Install GateNova on an internal disk"},
+		{Label: "Live", Detail: "Run without installing; nothing is saved"},
+		{Label: "Shell", Detail: "Root shell for troubleshooting"},
+		{Label: "Reboot", Detail: "Restart the machine"},
+		{Label: "Power off", Detail: "Shut down the machine"},
 	}
+}
+
+func installerWelcomeLines() []string {
 	if hw := hardwareSummary(); hw != "" {
-		lines = append(lines, "", dlgMuted("System: "+hw))
+		return []string{dlgMuted("System: " + hw)}
 	}
-	return lines
+	return nil
 }
 
 func hardwareSummary() string {
@@ -199,7 +217,7 @@ func hardwareSummary() string {
 	if n := runtime.NumCPU(); n > 0 {
 		parts = append(parts, fmt.Sprintf("%d CPU", n))
 	}
-	if mem := totalMemGB(); mem != "" {
+	if mem := totalMem(); mem != "" {
 		parts = append(parts, mem+" RAM")
 	}
 	if nics := countPhysicalNICs(); nics > 0 {
@@ -222,7 +240,9 @@ func hardwareSummary() string {
 	return strings.Join(parts, " · ")
 }
 
-func totalMemGB() string {
+// totalMem is the memory the kernel reports, in GiB as hypervisors count
+// it (a 2048 MB VM shows about 1.9 GiB: the kernel keeps some).
+func totalMem() string {
 	b, err := os.ReadFile("/proc/meminfo")
 	if err != nil {
 		return ""
@@ -232,7 +252,7 @@ func totalMemGB() string {
 			fs := strings.Fields(line)
 			if len(fs) >= 2 {
 				if kb, err := strconv.ParseFloat(fs[1], 64); err == nil && kb > 0 {
-					return fmt.Sprintf("%.1f GB", kb/(1024*1024))
+					return fmt.Sprintf("%.1f GiB", kb/(1024*1024))
 				}
 			}
 		}
@@ -259,7 +279,7 @@ func countPhysicalNICs() int {
 
 func formatErrLinesDialog(err error) []string {
 	raw := strings.Split(strings.TrimSpace(err.Error()), "\n")
-	lines := []string{dlgRed("Installation did not complete:"), ""}
+	lines := []string{dlgRed("The installation did not complete."), ""}
 	for _, l := range raw {
 		l = strings.TrimSpace(l)
 		if l != "" {
@@ -289,30 +309,35 @@ func Install() error {
 		disks := targets(devs, src)
 		if len(disks) == 0 {
 			lines := []string{
-				dlgRed("No suitable target disk was found."),
+				dlgRed("No disk to install on."),
 				"",
-				"GateNova requires an unmounted whole disk of at least 8 GiB.",
+				"GateNova needs an unmounted disk of 8 GB (7.45 GiB) or more.",
 			}
 			if src.disk != "" {
-				lines = append(lines, dlgMuted("Boot drive /dev/"+src.disk+" is excluded."))
+				lines = append(lines, dlgMuted("/dev/"+src.disk+" holds this installer and is not offered."))
 			}
-			lines = append(lines, dlgMuted("In a VM, attach a virtual disk (8 GiB or larger) and retry."))
-			screenDialog(banner, "Select Target Disk", lines)
+			lines = append(lines, dlgMuted("In a virtual machine, add a disk of 8 GiB or more."))
+			screenDialog(banner, "Choose a disk", lines)
 			return nil
 		}
 		var items []item
 		for _, d := range disks {
-			detail := fmt.Sprintf("%6.1f GB  %s %s", float64(d.Size)/1e9, trunc(strings.TrimSpace(d.Model), 14), strings.ToUpper(d.Tran))
+			model := trunc(strings.TrimSpace(d.Model), 16)
+			if model == "" {
+				model = "Disk"
+			}
+			bus := strings.ToUpper(strings.TrimSpace(d.Tran))
+			detail := fmt.Sprintf("%s  %-16s %s", gib(d.Size), model, bus)
 			if len(d.Children) > 0 {
 				detail = strings.TrimSpace(detail) + " *"
 			}
 			items = append(items, item{Label: "/dev/" + d.Name, Detail: strings.TrimSpace(detail)})
 		}
-		note := dlgMuted("Source: " + src.from + "  (* existing partitions)")
+		note := dlgMuted("* has partitions now")
 		if src.disk != "" {
-			note = dlgMuted("Booted from /dev/" + src.disk + " (excluded)  (* existing partitions)")
+			note = dlgMuted("* has partitions now   /dev/" + src.disk + " holds this installer")
 		}
-		i := chooseDialog(banner, "Select Target Disk", []string{"Choose the destination disk for GateNova.", note}, items, "↑↓ Move   Enter Select   Esc Back")
+		i := chooseDialog(installerStepBanner(ver, "2 / 5  Select disk"), "Select target disk", []string{"Choose the disk to install GateNova on.", note}, items, "↑↓ Move   Enter Select   Esc Back")
 		if i < 0 {
 			return nil
 		}
@@ -322,51 +347,52 @@ func Install() error {
 			model = "Disk"
 		}
 		bus := strings.ToUpper(strings.TrimSpace(target.Tran))
-		desc := fmt.Sprintf("/dev/%s (%.1f GB · %s", target.Name, float64(target.Size)/1e9, trunc(model, 20))
+		desc := fmt.Sprintf("/dev/%s (%s · %s", target.Name, gib(target.Size), trunc(model, 20))
 		if bus != "" {
 			desc += " · " + bus
 		}
 		desc += ")"
-		plan := []string{
-			dlgMuted("Target disk:  ") + desc,
+		_, cols := termSize()
+		innerW := dialogWidth(cols) - 4
+		layoutRows := []string{
+			" Disk: " + desc,
 			"",
-			dlgBlue("Partition layout:"),
-			fmt.Sprintf("  %-14s %-6s %s", "EFI System", ESPSize, dlgMuted("FAT32 boot loader & kernel")),
-			fmt.Sprintf("  %-14s %-6s %s", "Slot A", SlotSize, dlgMuted("GateNova "+ver+" (read-only)")),
-			fmt.Sprintf("  %-14s %-6s %s", "Slot B", SlotSize, dlgMuted("Reserved for A/B updates")),
-			fmt.Sprintf("  %-14s %-6s %s", "Settings", "Rest", dlgMuted("Created on first boot")),
-			"",
-			dlgRed("WARNING: All existing data on /dev/" + target.Name + " will be erased."),
+			" " + dlgBlue("Partition layout"),
+			fmt.Sprintf("  %-11s %-9s %s", "Boot", "512 MiB", "Boot loader and kernel"),
+			fmt.Sprintf("  %-11s %-9s %s", "System A", "1.5 GiB", "GateNova "+ver+", read-only"),
+			fmt.Sprintf("  %-11s %-9s %s", "System B", "1.5 GiB", "Empty, for updates"),
+			fmt.Sprintf("  %-11s %-9s %s", "Settings", "The rest", "Created on first boot"),
 		}
-		confirm := chooseDialogButtons(banner, "Confirm Installation", plan, []button{
+		plan := append(recessedBox(layoutRows, innerW), "", dlgRed("All data on /dev/"+target.Name+" will be erased."))
+		confirm := chooseDialogButtons(installerStepBanner(ver, "3 / 5  Confirm"), "Confirm installation", plan, []button{
 			{Label: "Back"},
-			{Label: "Erase /dev/" + target.Name + " and install", Danger: true},
-		}, 0, "←→ / Tab Switch   Enter Confirm   Esc Back")
+			{Label: "Install"},
+		}, 1, "←→ / Tab Switch   Enter Confirm   Esc Back")
 		if confirm == 0 || confirm == -1 {
 			continue
 		}
 		if confirm != 1 {
 			return nil
 		}
-		if err := installWithProgress("/dev/"+target.Name, src, ver, banner); err != nil {
+		if err := installWithProgress("/dev/"+target.Name, src, ver, installerStepBanner(ver, "4 / 5  Installing")); err != nil {
 			return err
 		}
 		doneLines := []string{
-			dlgGreen("[ OK ] GateNova " + ver + " has been installed to /dev/" + target.Name + "."),
+			dlgGreen("GateNova " + ver + " is installed on /dev/" + target.Name + "."),
 			"",
-			dlgBlue("Before booting into the installed system:"),
+			dlgBlue("Before you start it"),
 		}
 		if src.root != "" {
 			doneLines = append(doneLines,
-				"  - VM / Proxmox: detach or eject the ISO from CD/DVD",
-				"  - Physical host: unplug the installation USB drive")
+				"  Virtual machine: remove the ISO from the CD drive",
+				"  Physical machine: remove the installation USB drive")
 		} else {
-			doneLines = append(doneLines, "  - Remove the installation USB drive (/dev/"+src.disk+")")
+			doneLines = append(doneLines, "  Remove the installation USB drive (/dev/"+src.disk+")")
 		}
-		switch chooseDialog(banner, "Installation Complete", doneLines, []item{
+		switch chooseDialog(installerStepBanner(ver, "5 / 5  Complete"), "Installation complete", doneLines, []item{
 			{Label: "Reboot", Detail: "Start the installed system"},
-			{Label: "Poweroff", Detail: "Shut down to detach media first"},
-			{Label: "Menu", Detail: "Return to the live environment"},
+			{Label: "Power off", Detail: "Shut down, then remove the media"},
+			{Label: "Menu", Detail: "Back to the installer menu"},
 		}, "↑↓ Move   Enter Select") {
 		case 0:
 			return exec.Command("systemctl", "reboot").Run()
@@ -380,9 +406,9 @@ func Install() error {
 
 func installWithProgress(disk string, src source, ver, banner string) error {
 	steps := []progressStep{
-		{Label: "Prepare partition definitions", State: stepRunning},
-		{Label: "Write GPT, EFI boot partition, and system slot A", State: stepPending},
-		{Label: "Flush disk buffers (sync)", State: stepPending},
+		{Label: "Prepare the partition layout", State: stepRunning},
+		{Label: "Write the boot partition and system A", State: stepPending},
+		{Label: "Finish writing to the disk", State: stepPending},
 	}
 	start := time.Now()
 	tick := 0
@@ -391,13 +417,23 @@ func installWithProgress(disk string, src source, ver, banner string) error {
 		rows, cols := termSize()
 		fullClear := rows != lastR || cols != lastC
 		lastR, lastC = rows, cols
+		innerW := dialogWidth(cols) - 4
 		header := []string{
-			dlgMuted("Target disk:  ") + disk,
-			dlgMuted("Version:      ") + "GateNova " + ver,
+			"Disk:     " + disk,
+			"Version:  GateNova " + ver,
 			"",
 		}
-		body := append(header, progressLinesDialog(steps, tick, time.Since(start))...)
-		writeFrame(hideCur+dialogFrameSized(rows, cols, banner, "Installing GateNova", body, "Installing - please do not power off", fullClear), false)
+		prog := progressLinesDialog(steps, tick, time.Since(start))
+		// Place the step checklist inside a 3D recessed well, with the progress bar below it.
+		var body []string
+		if len(prog) >= 2 {
+			well := recessedBox(prog[:len(prog)-2], innerW)
+			body = append(header, well...)
+			body = append(body, prog[len(prog)-2:]...)
+		} else {
+			body = append(header, prog...)
+		}
+		writeFrame(hideCur+dialogFrameSized(rows, cols, banner, "Installing GateNova", body, "Installing. Do not power off the machine.", fullClear), false)
 	}
 	defer fmt.Print(showCur)
 
@@ -493,7 +529,7 @@ func InstallTo(disk string) error {
 			return writeDisk(disk, src, os.Stderr)
 		}
 	}
-	return fmt.Errorf("%s is not a valid target: select an unmounted whole disk of at least 8 GiB that is not the active boot drive", disk)
+	return fmt.Errorf("%s cannot be installed on: choose an unmounted disk of 8 GB (7.45 GiB) or more that GateNova is not running from", disk)
 }
 
 // repartDefinitions are the partitions an installation writes.

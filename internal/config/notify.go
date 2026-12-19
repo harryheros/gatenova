@@ -98,7 +98,7 @@ func (c *Config) validateNotify(v *validator) {
 			v.add("notify.email.security", "Choose STARTTLS, TLS or none")
 		}
 		if !validAddress(e.From) {
-			v.add("notify.email.from", "Enter a plain address such as router@example.com")
+			v.add("notify.email.from", "Enter a plain address such as gatenova@example.com")
 		}
 		if len(e.To) == 0 {
 			v.add("notify.email.to", "Add at least one recipient")

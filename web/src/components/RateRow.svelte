@@ -23,19 +23,23 @@
   <div class="nm"><b title={d.hostname ? `${d.hostname} · ${d.ip}` : d.mac}>{d.hostname || d.ip}</b>
     <span class="rt"><span class="d">↓ {bps(rx.current)}</span><span class="u">↑ {bps(tx.current)}</span></span></div>
   <div class="bar" aria-hidden="true">
-    <i class="d" style="width:{rxPct}%"></i><i class="u" style="width:{txPct}%"></i>
+    <i style="width:{rxPct + txPct}%"></i>
   </div>
 </div>
 
 <style>
   .dic { width: 32px; height: 32px; flex: none; border-radius: 9px; display: grid; place-items: center; background: var(--card-2); color: var(--muted); }
   .who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-  .nm { display: flex; align-items: baseline; gap: 10px; font-size: 13.5px; }
+  /* Name above its rates in a narrow card, beside them in a wide one: chosen
+     by the card's width, never by the changing numbers, so rows keep their
+     height while the rates tick. */
+  .nm { display: flex; flex-direction: column; gap: 1px; font-size: 13.5px; min-width: 0; }
+  @container (min-width: 400px) { .nm { flex-direction: row; align-items: baseline; gap: 10px; } .rt { margin-left: auto; } }
   .nm b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-  .rt { margin-left: auto; display: inline-flex; gap: 10px; white-space: nowrap; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .rt { display: inline-flex; gap: 10px; white-space: nowrap; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .rt .d { color: var(--text); }
-  .bar { display: flex; gap: 1.5px; height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
-  .bar i { display: block; height: 100%; }
-  .bar i.d { background: var(--chart-rx); }
-  .bar i.u { background: var(--chart-tx); }
+  /* One bar per device: download and upload together, in one cyan-to-violet light. */
+  .bar { height: 5px; border-radius: 3px; background: var(--track); }
+  .bar i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, var(--chart-rx), var(--chart-tx)); }
+  :global(:root[data-theme='dark']) .bar i { background: linear-gradient(90deg, #22d3ee, #a78bfa); box-shadow: 0 0 10px rgba(34, 211, 238, 0.5); }
 </style>

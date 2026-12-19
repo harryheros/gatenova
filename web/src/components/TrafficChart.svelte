@@ -56,9 +56,12 @@
     return idx.map((i, k) => {
       const n = idx.length
       const d = new Date(points[i].t * 1000)
-      const label = span > 120
+      // Seconds while the window is short enough for minute labels to
+      // repeat; never minutes and seconds alone, which read like a time
+      // of day ("24:02").
+      const label = span > 600
         ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        : d.toLocaleTimeString([], { minute: '2-digit', second: '2-digit' })
+        : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
       return { x: x(i), label, anchor: k === 0 ? 'start' : k === n - 1 ? 'end' : 'middle' }
     })
   })
@@ -121,6 +124,10 @@
   .s-tx { stop-color: var(--chart-tx); }
   .l-rx { stroke: var(--chart-rx); }
   .l-tx { stroke: var(--chart-tx); }
+  :global(:root[data-theme='dark']) .l-rx { filter: drop-shadow(0 0 5px rgba(34, 211, 238, 0.75)); }
+  :global(:root[data-theme='dark']) .l-tx { filter: drop-shadow(0 0 5px rgba(167, 139, 250, 0.75)); }
+  :global(:root[data-theme='dark']) .s-rx:first-child { stop-opacity: .58; }
+  :global(:root[data-theme='dark']) .s-tx:first-child { stop-opacity: .5; }
   .p-rx { fill: var(--chart-rx); stroke: var(--card); }
   .p-tx { fill: var(--chart-tx); stroke: var(--card); }
   .sw.rx { background: var(--chart-rx); }

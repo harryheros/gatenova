@@ -184,7 +184,7 @@
       </form>
       {#if capRes}
         <div class="row sp wrap">
-          <span class="muted">{capRes.count} {capRes.count === 1 ? 'packet' : 'packets'} captured on <span class="mono">{capRes.interface}</span>{capRes.truncated ? ' (buffer limit reached)' : ''}</span>
+          <span class="muted">{capRes.count} {capRes.count === 1 ? 'packet' : 'packets'} captured on <span class="mono">{capRes.interface}</span>{capRes.truncated ? ' (buffer limit reached)' : ''}{capRes.packets.length > 200 ? ' · showing first 200' : ''}</span>
           <div class="grow"></div>
           <button class="btn primary sm" disabled={!capRes.count} onclick={downloadPCAP}><Icon name="download" size={15} />Download .pcap</button>
         </div>

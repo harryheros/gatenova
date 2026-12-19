@@ -131,7 +131,7 @@ func (c *Config) validateExtras(v *validator) {
 		default:
 			for _, l := range local {
 				if l.Overlaps(d) {
-					v.add(p+".destination", "Overlaps one of the router's own networks")
+					v.add(p+".destination", "Overlaps one of GateNova's own networks")
 					break
 				}
 			}
@@ -158,9 +158,9 @@ func (c *Config) validateExtras(v *validator) {
 		case err != nil || !gw.Is4():
 			v.add(p+".gateway", "Enter a valid IPv4 gateway address")
 		case isOwn:
-			v.add(p+".gateway", "Gateway cannot be the router's own address")
+			v.add(p+".gateway", "Gateway cannot be GateNova's own address")
 		case !onLocal || isNetOrBcast:
-			v.add(p+".gateway", "Gateway must be a valid host on one of the router's networks")
+			v.add(p+".gateway", "Gateway must be a valid host on one of GateNova's networks")
 		}
 	}
 

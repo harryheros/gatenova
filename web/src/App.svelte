@@ -36,11 +36,12 @@
   import Ddns from './pages/Ddns.svelte'
   import Upnp from './pages/Upnp.svelte'
   import Notify from './pages/Notify.svelte'
+  import ThreatFeeds from './pages/ThreatFeeds.svelte'
 
   const routes: Record<string, any> = {
     '/': Dashboard,
     '/interfaces/wan': Wan, '/interfaces/lan': Lan,
-    '/firewall/rules': Rules, '/firewall/forward': Forwards, '/firewall/aliases': Aliases, '/firewall/exposure': Exposure,
+    '/firewall/rules': Rules, '/firewall/forward': Forwards, '/firewall/aliases': Aliases, '/firewall/threats': ThreatFeeds, '/firewall/exposure': Exposure,
     '/services/dhcp': Dhcp, '/services/dns': Dns, '/services/qos': Qos,
     '/vpn/wireguard': WireGuard,
     '/routing/gateways': Gateways, '/routing/policy': PolicyRoutes, '/routing/static': Routes,

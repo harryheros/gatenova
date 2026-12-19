@@ -70,7 +70,7 @@ func New(opt Options) *Server {
 	px.Transport = tr
 	px.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 		slog.Warn("agent unreachable", "err", err)
-		writeJSON(w, 502, map[string]string{"error": "The router service is not responding."})
+		writeJSON(w, 502, map[string]string{"error": "The GateNova agent is not responding."})
 	}
 	vpx := httputil.NewSingleHostReverseProxy(target)
 	vpx.Transport, vpx.ErrorHandler, vpx.ModifyResponse = tr, px.ErrorHandler, redactResponse
@@ -265,40 +265,49 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 		origPath := r.URL.Path
-		s.proxy.ServeHTTP(w, r)
+		rec := &statusRecorder{ResponseWriter: w, code: http.StatusOK}
+		s.proxy.ServeHTTP(rec, r)
+		// The audit log records what the router answered, not just that
+		// someone asked.
+		result := "ok"
+		if rec.code >= 400 {
+			result = "error"
+		}
 		if r.Method == http.MethodPost {
 			switch {
 			case origPath == "/v1/apply" || origPath == "/v1/confirm" || origPath == "/v1/revert" || origPath == "/v1/reapply":
-				s.recordAudit(r, acct, "config_"+strings.TrimPrefix(origPath, "/v1/"), "ok", "")
+				s.recordAudit(r, acct, "config_"+strings.TrimPrefix(origPath, "/v1/"), result, "")
 				go s.refreshNames()
 			case strings.HasPrefix(origPath, "/v1/history/") && strings.HasSuffix(origPath, "/restore"):
-				s.recordAudit(r, acct, "history_restore", "ok", origPath)
+				s.recordAudit(r, acct, "history_restore", result, origPath)
 			case origPath == "/v1/system/backup/export":
-				s.recordAudit(r, acct, "backup_export", "ok", "")
+				s.recordAudit(r, acct, "backup_export", result, "")
 			case origPath == "/v1/system/backup/restore":
-				s.recordAudit(r, acct, "backup_restore", "ok", "")
+				s.recordAudit(r, acct, "backup_restore", result, "")
 			case origPath == "/v1/events/clear":
-				s.recordAudit(r, acct, "events_cleared", "ok", "")
+				s.recordAudit(r, acct, "events_cleared", result, "")
 			case origPath == "/v1/firewall/log/clear":
-				s.recordAudit(r, acct, "firewall_log_cleared", "ok", "")
+				s.recordAudit(r, acct, "firewall_log_cleared", result, "")
 			case origPath == "/v1/firewall/stats/reset":
-				s.recordAudit(r, acct, "firewall_counters_reset", "ok", "")
+				s.recordAudit(r, acct, "firewall_counters_reset", result, "")
 			case origPath == "/v1/firewall/feeds/refresh":
-				s.recordAudit(r, acct, "threat_feeds_refresh", "ok", "")
+				s.recordAudit(r, acct, "threat_feeds_refresh", result, "")
 			case origPath == "/v1/system/reset-failed":
-				s.recordAudit(r, acct, "service_reset", "ok", "")
+				s.recordAudit(r, acct, "service_reset", result, "")
 			case origPath == "/v1/system/reboot":
-				s.recordAudit(r, acct, "system_reboot", "ok", "")
+				s.recordAudit(r, acct, "system_reboot", result, "")
 			case origPath == "/v1/system/update" || origPath == "/v1/system/update/staged":
-				s.recordAudit(r, acct, "system_update", "ok", origPath)
+				s.recordAudit(r, acct, "system_update", result, origPath)
 			case origPath == "/v1/diag/capture":
-				s.recordAudit(r, acct, "packet_capture", "ok", "")
+				s.recordAudit(r, acct, "packet_capture", result, "")
 			case origPath == "/v1/diag/states/kill":
-				s.recordAudit(r, acct, "state_kill", "ok", "")
+				s.recordAudit(r, acct, "state_kill", result, "")
 			case origPath == "/v1/ha/sync":
-				s.recordAudit(r, acct, "ha_sync", "ok", "")
+				s.recordAudit(r, acct, "ha_sync", result, "")
 			case origPath == "/v1/ha/failover":
-				s.recordAudit(r, acct, "ha_failover", "ok", "")
+				s.recordAudit(r, acct, "ha_failover", result, "")
+			case origPath == "/v1/ha/resume":
+				s.recordAudit(r, acct, "ha_resume", result, "")
 			}
 		}
 	}))
@@ -309,7 +318,7 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) checkHost(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.opt.Dev && !s.hostAllowed(r.Host) {
-			http.Error(w, "This router can only be reached by its IP address or its own name.", http.StatusMisdirectedRequest)
+			http.Error(w, "GateNova can only be reached by its IP address or its own name.", http.StatusMisdirectedRequest)
 			return
 		}
 		h.ServeHTTP(w, r)
@@ -1011,3 +1020,17 @@ func writeFileSync(path string, data []byte, mode os.FileMode) error {
 	}
 	return os.Rename(tmp, path)
 }
+
+// statusRecorder remembers the status code a handler wrote. Unwrap lets
+// http.ResponseController reach the underlying writer for flushing.
+type statusRecorder struct {
+	http.ResponseWriter
+	code int
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	r.code = code
+	r.ResponseWriter.WriteHeader(code)
+}
+
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }

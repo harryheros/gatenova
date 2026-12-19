@@ -7,8 +7,9 @@ export const nav: Group[] = [
   { label: 'Dashboard', icon: 'dashboard', tint: 'blue', path: '/' },
   { label: 'Interfaces', icon: 'interfaces', tint: 'teal', items: [{ label: 'WAN', path: '/interfaces/wan' }, { label: 'LAN', path: '/interfaces/lan' }] },
   { label: 'Firewall', icon: 'firewall', tint: 'indigo', items: [
-    { label: 'Rules', path: '/firewall/rules' }, { label: 'Port Forward', path: '/firewall/forward' },
-    { label: 'Aliases', path: '/firewall/aliases' }, { label: 'Internet Exposure', path: '/firewall/exposure' } ] },
+    { label: 'Rules', path: '/firewall/rules' }, { label: 'Port Forwards', path: '/firewall/forward' },
+    { label: 'Aliases', path: '/firewall/aliases' }, { label: 'Threat Feeds', path: '/firewall/threats' },
+    { label: 'Internet Exposure', path: '/firewall/exposure' } ] },
   { label: 'Services', icon: 'services', tint: 'indigo', items: [
     { label: 'DHCP Server', path: '/services/dhcp' }, { label: 'DNS', path: '/services/dns' }, { label: 'Traffic Shaper', path: '/services/qos' },
     { label: 'Dynamic DNS', path: '/services/ddns' }, { label: 'UPnP', path: '/services/upnp' } ] },
@@ -37,7 +38,8 @@ export const keywords: Record<string, string> = {
   '/interfaces/lan': 'network vlan guest iot bridge subnet',
   '/firewall/rules': 'allow block pass drop',
   '/firewall/forward': 'nat open port dnat',
-  '/firewall/aliases': 'groups hosts ports ip subnet threat feeds blocklist reputation',
+  '/firewall/aliases': 'groups hosts ports ip subnet',
+  '/firewall/threats': 'threat feeds blocklist reputation spamhaus drop cins scanners botnet malware',
   '/firewall/exposure': 'open ports reachable internet',
   '/services/dhcp': 'lease fixed address static reservation dns server',
   '/services/dns': 'upstream resolver forwarder hosts rebinding encrypted dot doh tls https dnssec quad9 cloudflare dnsnova filter blocklist malware phishing ads',

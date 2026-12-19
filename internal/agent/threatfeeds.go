@@ -3,10 +3,13 @@ package agent
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
 	"net/netip"
+	neturl "net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -62,6 +65,31 @@ type threatFeedState struct {
 	ipv6    int
 	lastErr string
 	busy    bool
+	// nextTry is when the lists are fetched again: 12 hours after a full
+	// refresh, sooner after a failure (see threatRetryDelay).
+	nextTry  time.Time
+	failures int
+}
+
+// threatRetryDelay is how long to wait after the nth refresh in a row
+// that had a failure: a router often boots before its WAN is up.
+func threatRetryDelay(n int) time.Duration {
+	switch {
+	case n <= 1:
+		return 5 * time.Minute
+	case n == 2:
+		return 15 * time.Minute
+	case n == 3:
+		return time.Hour
+	}
+	return 3 * time.Hour
+}
+
+// threatFeedCache is where one feed's last good download is kept, so a
+// feed that fails to download keeps protecting with its previous list.
+func threatFeedCache(url string) string {
+	sum := sha256.Sum256([]byte(url))
+	return StateDir + "/threat-feed-" + hex.EncodeToString(sum[:8]) + ".txt"
 }
 
 func threatFeedURLs(tf config.ThreatFeeds) []string {
@@ -215,6 +243,8 @@ func (a *Agent) applyThreatFeeds(cfg *config.Config) {
 		a.threatFeeds.ipv4 = 0
 		a.threatFeeds.ipv6 = 0
 		a.threatFeeds.lastErr = ""
+		a.threatFeeds.nextTry = time.Time{}
+		a.threatFeeds.failures = 0
 		a.threatFeeds.mu.Unlock()
 		return
 	}
@@ -229,13 +259,16 @@ func (a *Agent) applyThreatFeeds(cfg *config.Config) {
 }
 
 func (a *Agent) threatFeedLoop() {
-	t := time.NewTicker(12 * time.Hour)
+	t := time.NewTicker(time.Minute)
 	defer t.Stop()
-	for range t.C {
+	for now := range t.C {
 		a.mu.Lock()
 		on := a.running != nil && a.running.Firewall.ThreatFeeds.Enabled
 		a.mu.Unlock()
-		if on {
+		a.threatFeeds.mu.Lock()
+		due := !a.threatFeeds.nextTry.IsZero() && !now.Before(a.threatFeeds.nextTry)
+		a.threatFeeds.mu.Unlock()
+		if on && due {
 			_, _ = a.RefreshThreatFeeds()
 		}
 	}
@@ -287,42 +320,66 @@ func (a *Agent) RefreshThreatFeeds() (*ThreatFeedInfo, error) {
 	v4Map := make(map[string]struct{}, 8192)
 	v6Map := make(map[string]struct{}, 256)
 	var errs []string
+	usable := 0
 	hc := &http.Client{
 		Timeout:       30 * time.Second,
 		CheckRedirect: safeBlocklistRedirect,
 	}
+	merge := func(f4, f6 map[string]struct{}) {
+		for k := range f4 {
+			if len(v4Map)+len(v6Map) >= maxThreatIPs {
+				return
+			}
+			v4Map[k] = struct{}{}
+		}
+		for k := range f6 {
+			if len(v4Map)+len(v6Map) >= maxThreatIPs {
+				return
+			}
+			v6Map[k] = struct{}{}
+		}
+	}
 	for _, u := range urls {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-		if err != nil {
-			cancel()
-			errs = append(errs, "invalid feed URL")
-			continue
+		f4, f6 := map[string]struct{}{}, map[string]struct{}{}
+		err := a.fetchThreatFeed(hc, u, f4, f6)
+		if err == nil {
+			usable++
+			list := make([]string, 0, len(f4)+len(f6))
+			for k := range f4 {
+				list = append(list, k)
+			}
+			for k := range f6 {
+				list = append(list, k)
+			}
+			sort.Strings(list)
+			_ = a.sys.WriteFile(threatFeedCache(u), []byte(strings.Join(list, "\n")+"\n"), 0o644)
+		} else {
+			errs = append(errs, feedHost(u)+": "+err.Error())
+			// Keep blocking what this feed listed last time.
+			if raw, rerr := a.sys.ReadFile(threatFeedCache(u)); rerr == nil && len(raw) > 0 {
+				ParseThreatIPs(strings.NewReader(string(raw)), f4, f6, maxThreatIPs)
+				usable++
+			}
 		}
-		req.Header.Set("User-Agent", "GateNova/"+a.Version)
-		resp, err := hc.Do(req)
-		if err != nil {
-			cancel()
-			errs = append(errs, unwrapURLErr(err))
-			continue
-		}
-		if resp.StatusCode != http.StatusOK {
-			resp.Body.Close()
-			cancel()
-			errs = append(errs, fmt.Sprintf("HTTP %d", resp.StatusCode))
-			continue
-		}
-		ParseThreatIPs(io.LimitReader(resp.Body, maxThreatFeedBytes), v4Map, v6Map, maxThreatIPs)
-		resp.Body.Close()
-		cancel()
+		merge(f4, f6)
 	}
 
-	if len(errs) > 0 && len(v4Map) == 0 && len(v6Map) == 0 && len(urls) > 0 {
+	a.threatFeeds.mu.Lock()
+	if len(errs) > 0 {
+		a.threatFeeds.failures++
+		a.threatFeeds.nextTry = time.Now().Add(threatRetryDelay(a.threatFeeds.failures))
+	} else {
+		a.threatFeeds.failures = 0
+		a.threatFeeds.nextTry = time.Now().Add(12 * time.Hour)
+	}
+	a.threatFeeds.mu.Unlock()
+
+	if len(errs) > 0 && usable == 0 && len(urls) > 0 {
 		msg := strings.Join(errs, "; ")
 		a.threatFeeds.mu.Lock()
 		a.threatFeeds.lastErr = msg
 		a.threatFeeds.mu.Unlock()
-		return a.ThreatFeedStatus(), fmt.Errorf("failed to download threat feeds: %s", msg)
+		return a.ThreatFeedStatus(), fmt.Errorf("threat feeds could not be downloaded: %s", msg)
 	}
 
 	v4 := make([]string, 0, len(v4Map))
@@ -355,6 +412,35 @@ func (a *Agent) RefreshThreatFeeds() (*ThreatFeedInfo, error) {
 	a.threatFeeds.mu.Unlock()
 	a.events.Add(LevelInfo, "Threat IP feeds refreshed (%d IPv4, %d IPv6 entries)", len(v4), len(v6))
 	return a.ThreatFeedStatus(), nil
+}
+
+// fetchThreatFeed downloads one feed into v4 and v6.
+func (a *Agent) fetchThreatFeed(hc *http.Client, u string, v4, v6 map[string]struct{}) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return fmt.Errorf("invalid feed URL")
+	}
+	req.Header.Set("User-Agent", "GateNova/"+a.Version)
+	resp, err := hc.Do(req)
+	if err != nil {
+		return fmt.Errorf("%s", unwrapURLErr(err))
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	ParseThreatIPs(io.LimitReader(resp.Body, maxThreatFeedBytes), v4, v6, maxThreatIPs)
+	return nil
+}
+
+// feedHost names a feed by its host in messages.
+func feedHost(u string) string {
+	if p, err := neturl.Parse(u); err == nil && p.Host != "" {
+		return p.Host
+	}
+	return u
 }
 
 // ThreatFeedStatus returns the current threat feed counters and sync metadata.

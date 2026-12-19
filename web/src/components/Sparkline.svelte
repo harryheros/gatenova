@@ -64,6 +64,7 @@
   .base { stroke: var(--border); stroke-width: 1; }
   .sp-stop { stop-color: var(--chart-rx); }
   .ln { fill: none; stroke: var(--chart-rx); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+  :global(:root[data-theme='dark']) .ln { filter: drop-shadow(0 0 3px rgba(34, 211, 238, 0.8)); }
   .lost { stroke: var(--red); stroke-width: 1.5; }
   .now { fill: var(--chart-rx); filter: drop-shadow(0 0 3px var(--chart-rx)); }
 </style>

@@ -1,8 +1,6 @@
 package gen
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"net/netip"
 	"strings"
@@ -31,12 +29,10 @@ func renderHA(c *config.Config) []File {
 		return nil
 	}
 
-	// VRRP v2 PASS authentication accepts up to 8 characters. Derive a safe
-	// 8-character hex digest from SharedSecret so special characters never
-	// appear in keepalived.conf.
-	sum := sha256.Sum256([]byte("gatenova-vrrp-v1:" + h.SharedSecret))
-	authPass := hex.EncodeToString(sum[:4])
-
+	// No VRRP authentication: VRRP v2 PASS sends its password in clear
+	// text in every advertisement, so it protects nothing and would leak a
+	// value derived from the shared secret. The firewall accepts VRRP only
+	// from the peer's address on the sync network instead.
 	// In keepalived, nopreempt only takes effect when the initial state is
 	// BACKUP (the higher-priority primary still wins MASTER election cleanly
 	// without causing premature failback flaps after a reboot).
@@ -65,10 +61,6 @@ func renderHA(c *config.Config) []File {
 	fmt.Fprintf(&b, "\tunicast_src_ip %s\n", srcPfx.Addr().String())
 	b.WriteString("\tunicast_peer {\n")
 	fmt.Fprintf(&b, "\t\t%s\n", h.PeerAddress)
-	b.WriteString("\t}\n")
-	b.WriteString("\tauthentication {\n")
-	b.WriteString("\t\tauth_type PASS\n")
-	fmt.Fprintf(&b, "\t\tauth_pass %s\n", authPass)
 	b.WriteString("\t}\n")
 	b.WriteString("\tvirtual_ipaddress {\n")
 	for _, vip := range h.VirtualIPs {

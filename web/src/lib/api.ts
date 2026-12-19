@@ -26,7 +26,7 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
   try {
     res = DEMO ? await (await import('./mock')).mockFetch(method, path, body) : await fetch('/api' + path, init)
   } catch {
-    throw new ApiError(0, 'Cannot reach the router.')
+    throw new ApiError(0, 'Cannot reach GateNova.')
   }
   const text = await res.text()
   let data: any = null
@@ -70,7 +70,7 @@ export function upload<T>(path: string, file: Blob, progress: (f: number) => voi
       if (x.status === 401) onUnauthorized()
       reject(new ApiError(x.status, data?.error ?? `Request failed (${x.status})`))
     }
-    x.onerror = () => reject(new ApiError(0, 'The upload stopped: the router could not be reached.'))
+    x.onerror = () => reject(new ApiError(0, 'The upload stopped: GateNova could not be reached.'))
     x.send(file)
   })
 }

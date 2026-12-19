@@ -41,7 +41,11 @@
   }
   async function turnOff() {
     if (!(await ask('Turn off WireGuard', 'Every device and site using the VPN is disconnected. Peers are kept for later.', 'Turn off'))) return
-    errs = await saveCandidate(cf => { cf.wireguard.enabled = false; cf.management.allow_lans = cf.management.allow_lans.filter(x => x !== 'wg') })
+    errs = await saveCandidate(cf => {
+      cf.wireguard.enabled = false
+      cf.management.allow_lans = cf.management.allow_lans.filter(x => x !== 'wg')
+      cf.policy_routes = (cf.policy_routes ?? []).filter(r => r.wan !== 'wg' && r.source !== 'wg-net' && r.destination !== 'wg-net')
+    })
   }
   async function saveSettings() {
     const f = clone(form), ui = webUI
@@ -153,13 +157,13 @@
           <div class="field"><label for="wa">Tunnel address</label><input id="wa" class="input mono" bind:value={form.address} disabled={readOnly()} class:invalid={e('address')} /><span class="err">{e('address')}</span></div>
         </div>
         <div class="field"><label for="we">Public endpoint</label><input id="we" class="input mono" placeholder={wanIP || 'vpn.example.com'} bind:value={form.endpoint} disabled={readOnly()} class:invalid={e('endpoint')} />
-          <span class="hint">A hostname that points to this router (see <a href="#/services/ddns">Dynamic DNS</a>) or its static IP address. Leave empty to use the current WAN address{wanIP ? ` (${wanIP})` : ''}.</span><span class="err">{e('endpoint')}</span></div>
+          <span class="hint">A hostname that points to your WAN address (see <a href="#/services/ddns">Dynamic DNS</a>), or a static WAN IP address. Leave empty to use the current WAN address{wanIP ? ` (${wanIP})` : ''}.</span><span class="err">{e('endpoint')}</span></div>
         <div class="field"><span class="label">What VPN users can reach</span>
           <div class="seg" role="radiogroup" aria-label="Access">
             <button role="radio" aria-checked={form.role === 'trusted'} class:on={form.role === 'trusted'} disabled={readOnly()} onclick={() => (form.role = 'trusted')}>Everything (trusted)</button>
             <button role="radio" aria-checked={form.role === 'custom'} class:on={form.role === 'custom'} disabled={readOnly()} onclick={() => (form.role = 'custom')}>Only what rules allow</button>
           </div>
-          <span class="hint">{form.role === 'trusted' ? 'Like a trusted LAN: the internet, the router, and your networks, except guest networks.' : 'Add rules on the WireGuard tab of Firewall › Rules.'}</span>
+          <span class="hint">{form.role === 'trusted' ? 'Like a trusted LAN: the internet, GateNova, and your networks, except guest networks.' : 'Add rules on the WireGuard tab of Firewall › Rules.'}</span>
         </div>
         <Toggle bind:checked={webUI} label="Allow the web interface over the VPN" disabled={readOnly()} />
         <div class="form-actions">
@@ -168,11 +172,11 @@
         </div>
       </section>
       <section class="card card-pad stack">
-        <div class="section-title">This router</div>
+        <div class="section-title">GateNova</div>
         <div class="kv"><span class="muted">Public key</span>{#if wg.public_key}<button class="cp mono" title="Copy" onclick={() => copy(wg.public_key)}>{wg.public_key}<Icon name="copy" size={14} /></button>{:else}<span class="muted">Generated on apply</span>{/if}</div>
         <div class="kv"><span class="muted">Endpoint</span><span class="mono">{endpoint}</span></div>
         <div class="kv"><span class="muted">Local networks</span><span class="mono">{localNetworks(c).join(', ')}</span></div>
-        <div class="callout"><Icon name="info" /><div>For phones and laptops, click <b>Add device</b> and scan the QR code with the WireGuard app. For another router, click <b>Add site</b> and share the details above.</div></div>
+        <div class="callout"><Icon name="info" /><div>For phones and laptops, click <b>Add device</b> and scan the QR code with the WireGuard app. To link another site, click <b>Add site</b> and share the details above.</div></div>
       </section>
     </div>
 
@@ -216,9 +220,9 @@
           <button role="radio" aria-checked={dev.p.full_tunnel} class:on={dev.p.full_tunnel} onclick={() => (dev!.p.full_tunnel = true)}>All traffic</button>
           <button role="radio" aria-checked={!dev.p.full_tunnel} class:on={!dev.p.full_tunnel} onclick={() => (dev!.p.full_tunnel = false)}>Only my networks</button>
         </div>
-        <span class="hint">{dev.p.full_tunnel ? 'Safer on public Wi-Fi: all traffic routes through this router.' : 'Only traffic for your networks uses the VPN; the rest goes out directly.'}{dev.index >= 0 ? ' Changing this requires a new QR code.' : ''}</span>
+        <span class="hint">{dev.p.full_tunnel ? 'Safer on public Wi-Fi: all traffic goes through the VPN.' : 'Only traffic for your networks uses the VPN; the rest goes out directly.'}{dev.index >= 0 ? ' Changing this requires a new QR code.' : ''}</span>
       </div>
-      {#if dev.index < 0}<div class="callout"><Icon name="info" /><div>After saving, a QR code is generated for this device. It is shown only once; the device's private key is not stored on the router.</div></div>{/if}
+      {#if dev.index < 0}<div class="callout"><Icon name="info" /><div>After saving, a QR code is generated for this device. It is shown only once; the device's private key is not stored.</div></div>{/if}
     </div>
     {#snippet footer()}
       <button class="btn" onclick={() => (dev = null)}>Cancel</button>
@@ -240,14 +244,14 @@
         <span class="err">{e(`peers[${pi(s.index)}].networks`) || errs.find(x => x.path.startsWith(`wireguard.peers[${pi(s.index)}].networks[`))?.message || ''}</span></div>
       <div class="grid2">
         <div class="field"><label for="se">Remote endpoint (optional)</label><input id="se" class="input mono" placeholder="office.example.com:51820" bind:value={s.p.endpoint} class:invalid={e(`peers[${pi(s.index)}].endpoint`)} />
-          <span class="hint">Fill in if this router connects to the remote router; leave empty if the remote router connects to this one.</span><span class="err">{e(`peers[${pi(s.index)}].endpoint`)}</span></div>
+          <span class="hint">Fill in if GateNova connects to the remote site; leave empty if the remote site connects to GateNova.</span><span class="err">{e(`peers[${pi(s.index)}].endpoint`)}</span></div>
         <div class="field"><label for="sa">Remote tunnel address (optional)</label><input id="sa" class="input mono" placeholder={nextFree(wg.address, wg.peers)} bind:value={s.p.address} class:invalid={e(`peers[${pi(s.index)}].address`)} /><span class="err">{e(`peers[${pi(s.index)}].address`)}</span></div>
       </div>
       <div class="grid2">
         <div class="field"><label for="sp">Preshared key (optional)</label><input id="sp" class="input mono" bind:value={s.p.preshared_key} class:invalid={e(`peers[${pi(s.index)}].preshared_key`)} /><span class="err">{e(`peers[${pi(s.index)}].preshared_key`)}</span></div>
         <div class="field"><label for="ska">Keepalive (seconds)</label><input id="ska" class="input mono" type="number" min="0" max="3600" bind:value={s.p.keepalive} class:invalid={e(`peers[${pi(s.index)}].keepalive`)} /><span class="err">{e(`peers[${pi(s.index)}].keepalive`)}</span></div>
       </div>
-      <div class="callout"><Icon name="info" /><div><b>For the remote router:</b> public key <span class="mono brk">{wg.public_key}</span>, endpoint <span class="mono">{endpoint}</span>, networks <span class="mono">{localNetworks(c).join(', ')}</span>.</div></div>
+      <div class="callout"><Icon name="info" /><div><b>For the remote site:</b> public key <span class="mono brk">{wg.public_key}</span>, endpoint <span class="mono">{endpoint}</span>, networks <span class="mono">{localNetworks(c).join(', ')}</span>.</div></div>
     </div>
     {#snippet footer()}
       <button class="btn" onclick={() => (site = null)}>Cancel</button>

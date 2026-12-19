@@ -52,7 +52,7 @@
 
 <div class="page">
   <div class="page-head">
-    <div><h1>Port Forward</h1><p>Forward external ports to internal devices. Matching firewall rules are created automatically.</p></div>
+    <div><h1>Port Forwards</h1><p>Forward external ports to internal devices. Matching firewall rules are created automatically.</p></div>
     {#if !readOnly()}<div class="actions"><button class="btn primary" onclick={() => open(null, -1)}><Icon name="plus" size={16} />Add port forward</button></div>{/if}
   </div>
 

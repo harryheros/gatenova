@@ -129,8 +129,8 @@
     const family: 'ipv4' | 'ipv6' = r.src.includes(':') ? 'ipv6' : 'ipv4'
     const ok = await ask(
       'Block source IP',
-      `Queue a firewall block rule for ${r.src} on ${ifc.label} and immediately terminate any active connections from this IP? The rule will appear in Pending changes so you can review and apply it safely.`,
-      'Block & drop active',
+      `Add a rule on ${ifc.label} that blocks ${r.src}? It takes effect when you apply changes, and open connections from that address are closed then.`,
+      'Block',
       true,
     )
     if (!ok) return
@@ -148,9 +148,8 @@
         log: true,
         description: `Blocked ${r.src} from firewall log`,
       })
-    }, `Queued block rule for ${r.src}. Apply when ready.`)
+    }, `Block rule for ${r.src} added. Apply changes to use it.`)
     if (errs.length) { toast('err', errs[0].message); return }
-    try { await post('/v1/diag/states/kill', { src: r.src }) } catch { /* ignore */ }
   }
 
   async function clearLog() {
@@ -190,24 +189,24 @@
 
   <section class="card kpi-strip" aria-label="Firewall log summary">
     <div class="kpi">
-      <span class="kk">Logged Hits</span>
+      <span class="kk">Entries</span>
       <span class="kv">{shown.length}</span>
-      <span class="ks">{shown.length === rows.length ? 'Recent kernel matches' : `Filtered from ${rows.length} entries`}</span>
+      {#if shown.length !== rows.length}<span class="ks">Filtered from {rows.length}</span>{/if}
     </div>
     <div class="kpi">
-      <span class="kk">Top Source IP</span>
+      <span class="kk">Top source</span>
       <span class="kv mono">{topSrc.ip || '—'}</span>
-      <span class="ks">{topSrc.n ? `${topSrc.n} ${topSrc.n === 1 ? 'hit' : 'hits'} in view` : 'No traffic logged'}</span>
+      {#if topSrc.n}<span class="ks">{topSrc.n} {topSrc.n === 1 ? 'entry' : 'entries'}</span>{/if}
     </div>
     <div class="kpi">
-      <span class="kk">Top Target Port</span>
-      <span class="kv mono">{topPort.port ? ':' + topPort.port : '—'}</span>
-      <span class="ks">{topPort.n ? `${topPort.n} ${topPort.n === 1 ? 'hit' : 'hits'} targeted` : 'No destination port'}</span>
+      <span class="kk">Top destination port</span>
+      <span class="kv mono">{topPort.port || '—'}</span>
+      {#if topPort.n}<span class="ks">{topPort.n} {topPort.n === 1 ? 'entry' : 'entries'}</span>{/if}
     </div>
     <div class="kpi">
-      <span class="kk">Protocol Split</span>
+      <span class="kk">Protocols</span>
       <span class="kv">{protoCounts.tcp} TCP · {protoCounts.udp} UDP</span>
-      <span class="ks">{protoCounts.other ? `${protoCounts.other} ICMP / other` : 'TCP & UDP matches'}</span>
+      {#if protoCounts.other}<span class="ks">{protoCounts.other} ICMP or other</span>{/if}
     </div>
   </section>
 

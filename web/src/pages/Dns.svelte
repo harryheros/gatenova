@@ -82,7 +82,7 @@
 </script>
 
 <div class="page">
-  <div class="page-head"><div><h1>DNS</h1><p>Local hostnames, DNSSEC validation, and encrypted upstream DNS.</p></div></div>
+  <div class="page-head"><div><h1>DNS</h1><p>Local hostnames, DNS filtering, DNSSEC validation, and encrypted upstream DNS.</p></div></div>
 
   <section class="card card-pad stack">
     <div class="field"><span class="label">Upstream DNS</span>

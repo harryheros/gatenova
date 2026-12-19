@@ -276,7 +276,7 @@ func (a *Agent) Handler() http.Handler {
 		a.mu.Lock()
 		cfg := a.running
 		a.mu.Unlock()
-		res, err := gen.TestRuleMatch(cfg, q)
+		res, err := gen.TestRuleMatchLive(cfg, a.matchLive(cfg), q)
 		respond(w, err, res)
 	})
 	m.HandleFunc("GET /v1/firewall/feeds", func(w http.ResponseWriter, r *http.Request) {
@@ -298,7 +298,11 @@ func (a *Agent) Handler() http.Handler {
 		respond(w, err, st)
 	})
 	m.HandleFunc("POST /v1/ha/failover", func(w http.ResponseWriter, r *http.Request) {
-		st, err := a.TriggerHAFailover(sanitize(r.Header.Get("X-GateNova-User")))
+		st, err := a.FailoverHA(sanitize(r.Header.Get("X-GateNova-User")))
+		respond(w, err, st)
+	})
+	m.HandleFunc("POST /v1/ha/resume", func(w http.ResponseWriter, r *http.Request) {
+		st, err := a.ResumeHA(sanitize(r.Header.Get("X-GateNova-User")))
 		respond(w, err, st)
 	})
 

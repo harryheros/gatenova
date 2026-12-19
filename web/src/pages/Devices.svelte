@@ -1,7 +1,7 @@
 <script lang="ts">
   import { bps, bytes } from '../lib/format'
   import { app, ask, readOnly, saveCandidate, toast } from '../lib/store.svelte'
-  import { get, post } from '../lib/api'
+  import { get } from '../lib/api'
   import type { Device, FieldError } from '../lib/types'
   import Icon from '../components/Icon.svelte'
   import Modal from '../components/Modal.svelte'
@@ -44,22 +44,19 @@
     const currently = isQuarantined(d)
     const label = d.hostname || d.ip || d.mac
     if (!currently) {
-      if (!(await ask('Quarantine device', `Block ${label} (${mac}) from reaching the internet and other networks? Active connections will be terminated once applied.`, 'Quarantine', true))) return
+      if (!(await ask('Quarantine device', `Block ${label} (${mac}) from the internet and other networks? It can still reach GateNova. Open connections are closed when you apply changes.`, 'Quarantine', true))) return
     }
     const fe = await saveCandidate(c => {
       const list = (c.firewall.quarantined ?? []).filter(x => x.toLowerCase() !== mac)
       if (!currently) list.push(mac)
       c.firewall.quarantined = list
-    }, currently ? `Released ${label} from quarantine. Apply changes to restore access.` : `Quarantined ${label}. Apply changes to enforce immediately.`)
-    if (fe.length) { toast('err', fe[0].message); return }
-    if (!currently && d.ip) {
-      try { await post('/v1/diag/states/kill', { src: d.ip }) } catch { /* ignore */ }
-    }
+    }, currently ? `${label} released from quarantine. Apply changes to restore access.` : `${label} quarantined. Apply changes to block it.`)
+    if (fe.length) { toast('err', fe[0].message) }
   }
   const rank: Record<Device['state'], number> = { active: 2, idle: 1, offline: 0 }
   // What each state means, shown on hover.
   const stateHelp: Record<Device['state'], string> = {
-    active: 'Responded to the router or moved traffic in the last few minutes',
+    active: 'Responded to GateNova or moved traffic in the last few minutes',
     idle: 'Connected but quiet (seen in the last 30 minutes)',
     offline: 'Not seen in the last 30 minutes',
   }

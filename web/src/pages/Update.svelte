@@ -30,7 +30,7 @@
   async function load() { try { info = await get<UpdateInfo>('/v1/system/update') } catch (e) { toast('err', (e as Error).message) } }
   async function check() { busy = true; await load(); busy = false }
   async function install() {
-    if (!(await ask('Install update', 'The router keeps running and switches to the new version on the next reboot.', 'Install', false))) return
+    if (!(await ask('Install update', 'GateNova keeps running and switches to the new version on the next reboot.', 'Install', false))) return
     busy = true
     try {
       out = (await post<{ output: string }>('/v1/system/update')).output
@@ -58,7 +58,7 @@
   }
   async function installStaged() {
     if (!staged) return
-    if (!(await ask(`Install GateNova ${staged.version}`, 'It is written to the spare system slot. The router keeps running and switches to it on the next reboot; if it fails to start, the current version comes back.', 'Install', false))) return
+    if (!(await ask(`Install GateNova ${staged.version}`, 'It is written to the spare system slot. GateNova keeps running and switches to it on the next reboot; if it fails to start, the current version comes back.', 'Install', false))) return
     busy = true
     try {
       out = (await post<{ output: string }>('/v1/system/update/staged', { version: staged.version })).output
@@ -74,7 +74,7 @@
     errs = await saveCandidate(c => { c.update = { offline: !online, url: url.trim() } }, 'Saved. Apply to use the new update settings.')
   }
   async function reboot() {
-    if (!(await ask('Reboot', 'Reboot the router? Internet access stops for about a minute.', 'Reboot'))) return
+    if (!(await ask('Reboot', 'Reboot GateNova? Internet access stops for about a minute.', 'Reboot'))) return
     try { await post('/v1/system/reboot'); toast('info', 'Rebooting…') }
     catch (e) { toast('err', (e as Error).message) }
   }
@@ -82,7 +82,7 @@
 </script>
 
 <div class="page">
-  <div class="page-head"><div><h1>Update &amp; Power</h1><p>Updates are written to a second system slot. If a new version fails to start, the router boots the previous one.</p></div></div>
+  <div class="page-head"><div><h1>Update &amp; Power</h1><p>Updates are written to a second system slot. If a new version fails to start, the previous one starts instead.</p></div></div>
   <div class="cols">
     <div class="stack main">
       <div class="card card-pad stack">
@@ -106,7 +106,7 @@
 
       <div class="card card-pad stack">
         <h3>Install from a file</h3>
-        <p class="muted">Upload a <span class="mono">gatenova-&lt;version&gt;.update</span> file from the <a href="https://github.com/harryheros/gatenova/releases" target="_blank" rel="noopener">releases page</a> for offline routers or manual downloads. Only signed GateNova packages newer than the current version are installed.</p>
+        <p class="muted">Upload a <span class="mono">gatenova-&lt;version&gt;.update</span> file from the <a href="https://github.com/harryheros/gatenova/releases" target="_blank" rel="noopener">releases page</a> for offline installations or manual downloads. Only signed GateNova packages newer than the current version are installed.</p>
         {#if staged}
           <div class="staged">
             <Icon name="check" size={18} />
@@ -132,7 +132,7 @@
     <div class="stack">
       <div class="card card-pad stack">
         <h3>Power</h3>
-        <p class="muted">Restart the router. Settings are kept.</p>
+        <p class="muted">Restart GateNova. Settings are kept.</p>
         <div><button class="btn danger" disabled={readOnly()} onclick={reboot}><Icon name="power" size={16} />Reboot</button></div>
       </div>
       <div class="card card-pad stack">

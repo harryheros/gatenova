@@ -89,7 +89,7 @@
             </td>
           </tr>
         {:else}
-          <tr><td colspan="6" class="empty">No hostnames configured. Add one to reach this router and WireGuard by hostname.</td></tr>
+          <tr><td colspan="6" class="empty">No hostnames configured. Add one to reach GateNova and WireGuard by hostname.</td></tr>
         {/each}
       </tbody>
     </table>

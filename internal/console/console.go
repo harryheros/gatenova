@@ -99,20 +99,20 @@ func Run(sock, version string) error {
 	for {
 		items := []item{
 			{Label: "Assign interfaces", Detail: "Configure WAN and LAN ports"},
-			{Label: "Set LAN IP address", Detail: "Change router IP & DHCP range"},
+			{Label: "Set LAN IP address", Detail: "Change LAN IP & DHCP range"},
 			{Label: "Reset sign-in", Detail: "Clear accounts & two-step auth"},
 			{Label: "Install to disk", Detail: "Install GateNova to a drive"},
-			{Label: "Reboot", Detail: "Restart the router"},
+			{Label: "Reboot", Detail: "Restart GateNova"},
 			{Label: "Power off", Detail: "Shut down safely"},
 			{Label: "Shell", Detail: "Root shell for troubleshooting"},
 			{Label: "Reset to factory defaults", Detail: "Erase all settings & reboot", Danger: true},
 		}
-		keys := "↑↓ Move   Enter Select   1-8 Shortcut"
+		keys := "↑↓ Move   Enter Select   1-8 Shortcut   ? Help"
 		modeTag := "Live 3s"
 		if overSSH {
 			items = append(items, item{Label: "Log out", Detail: "Close the SSH session"})
-			keys = "↑↓ Move   Enter Select   1-9 Shortcut"
-			modeTag = "SSH · Live 3s"
+			keys = "↑↓ Move   Enter Select   1-9 Shortcut   ? Help"
+			modeTag = "SSH: ON · Live 3s"
 		}
 		_, cols := termSize()
 		inner := frameWidth(cols) - 2
@@ -124,6 +124,8 @@ func Run(sock, version string) error {
 		switch chooseLive("v"+version+"  ·  Console", header, items, footer, 3*time.Second) {
 		case chooseEOF:
 			return nil
+		case chooseHlp:
+			showConsoleHelp(version)
 		case 0:
 			assignInterfaces(c)
 		case 1:
@@ -135,13 +137,13 @@ func Run(sock, version string) error {
 				screen("Install", []string{red("Install failed: ") + err.Error()})
 			}
 		case 4:
-			if confirmBox("Reboot", "Reboot the router?") {
+			if confirmBox("Reboot", "Reboot GateNova?") {
 				if err := exec.Command("systemctl", "reboot").Run(); err != nil {
 					screen("Reboot", []string{red("Reboot failed: ") + err.Error()})
 				}
 			}
 		case 5:
-			if confirmBox("Power off", "Power off the router?") {
+			if confirmBox("Power off", "Power off GateNova?") {
 				if err := exec.Command("systemctl", "poweroff").Run(); err != nil {
 					screen("Power off", []string{red("Power off failed: ") + err.Error()})
 				}
@@ -179,12 +181,27 @@ func confirmBox(title, question string) bool {
 	return chooseDarkButtons(title, []string{question}, []button{{Label: "No"}, {Label: "Yes", Danger: true}}, 0, "←→ Switch   Enter Confirm   Esc Cancel") == 1
 }
 
+func showConsoleHelp(version string) {
+	screen("Console Help  ·  v"+version, []string{
+		fgCyan + bold + "Navigation" + reset,
+		"  ↑ / ↓ or j / k      Move selection",
+		"  Enter or 1-9        Open selected action",
+		"  Esc / q             Go back or cancel",
+		"  ? or F1             Show this help screen",
+		"",
+		fgCyan + bold + "Recovery tools" + reset,
+		"  1 Assign interfaces Rebind WAN and LAN ports after hardware changes",
+		"  2 Set LAN IP        Change management address and DHCP pool",
+		"  3 Reset sign-in     Clear accounts and two-step auth to regain access",
+	})
+}
+
 func statusLines(c *client, version string, w int) []string {
 	var st agent.Status
 	if err := c.do("GET", "/v1/status", nil, &st); err != nil {
 		return []string{
 			splitRow(strong("GateNova "+version), yellow("[ .. ] Starting"), w),
-			gray("Waiting for the router agent service to come online..."),
+			gray("Waiting for the GateNova agent to start…"),
 		}
 	}
 	return formatStatusLines(&st, version, Live(), w)
@@ -223,10 +240,18 @@ func formatStatusLines(st *agent.Status, version string, live bool, w int) []str
 			return strong(s)
 		}
 	}
-	rightID := fmt.Sprintf("%s %s  %s %s  %s %s%s",
-		fgDarkGray+"CPU"+reset, fmtPct(st.System.CPUPct),
-		fgDarkGray+"MEM"+reset, fmtPct(memPct),
-		fgDarkGray+"DEV"+reset, strong(fmt.Sprintf("%d", st.Devices.Online)), fgDarkGray+fmt.Sprintf("/%d", st.Devices.Total)+reset)
+	var rightID string
+	if w >= 92 {
+		rightID = fmt.Sprintf("%s %s %s  %s %s %s  %s %s%s",
+			fgDarkGray+"CPU"+reset, fmtPct(st.System.CPUPct), miniBar(st.System.CPUPct, 5),
+			fgDarkGray+"MEM"+reset, fmtPct(memPct), miniBar(memPct, 5),
+			fgDarkGray+"DEV"+reset, strong(fmt.Sprintf("%d", st.Devices.Online)), fgDarkGray+fmt.Sprintf("/%d", st.Devices.Total)+reset)
+	} else {
+		rightID = fmt.Sprintf("%s %s  %s %s  %s %s%s",
+			fgDarkGray+"CPU"+reset, fmtPct(st.System.CPUPct),
+			fgDarkGray+"MEM"+reset, fmtPct(memPct),
+			fgDarkGray+"DEV"+reset, strong(fmt.Sprintf("%d", st.Devices.Online)), fgDarkGray+fmt.Sprintf("/%d", st.Devices.Total)+reset)
+	}
 	if st.System.TempC >= 85 {
 		rightID += "  " + red(fmt.Sprintf("%.0fC", st.System.TempC))
 	}
@@ -241,52 +266,156 @@ func formatStatusLines(st *agent.Status, version string, live bool, w int) []str
 			lines = append(lines, yellow("[!] "+worstTitle))
 		}
 	}
-	lines = append(lines, "")
 
-	// Interfaces: calm hierarchy - white values, semantic green/red state, muted traffic.
-	maxW, maxL := 3, 2
-	for i, wan := range st.WANs {
-		if i >= maxW {
-			lines = append(lines, gray(fmt.Sprintf("  +%d more WAN(s)...", len(st.WANs)-maxW)))
-			break
+	if w >= 96 {
+		// Wide terminal (SSH / large display): 2-column Network Interfaces + System Information.
+		lines = append(lines, boxSep)
+		rightW := 28
+		leftW := w - rightW - 3 // 3 chars for " │ "
+		leftCol := []string{
+			fgCyan + bold + "Network Interfaces" + reset,
+			fgDarkGray + fmt.Sprintf("%-4s %-8s %-7s %-5s %-15s %6s %6s %5s", "Role", "Name", "IfName", "Stat", "Address", "Lat", "↓Down", "↑Up") + reset,
 		}
-		state := fgDarkGray + "OFF " + reset
-		switch wan.State {
-		case "up":
-			state = green("UP  ")
-		case "down":
-			state = red("DOWN")
-		case "connecting":
-			state = yellow("INIT")
+		maxW, maxL := 3, 2
+		for i, wan := range st.WANs {
+			if i >= maxW {
+				leftCol = append(leftCol, gray(fmt.Sprintf(" +%d more WAN(s)...", len(st.WANs)-maxW)))
+				break
+			}
+			state := fgDarkGray + "OFF " + reset
+			switch wan.State {
+			case "up":
+				state = green("UP  ")
+			case "down":
+				state = red("DOWN")
+			case "connecting":
+				state = yellow("INIT")
+			}
+			ip := wan.IPv4
+			if ip == "" {
+				ip = "-"
+			}
+			lat, down, up := "-", "-", "-"
+			if wan.State == "up" {
+				lat = fmt.Sprintf("%.1fms", wan.LatencyMs)
+				down = fmtShortBps(wan.RxBps)
+				up = fmtShortBps(wan.TxBps)
+			}
+			row := fmt.Sprintf("%s %s %s %s %s %s",
+				strong("WAN "),
+				gray(fmt.Sprintf("%-8s %-7s", trunc(wan.Name, 8), trunc(wan.IfName, 7))),
+				state,
+				strong(fmt.Sprintf("%-15s", trunc(ip, 15))),
+				fgLightGray+fmt.Sprintf("%6s", lat)+reset,
+				fgDarkGray+fmt.Sprintf("%6s %5s", down, up)+reset)
+			leftCol = append(leftCol, row)
 		}
-		ip := wan.IPv4
-		if ip == "" {
-			ip = "-"
+		for i, lan := range st.LANs {
+			if i >= maxL {
+				leftCol = append(leftCol, gray(fmt.Sprintf(" +%d more LAN(s)...", len(st.LANs)-maxL)))
+				break
+			}
+			dhcp := fgDarkGray + "----" + reset
+			if lan.DHCP {
+				dhcp = green("DHCP")
+			}
+			down, up := "-", "-"
+			if lan.RxBps > 0 || lan.TxBps > 0 {
+				down = fmtShortBps(lan.RxBps)
+				up = fmtShortBps(lan.TxBps)
+			}
+			row := fmt.Sprintf("%s %s %s %s %s %s",
+				strong("LAN "),
+				gray(fmt.Sprintf("%-8s %-7s", trunc(lan.Name, 8), trunc(lan.IfName, 7))),
+				dhcp,
+				strong(fmt.Sprintf("%-15s", trunc(lan.Address, 15))),
+				fgDarkGray+"     -"+reset,
+				fgDarkGray+fmt.Sprintf("%6s %5s", down, up)+reset)
+			leftCol = append(leftCol, row)
 		}
-		right := ""
-		if wan.State == "up" {
-			right = fgDarkGray + fmt.Sprintf("%4.1fms  ↓%s ↑%s", wan.LatencyMs, fmtShortBps(wan.RxBps), fmtShortBps(wan.TxBps)) + reset
+
+		dnsVal := gray("Standard")
+		if st.DNS.Encrypted != nil && st.DNS.Encrypted.State == "ok" {
+			dnsVal = green("Encrypted")
 		}
-		left := fmt.Sprintf("%s  %s %s  %s",
-			strong("WAN"), gray(fmt.Sprintf("%-10s %-8s", trunc(wan.Name, 10), trunc(wan.IfName, 8))), state, strong(trunc(ip, 15)))
-		lines = append(lines, splitRow(left, right, w))
-	}
-	for i, lan := range st.LANs {
-		if i >= maxL {
-			lines = append(lines, gray(fmt.Sprintf("  +%d more LAN(s)...", len(st.LANs)-maxL)))
-			break
+		fwVal := strong(fmt.Sprintf("%d rules", st.Firewall.Rules))
+		qosVal := gray("Disabled")
+		if st.QoS.Enabled {
+			qosVal = green("Enabled")
 		}
-		dhcp := fgDarkGray + "----" + reset
-		if lan.DHCP {
-			dhcp = green("DHCP")
+		ipv6Val := gray("Disabled")
+		if st.IPv6.Enabled {
+			ipv6Val = green("Enabled")
 		}
-		right := ""
-		if lan.RxBps > 0 || lan.TxBps > 0 {
-			right = fgDarkGray + fmt.Sprintf("↓%s ↑%s", fmtShortBps(lan.RxBps), fmtShortBps(lan.TxBps)) + reset
+		rightCol := []string{
+			fgCyan + bold + "System Information" + reset,
+			fgDarkGray + "Version  " + reset + strong("v"+version),
+			fgDarkGray + "DNS      " + reset + dnsVal,
+			fgDarkGray + "Firewall " + reset + fwVal,
+			fgDarkGray + "QoS      " + reset + qosVal,
+			fgDarkGray + "IPv6     " + reset + ipv6Val,
 		}
-		left := fmt.Sprintf("%s  %s %s  %s",
-			strong("LAN"), gray(fmt.Sprintf("%-10s %-8s", trunc(lan.Name, 10), trunc(lan.IfName, 8))), dhcp, strong(trunc(lan.Address, 18)))
-		lines = append(lines, splitRow(left, right, w))
+		if st.System.Conntrack > 0 {
+			rightCol = append(rightCol, fgDarkGray+"States   "+reset+strong(fmtCompact(st.System.Conntrack)))
+		}
+		nRows := max(len(leftCol), len(rightCol))
+		for i := 0; i < nRows; i++ {
+			l, r := "", ""
+			if i < len(leftCol) {
+				l = leftCol[i]
+			}
+			if i < len(rightCol) {
+				r = rightCol[i]
+			}
+			lines = append(lines, fit(l, leftW)+" "+fgCyanDark+"│"+reset+" "+fit(r, rightW))
+		}
+	} else {
+		lines = append(lines, "")
+		// Interfaces: calm hierarchy - white values, semantic green/red state, muted traffic.
+		maxW, maxL := 3, 2
+		for i, wan := range st.WANs {
+			if i >= maxW {
+				lines = append(lines, gray(fmt.Sprintf("  +%d more WAN(s)...", len(st.WANs)-maxW)))
+				break
+			}
+			state := fgDarkGray + "OFF " + reset
+			switch wan.State {
+			case "up":
+				state = green("UP  ")
+			case "down":
+				state = red("DOWN")
+			case "connecting":
+				state = yellow("INIT")
+			}
+			ip := wan.IPv4
+			if ip == "" {
+				ip = "-"
+			}
+			right := ""
+			if wan.State == "up" {
+				right = fgDarkGray + fmt.Sprintf("%4.1fms  ↓%s ↑%s", wan.LatencyMs, fmtShortBps(wan.RxBps), fmtShortBps(wan.TxBps)) + reset
+			}
+			left := fmt.Sprintf("%s  %s %s  %s",
+				strong("WAN"), gray(fmt.Sprintf("%-10s %-8s", trunc(wan.Name, 10), trunc(wan.IfName, 8))), state, strong(trunc(ip, 15)))
+			lines = append(lines, splitRow(left, right, w))
+		}
+		for i, lan := range st.LANs {
+			if i >= maxL {
+				lines = append(lines, gray(fmt.Sprintf("  +%d more LAN(s)...", len(st.LANs)-maxL)))
+				break
+			}
+			dhcp := fgDarkGray + "----" + reset
+			if lan.DHCP {
+				dhcp = green("DHCP")
+			}
+			right := ""
+			if lan.RxBps > 0 || lan.TxBps > 0 {
+				right = fgDarkGray + fmt.Sprintf("↓%s ↑%s", fmtShortBps(lan.RxBps), fmtShortBps(lan.TxBps)) + reset
+			}
+			left := fmt.Sprintf("%s  %s %s  %s",
+				strong("LAN"), gray(fmt.Sprintf("%-10s %-8s", trunc(lan.Name, 10), trunc(lan.IfName, 8))), dhcp, strong(trunc(lan.Address, 18)))
+			lines = append(lines, splitRow(left, right, w))
+		}
 	}
 
 	// Management URL (the single standout cyan link) and quiet security summary.
@@ -305,11 +434,15 @@ func formatStatusLines(st *agent.Status, version string, live bool, w int) []str
 		}
 		statusRight = yellow(fmt.Sprintf("%d pending %s", st.Pending, unit))
 	case st.DNS.Encrypted != nil && st.DNS.Encrypted.State == "ok":
-		statusRight = fgDarkGray + fmt.Sprintf("DNS Encrypted · FW %d", st.Firewall.Rules) + reset
+		statusRight = green("DNS Encrypted") + fgDarkGray + fmt.Sprintf(" · FW %d", st.Firewall.Rules) + reset
 	default:
 		statusRight = fgDarkGray + fmt.Sprintf("Firewall Active (%d)", st.Firewall.Rules) + reset
 	}
-	lines = append(lines, "", splitRow(webLeft, statusRight, w))
+	if w >= 96 {
+		lines = append(lines, boxSep, splitRow(webLeft, statusRight, w))
+	} else {
+		lines = append(lines, "", splitRow(webLeft, statusRight, w))
+	}
 	return lines
 }
 
@@ -394,7 +527,7 @@ func assignInterfaces(c *client) {
 	var nics []agent.NIC
 	var st agent.State
 	if err := c.do("GET", "/v1/nics", nil, &nics); err != nil || c.do("GET", "/v1/state", nil, &st) != nil {
-		screen("Assign interfaces", []string{"Cannot reach the router service."})
+		screen("Assign interfaces", []string{"Cannot reach the GateNova agent."})
 		return
 	}
 	cfg := st.Running.Clone()
@@ -484,7 +617,7 @@ func contains(xs []string, s string) bool {
 func setLANAddress(c *client) {
 	var st agent.State
 	if c.do("GET", "/v1/state", nil, &st) != nil {
-		screen("LAN address", []string{"Cannot reach the router service."})
+		screen("LAN address", []string{"Cannot reach the GateNova agent."})
 		return
 	}
 	cfg := st.Running.Clone()
@@ -496,7 +629,7 @@ func setLANAddress(c *client) {
 	v := prompt("LAN address", []string{
 		"Current: " + strong(l.Address),
 		"",
-		"Enter the router's LAN address with prefix,",
+		"Enter the LAN address with prefix,",
 		"for example 192.168.1.1/24. Leave empty to cancel.",
 	}, "New address:")
 	if v == "" {
@@ -647,7 +780,7 @@ func parseDHCPBound(input string, p netip.Prefix, fallback string) (netip.Addr, 
 		return netip.Addr{}, fmt.Errorf("%s is not a usable host inside %s.", addr, p.Masked())
 	}
 	if addr == p.Addr() {
-		return netip.Addr{}, fmt.Errorf("%s is the router's own address.", addr)
+		return netip.Addr{}, fmt.Errorf("%s is GateNova's own address.", addr)
 	}
 	return addr, nil
 }

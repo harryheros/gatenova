@@ -28,14 +28,14 @@ Apply flow:
 3. Load the firewall first (`nft -c` check, then one atomic transaction), then interfaces, PPPoE sessions, DHCP/DNS, QoS and routing rules — only components whose output changed.
 4. If the change could cut off the administrator (interfaces, firewall, management), hold it: the previous config is restored automatically unless confirmed within the rollback window. Rolled-back changes stay in the candidate so they can be fixed.
 5. On success, persist and add to history. If the new configuration cannot be written to disk, the saved one is loaded back right away, so what runs is always what a restart would bring back. A failed history entry is reported but does not fail the change.
-6. If going back to the saved configuration fails too (or the firewall did not load at boot), the router is *degraded*: the UI shows the reason and a button that loads every part of the saved configuration again.
+6. If going back to the saved configuration fails too (or the firewall did not load at boot), GateNova is *degraded*: the UI shows the reason and a button that loads every part of the saved configuration again.
 
 Generated files live under `/run` and are rebuilt from `config.json` at every boot, before any interface comes up. If the ruleset fails to load at boot, a lockdown ruleset (LAN can reach the UI, nothing else passes) is loaded instead.
 
 ## Forwarding path
 
 - One nftables table, `inet gatenova`. Rules are evaluated per ingress interface, first match wins; the default is drop. Every user rule, port forward, built-in protection rule, WAN guard, and default-drop policy maintains native packet and byte hit counters (`/v1/firewall/stats`, reset in place without dropping connections via `/v1/firewall/stats/reset`). Built-in drop logging is rate-limited (`20/second burst 40`) on separate log rules ahead of unconditional drops and streams to `/v1/firewall/log`.
-- **Device quarantine & active connection kill**: quarantined MAC addresses are dropped at the top of `chain forward` (ahead of flowtable offload and `ct state established`) so active sessions stop immediately while router management on `chain input` remains reachable. Administrators can also drop individual tracked sessions or all flows for an IP via `POST /v1/diag/states/kill` (`conntrack -D`), which is invoked automatically when blocking an IP or quarantining a device.
+- **Device quarantine & active connection kill**: quarantined MAC addresses are dropped at the top of `chain forward` (ahead of flowtable offload and `ct state established`) so active sessions stop immediately while management access on `chain input` remains reachable. Administrators can also drop individual tracked sessions or all flows for an IP via `POST /v1/diag/states/kill` (`conntrack -D`), which is invoked automatically when blocking an IP or quarantining a device.
 - **Threat IP intelligence feeds**: when enabled, `threat_v4` and `threat_v6` interval sets are populated atomically from HTTPS feeds (Spamhaus DROP, CINS Army, and custom HTTPS lists) with strict rejection of private, loopback, multicast, and overly broad prefixes, cached on `/var/lib/gatenova/`, and enforced in both `wan_guard` (inbound) and `forward` (outbound) with optional allowlist overrides.
 - **Firewall rule match tester**: `POST /v1/firewall/test` (`internal/gen/match.go`) mirrors the exact evaluation order of `RenderNft` (WAN guard → port forwards / essential & management rules → ordered user rules → zone policy → default deny) without touching the kernel.
 - A flowtable offloads established TCP/UDP flows on the physical NICs; the kernel discovers paths through bridges, VLANs and PPPoE.
@@ -51,7 +51,7 @@ Each WAN *n* has routing table `100+n` and firewall mark *n*:
 50     lookup main suppress_prefixlength 0    connected routes win
 100+n  fwmark n lookup 100+n                  per-WAN tables
 150    fwmark 0x40/0xff lookup 150            WireGuard gateway PBR table
-40000  lookup <best healthy WAN>              the router's own traffic
+40000  lookup <best healthy WAN>              GateNova's own traffic
 ```
 
 Each priority holds exactly one rule: the agent clears a priority before writing it, so rules left by an earlier run never decide the route.
@@ -62,18 +62,20 @@ New outbound connections from a LAN get a connection mark from the `wan_pick` ma
 
 When High Availability is enabled, two GateNova nodes form an Active/Standby pair:
 
-- **VRRP failover**: `gatenova-ha.service` runs `keepalived` in unicast mode over the chosen sync LAN using `/run/gatenova/keepalived.conf`, managing floating LAN and static WAN virtual IPs. State transitions invoke `/usr/lib/gatenova/ha-event` (`novad hook ha <state>`), updating live status and event logs.
-- **Encrypted config sync**: each node runs an authenticated sync HTTP listener bound strictly to its sync-LAN IP (`ha.sync_port`, default `9443`). Heartbeats and full configuration pushes are encrypted with AES-256-GCM (key derived from `ha.shared_secret`) with a ±90 s anti-replay timestamp window. Confirmed changes on the Primary push automatically to the Standby, which preserves its own local hostname, HA role/priority/peer IP, and node-local interface addresses on matching subnets before validating and applying atomically.
+- **VRRP failover**: `gatenova-ha.service` runs `keepalived` in unicast mode over the chosen sync LAN using `/run/gatenova/keepalived.conf`, managing floating LAN and static WAN virtual IPs. VRRP is accepted only from the peer's address on the sync LAN; there is no VRRP password, since VRRP v2 sends it in clear text. State transitions invoke `/usr/lib/gatenova/ha-event` (`novad hook ha <state>`), updating live status and event logs.
+- **DHCP follows the MASTER**: DHCP hands out each LAN's virtual IP as gateway and DNS server, and only the MASTER serves DHCP (the agent rewrites the DHCP settings and restarts dnsmasq on every VRRP transition), so the two nodes never lease the same addresses and clients keep working after a takeover. The peer address and virtual IPs may not be in a DHCP range or static lease.
+- **Hand-over**: *Hand over to peer* stops VRRP on the MASTER, so the peer takes the virtual IPs whatever the preempt setting; the node stays paused, also across settings changes, until *Resume*.
+- **Encrypted config sync**: each node runs a sync HTTP listener bound to its sync-LAN IP (`ha.sync_port`, default `9443`), reachable only from the peer. Heartbeats and full configuration pushes are encrypted with AES-256-GCM, with the key derived from `ha.shared_secret` by PBKDF2-SHA256 (600,000 iterations). An envelope is accepted once, within ±90 s of its timestamp. Confirmed changes on the Primary push automatically to the Standby, which keeps its own hostname, HA role/priority/peer IP, and node-local interface addresses on matching subnets before validating and applying atomically. The Standby's web interface says that changes made there are replaced at the next sync.
 
 ## Disk layout
 
 | Partition | Content |
 |---|---|
-| ESP (512 MB) | systemd-boot and one unified kernel image per system version |
-| root A / root B (1.5 GB each) | read-only erofs system images, labeled `gatenova_<version>` |
+| ESP (512 MiB) | systemd-boot and one unified kernel image per system version |
+| root A / root B (1.5 GiB each) | read-only erofs system images, labeled `gatenova_<version>` |
 | gn-persist | ext4, created on first boot from the free space; holds `/var/lib/gatenova` and `/var/lib/gatenova-api` |
 
-The disk image carries only the ESP and slot A, sized to its contents. On first boot `systemd-repart` grows slot A to 1.5 GB, adds slot B (empty, labeled `_empty`) and the settings partition (`/usr/lib/repart.d`); the installer writes the same layout.
+The disk image carries only the ESP and slot A, sized to its contents. On first boot `systemd-repart` grows slot A to 1.5 GiB, adds slot B (empty, labeled `_empty`) and the settings partition (`/usr/lib/repart.d`); the installer writes the same layout.
 
 The installation ISO (`image/iso/mkiso.sh`) holds slot A's image as a file, `gatenova/root.erofs`, and the ESP's files, `gatenova/esp/`. Its El Torito UEFI FAT image (`GNBOOT`) runs `systemd-boot` with two entries: `install.conf` (default, passing `gatenova.live gatenova.installer` to open the guided disk installer) and `live.conf` (`gatenova.live` only, to try GateNova directly in RAM). Both the installed UKI and ISO entries pass `systemd.show_status=true` so `[ OK ]` boot progress is visible on screen and serial. The initrd mounts the disc and system file (`rd.systemd.mount-extra`, attaching a loop device) as root by filesystem UUID. Running live, `systemd-repart` is skipped and settings stay in RAM; the guided installer builds the ESP from the files and copies the system file into slot A. A legacy BIOS boot entry only prints how to switch to UEFI. The initrd holds only what finds and mounts the system: mkosi's default modules and the disk controllers; every other driver loads from the system.
 
@@ -85,8 +87,8 @@ An uploaded `gatenova-<version>.update` is a tar of the same two files with thei
 
 - No inbound access from WAN; the web UI is only reachable from allowed LANs and always from the first LAN (anti-lockout). Spoofed, reserved and private sources are dropped on WANs (see the WAN guard).
 - No default password. The first-run password can be set exactly once; later changes need the current password.
-- PBKDF2-SHA256 (600k iterations). Lockout after 5 failures per client (IPv6 clients grouped by /64), a router-wide pause after 30 failures a minute, and at most two password checks running at once so sign-in floods cannot starve the CPU. Sessions end on password change or console reset.
-- DNS rebinding protection for the web UI: requests must address the router by IP, by its own name, or by a SAN on an installed custom/ACME TLS certificate.
+- PBKDF2-SHA256 (600k iterations). Lockout after 5 failures per client (IPv6 clients grouped by /64), a system-wide pause after 30 failures a minute, and at most two password checks running at once so sign-in floods cannot starve the CPU. Sessions end on password change or console reset.
+- DNS rebinding protection for the web UI: requests must address GateNova by IP, by its own name, or by a SAN on an installed custom/ACME TLS certificate.
 - The API relays only an allow-list of agent endpoints, and only canonical, unescaped paths.
 - `SameSite=Strict`, HTTP-only, Secure cookies; a custom request header on every change; strict CSP; no third-party assets.
 - DNS rebinding protection in dnsmasq; LLMNR and mDNS off.

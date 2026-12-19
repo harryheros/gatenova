@@ -2,7 +2,7 @@
 
 > A modern firewall and network operating system for x86 machines and virtual machines, managed from the browser.
 
-[![Version](https://img.shields.io/badge/version-v1.1.0-blue.svg)](https://github.com/harryheros/gatenova/releases)
+[![Version](https://img.shields.io/badge/version-v1.2.0-blue.svg)](https://github.com/harryheros/gatenova/releases)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](#license)
 [![Platform](https://img.shields.io/badge/platform-x86--64%20UEFI-lightgrey.svg)](#install)
 [![CI](https://github.com/harryheros/gatenova/actions/workflows/ci.yml/badge.svg)](https://github.com/harryheros/gatenova/actions/workflows/ci.yml)
@@ -15,7 +15,7 @@ GateNova turns an x86 machine with two or more network ports, or a virtual machi
 
 ## Install
 
-You need an x86-64 machine with UEFI firmware (Secure Boot off), two network ports, 1 GB of RAM and an 8 GB disk. Each release has:
+You need an x86-64 machine with UEFI firmware (Secure Boot off), two network ports, 1 GiB of RAM and an 8 GB disk. Each release has:
 
 | File | For |
 |---|---|
@@ -24,7 +24,7 @@ You need an x86-64 machine with UEFI firmware (Secure Boot off), two network por
 | `gatenova-<version>.qcow2` | Proxmox VE and other KVM hosts |
 | `gatenova-<version>.vmdk` | VMware |
 | `gatenova-<version>.vhdx` | Hyper-V (generation 2) |
-| `gatenova-<version>.update` | Updating a router from a file |
+| `gatenova-<version>.update` | Updating from a file |
 | `SHA256SUMS` | Checking the downloads |
 
 On first boot GateNova creates its settings partition from the free disk space, makes the port where a DHCP server answers the WAN, and bridges the remaining ports into the LAN at `192.168.1.1`. From a computer on the LAN, open `https://192.168.1.1`, create the admin account, and choose how you connect to the internet. There is no default password, and nothing is reachable from the internet until you open it.
@@ -43,13 +43,13 @@ On first boot GateNova creates its settings partition from the free disk space, 
 | DHCP and DNS | Fixed IPs, encrypted DNS, DNSSEC, threat/ad filtering |
 | WireGuard | Phones by QR code, site-to-site, VPN policy gateway |
 | Routing | Policy routes (WAN/VPN, kill switch), static routes, DDNS |
-| High Availability | Active/Standby VRRP virtual IPs and encrypted config sync |
+| High Availability | Active/Standby VRRP virtual IPs, hand-over, config sync |
 | QoS | CAKE traffic shaping for upload and download |
-| Monitoring | Health, live map, usage, audit log, Prometheus `/metrics` |
+| Monitoring | Command Center, Security Posture, health, usage, metrics |
 | Alerts | Email and webhooks for outages and sign-ins; remote syslog |
 | Diagnostics | Ping, traceroute, `.pcap` capture, kill states, neighbors |
 | Administration | Accounts, 2FA, SSH, custom/ACME TLS certs, API tokens |
-| System | A/B updates, guided ISO installer, encrypted `.gnbackup` |
+| System | A/B updates, 5-step ISO installer, encrypted `.gnbackup` |
 
 Encrypted DNS sends your devices' lookups to Cloudflare, Quad9, Google, your own DNSNova server or any DNS over TLS or HTTPS server; if none answers, lookups stop rather than go out unencrypted, unless you allow that. Dynamic DNS also supports dynv6, No-IP and any provider with an update URL. Webhooks can be plain JSON or formatted for Discord, Slack or ntfy.
 
@@ -72,11 +72,9 @@ Processes, the apply sequence, multi-WAN routing, disk layout and security defau
 | Forwarding and isolation | `test/netns-e2e.sh`: 46 checks in namespaces |
 | The disk image | `test/qemu/run.py`: 64 checks in QEMU |
 | The installation disc | `test/qemu/iso.py`: 12 checks of the ISO |
-| Web interface | Type-checked, and driven against a simulated router |
+| Web interface | Type-checked, and driven against a simulated system |
 
 The QEMU test boots the image next to a second virtual machine that plays a PPPoE ISP, a DHCP ISP, LAN and guest clients, a phone and a branch office. It checks the first boot, PPPoE, failover between the two lines, the guest VLAN and its isolation, WireGuard to the phone and to the branch office, UPnP, syslog, webhooks, flow offload, SSH, settings across a reboot, a signed A/B update to a newer version, an update uploaded as a file, and the return to that version by itself when the next one cannot start. The ISO test starts the disc with a legacy BIOS and with UEFI, runs GateNova from it, installs it on an empty disk and starts the installed system.
-
-Not tested yet: physical routers, PPPoE with a real ISP, IPv6 prefix delegation, CAKE on real links, and the USB installer.
 
 ## Build
 
@@ -85,11 +83,11 @@ Go 1.27 or later (go.mod names the exact version; with `GOTOOLCHAIN=auto` an old
 ```sh
 make check            # vet, unit tests, UI type check, UI build
 make novad            # build/novad with the UI embedded
-make dev              # dry-run router and UI at http://127.0.0.1:8080
-make demo             # static UI with a simulated router (web/dist-demo)
+make dev              # dry-run agent and UI at http://127.0.0.1:8080
+make demo             # static UI with simulated data (web/dist-demo)
 sudo test/netns-e2e.sh build/novad
-sudo make image iso VERSION=1.1.0
-make vm-images release-assets VERSION=1.1.0
+sudo make image iso VERSION=1.2.0
+make vm-images release-assets VERSION=1.2.0
 ```
 
 `make image` points updates at this repository's latest release; set `GN_UPDATE_URL` to use another server. [test/qemu/run.py](test/qemu/run.py) explains how to run the QEMU test.

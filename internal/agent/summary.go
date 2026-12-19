@@ -203,7 +203,7 @@ func summarize(in healthInputs) HealthSummary {
 		switch {
 		case s.Live:
 			add(HealthCheck{ID: "storage", Level: HealthWarning, Title: "Running from the installation disc", Page: "/system/update",
-				Detail: "Settings are kept in memory only. To install, choose Install to disk on the router's console"})
+				Detail: "Settings are kept in memory only. To install, choose Install to disk on the console"})
 		case s.InMemory:
 			add(HealthCheck{ID: "storage", Level: HealthCritical, Title: "Settings are not being saved", Page: "/system/update",
 				Detail: "No settings partition was found on the system disk; changes are lost at the next restart"})
@@ -236,10 +236,13 @@ func summarize(in healthInputs) HealthSummary {
 		switch {
 		case ha.VRRPState == "fault":
 			add(HealthCheck{ID: "ha", Level: HealthCritical, Title: "High Availability fault", Page: "/system/ha",
-				Detail: "VRRP entered fault state on this node"})
+				Detail: "VRRP is in FAULT state on this node"})
 		case ha.PeerReachable && ha.VRRPState == "master" && ha.PeerState == "master":
-			add(HealthCheck{ID: "ha", Level: HealthCritical, Title: "HA split-brain detected", Page: "/system/ha",
-				Detail: "Both nodes report MASTER state; check the sync link"})
+			add(HealthCheck{ID: "ha", Level: HealthCritical, Title: "Both HA nodes are MASTER", Page: "/system/ha",
+				Detail: "Both nodes hold the virtual IPs; check the sync network"})
+		case ha.Maintenance:
+			add(HealthCheck{ID: "ha", Level: HealthWarning, Title: "High Availability paused", Page: "/system/ha",
+				Detail: "VRRP is stopped on this node; resume it to restore redundancy"})
 		case !ha.PeerReachable:
 			detail := "No heartbeat from " + ha.PeerAddress
 			if ha.LastError != "" {
@@ -247,8 +250,8 @@ func summarize(in healthInputs) HealthSummary {
 			}
 			add(HealthCheck{ID: "ha", Level: HealthWarning, Title: "HA peer unreachable", Page: "/system/ha", Detail: detail})
 		case !ha.InSync:
-			add(HealthCheck{ID: "ha", Level: HealthWarning, Title: "HA configuration out of sync", Page: "/system/ha",
-				Detail: "Standby node configuration differs from primary"})
+			add(HealthCheck{ID: "ha", Level: HealthWarning, Title: "HA settings out of sync", Page: "/system/ha",
+				Detail: "The standby node's settings differ from the primary's"})
 		}
 	}
 
@@ -261,14 +264,16 @@ func summarize(in healthInputs) HealthSummary {
 	return sum
 }
 
+// mib states a memory or disk size in binary units, as the kernel, the
+// hypervisors and the partition layout do: 1 GiB is 1024 MiB.
 func mib(b uint64) string {
 	if b >= 10<<30 {
-		return strconv.FormatUint(b>>30, 10) + " GB"
+		return strconv.FormatUint(b>>30, 10) + " GiB"
 	}
 	if b >= 1<<30 {
-		return strconv.FormatFloat(float64(b)/(1<<30), 'f', 1, 64) + " GB"
+		return strconv.FormatFloat(float64(b)/(1<<30), 'f', 1, 64) + " GiB"
 	}
-	return strconv.FormatUint(b>>20, 10) + " MB"
+	return strconv.FormatUint(b>>20, 10) + " MiB"
 }
 
 // failedUnits caches `systemctl --failed` for a few seconds: the

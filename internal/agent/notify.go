@@ -398,7 +398,7 @@ func (a *Agent) TestNotify(n config.Notify) []TestResult {
 	a.mu.Lock()
 	host := a.running.System.Hostname
 	a.mu.Unlock()
-	m := message{Kind: "test", Title: "Test message", Body: "Notifications from this router work.", Time: time.Now()}
+	m := message{Kind: "test", Title: "Test message", Body: "Notifications from GateNova work.", Time: time.Now()}
 	out := []TestResult{}
 	for _, ch := range channels(n) {
 		name := "Email"

@@ -84,7 +84,7 @@ func (a *Agent) Capture(req CaptureRequest) (*CaptureResult, error) {
 		allowedIfs["wg0"] = true
 	}
 	if req.Interface == "" || !allowedIfs[req.Interface] {
-		return nil, errors.New("Choose one of the router's configured interfaces.")
+		return nil, errors.New("Choose one of the configured interfaces.")
 	}
 	proto := strings.ToLower(strings.TrimSpace(req.Protocol))
 	if proto == "" {

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -95,5 +96,73 @@ func TestHAMergeAndSyncHash(t *testing.T) {
 	}
 	if haSyncHash(primary) != haSyncHash(merged) {
 		t.Errorf("hashes should match after merge: primary=%s merged=%s", haSyncHash(primary), haSyncHash(merged))
+	}
+}
+
+func TestHAEnvelopeReplayRejected(t *testing.T) {
+	secret := "cluster-secret-key-at-least-16-chars"
+	a := &Agent{ha: newHAState()}
+	ct, err := encryptHAEnvelope(secret, haEnvelope{Timestamp: time.Now().Unix(), NodeName: "gw-primary"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.openHAEnvelope(secret, ct); err != nil {
+		t.Fatalf("first delivery rejected: %v", err)
+	}
+	if _, err := a.openHAEnvelope(secret, ct); err == nil {
+		t.Fatal("a replayed envelope was accepted")
+	}
+}
+
+// TestHAFailoverPausesAndDHCPFollowsMaster: handing over pauses VRRP on
+// this node whatever the preempt setting, and DHCP runs only on the MASTER.
+func TestHAFailoverPausesAndDHCPFollowsMaster(t *testing.T) {
+	a, _ := newFaulty(t)
+	c := a.State().Candidate.Clone()
+	c.HA = config.HA{Enabled: true, Role: config.HARolePrimary, Preempt: true, SyncInterface: c.LANs[0].ID,
+		PeerAddress: "192.168.1.2", SharedSecret: "0123456789abcdef0123456789abcdef",
+		VirtualIPs: []config.HAVirtualIP{{Interface: c.LANs[0].ID, Address: "192.168.1.254/24"}}}
+	c.Normalize()
+	if err := a.SetCandidate(c); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Apply(); err != nil {
+		t.Fatal(err)
+	}
+	dhcp := func() string {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.applied.Components["dnsmasq"][0].Content
+	}
+	if s := dhcp(); !strings.Contains(s, "dhcp-range") || !strings.Contains(s, "option:router,192.168.1.254") {
+		t.Fatalf("the primary should serve DHCP with the virtual IP as gateway:\n%s", s)
+	}
+	st, err := a.FailoverHA("admin")
+	if err != nil || !st.Maintenance || st.VRRPState != "maintenance" {
+		t.Fatalf("failover = %+v, %v", st, err)
+	}
+	a.syncHADHCP()
+	if strings.Contains(dhcp(), "dhcp-range") {
+		t.Fatal("a paused node still serves DHCP")
+	}
+	if _, err := a.FailoverHA("admin"); err == nil {
+		t.Error("a second hand-over should be refused")
+	}
+	a.SetHAState("master") // keepalived on its way down must not unpause
+	if !a.HAStatus().Maintenance {
+		t.Fatal("a VRRP report ended the pause")
+	}
+	if _, err := a.ResumeHA("admin"); err != nil {
+		t.Fatal(err)
+	}
+	a.SetHAState("backup")
+	a.syncHADHCP()
+	if strings.Contains(dhcp(), "dhcp-range") {
+		t.Fatal("a BACKUP node serves DHCP")
+	}
+	a.SetHAState("master")
+	a.syncHADHCP()
+	if !strings.Contains(dhcp(), "dhcp-range") {
+		t.Fatal("the MASTER does not serve DHCP")
 	}
 }

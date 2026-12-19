@@ -25,7 +25,7 @@
 
   function label(v: string) {
     if (v === 'any') return 'Any'
-    if (v === 'self') return 'This router'
+    if (v === 'self') return 'GateNova'
     if (v === 'wg-net') return 'WireGuard network'
     if (v.endsWith('-net')) return (c.lans.find(l => l.id + '-net' === v)?.name ?? v) + ' network'
     if (v.startsWith('alias:')) return 'Alias: ' + v.slice(6)

@@ -56,12 +56,12 @@
   const zonePosture = $derived.by(() => {
     if (cur?.kind === 'wan') {
       const wanCfg = c.wans.find(w => w.id === tab)
-      return `Default deny inbound · Anti-spoofing & bogon guard active${wanCfg?.allow_private ? '' : ' · Private-source guard active'}`
+      return `Inbound traffic blocked unless a rule or port forward allows it${wanCfg?.allow_private ? '' : ' · Private sources blocked'}`
     }
-    if (lanHere?.role === 'trusted') return `Trusted zone · Outbound allowed${guestNets.length ? ' · Guest networks isolated' : ''}${mgmtHere ? ' · Anti-lockout protected' : ''}`
-    if (lanHere?.role === 'guest') return 'Guest zone · Internet access only · All local networks isolated'
-    if (lanHere?.role === 'iot') return 'IoT zone · Internet access only · Blocked from reaching trusted LANs'
-    return 'Custom zone · Default deny unmatched traffic'
+    if (lanHere?.role === 'trusted') return `Trusted network · All traffic allowed${guestNets.length ? ' except to guest networks' : ''}${mgmtHere ? ' · Anti-lockout' : ''}`
+    if (lanHere?.role === 'guest') return 'Guest network · Internet only'
+    if (lanHere?.role === 'iot') return 'IoT network · Internet only'
+    return 'Custom network · Only what the rules below allow'
   })
   function fmtHits(rc?: RuleCounter) {
     if (!rc || rc.packets === 0) return null
@@ -117,7 +117,7 @@
 
   function epLabel(v: string) {
     if (v === 'any') return 'Any'
-    if (v === 'self') return 'This router'
+    if (v === 'self') return 'GateNova'
     if (v === 'wg-net') return 'WireGuard network'
     if (v.endsWith('-net')) return (c.lans.find(l => l.id + '-net' === v)?.name ?? v) + ' network'
     if (v.startsWith('alias:')) return v.slice(6)
@@ -177,7 +177,7 @@
     <a class="kpi kpi-link" href="#/diagnostics">
       <span class="kk">Active Connections</span>
       <span class="kv">{compact(app.status?.system.conntrack ?? 0)}</span>
-      <span class="ks">{app.status?.firewall.offload ?? c.system.flow_offload ? 'Fast-path acceleration on' : 'Standard forwarding'}</span>
+      <span class="ks">{app.status?.firewall.offload ?? c.system.flow_offload ? 'Flow offload on' : 'Flow offload off'}</span>
     </a>
     <div class="kpi">
       <span class="kk">Blocked Packets</span>
@@ -204,14 +204,14 @@
       <thead><tr><th style="width:84px"></th><th>Action</th><th>Protocol</th><th>Source</th><th>Destination</th><th>Port</th><th>Hits</th><th>Description</th><th></th></tr></thead>
       <tbody>
         {#if cur?.kind === 'lan' && mgmtHere}
-          <tr class="sys"><td><Icon name="lock" size={15} /></td><td><span class="badge green">Pass</span></td><td>TCP</td><td>Any</td><td>This router</td><td class="mono">80, {c.management.https_port}</td>
+          <tr class="sys"><td><Icon name="lock" size={15} /></td><td><span class="badge green">Pass</span></td><td>TCP</td><td>Any</td><td>GateNova</td><td class="mono">80, {c.management.https_port}</td>
             <td class="hits">{#if antiLockoutHits}<span class="mono">{antiLockoutHits.pkts}</span><span class="hsub">{antiLockoutHits.vol}</span>{:else}<span class="muted">0</span>{/if}</td>
             <td class="muted">Anti-lockout: web interface always reachable</td><td></td></tr>
         {/if}
         {#if cur?.kind === 'lan'}
-          <tr class="sys"><td><Icon name="lock" size={15} /></td><td><span class="badge green">Pass</span></td><td>DNS, DHCP, ICMP</td><td>Any</td><td>This router</td><td class="mono">53, 67</td>
+          <tr class="sys"><td><Icon name="lock" size={15} /></td><td><span class="badge green">Pass</span></td><td>DNS, DHCP, ICMP</td><td>Any</td><td>GateNova</td><td class="mono">53, 67</td>
             <td class="hits">{#if essentialHits}<span class="mono">{essentialHits.pkts}</span><span class="hsub">{essentialHits.vol}</span>{:else}<span class="muted">0</span>{/if}</td>
-            <td class="muted">Essential router services (DNS, DHCP, ICMP)</td><td></td></tr>
+            <td class="muted">Essential services (DNS, DHCP, ICMP)</td><td></td></tr>
         {/if}
         {#if cur?.kind === 'wan'}
           {@const wanCfg = c.wans.find(w => w.id === tab)}

@@ -5,7 +5,7 @@
   import Icon from '../components/Icon.svelte'
   import Modal from '../components/Modal.svelte'
 
-  const secretKeys = new Set(['password', 'private_key', 'preshared_key', 'token', 'url', 'path'])
+  const secretKeys = new Set(['password', 'private_key', 'preshared_key', 'shared_secret', 'token', 'url', 'path'])
   let rows = $state<HistoryEntry[]>([])
   let loading = $state(true)
   let view = $state<{ id: number; cfg: Config } | null>(null)

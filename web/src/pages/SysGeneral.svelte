@@ -48,7 +48,7 @@
     </div>
 
     <div class="section-title">DNS servers</div>
-    <p class="hint lead">Upstream DNS servers used by the router and LAN devices using the router for DNS (see DHCP Server).</p>
+    <p class="hint lead">Upstream DNS servers used by GateNova and by LAN devices that use it for DNS (see DHCP Server).</p>
     {#if encrypted}
       <div class="callout"><Icon name="info" /><div>Encrypted DNS is enabled via <b>{encryptedLabel(app.rs!.candidate.dns)}</b>. The setting below applies if encrypted DNS is disabled under <a href="#/services/dns">Services › DNS</a>.</div></div>
     {/if}

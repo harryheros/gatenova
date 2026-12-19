@@ -66,10 +66,59 @@ func TestLastOutputLineAndWelcome(t *testing.T) {
 	if got := lastOutputLine("line one\n  line two  \n\n"); got != "line two" {
 		t.Errorf("lastOutputLine = %q, want %q", got, "line two")
 	}
-	w := stripANSI(strings.Join(installerWelcomeLines("1.0.0"), "\n"))
-	for _, want := range []string{"GateNova 1.0.0", "Select Install", "erofs"} {
+	if b := installerBanner("1.0.0"); !strings.Contains(b, "GateNova 1.0.0") {
+		t.Errorf("installer banner %q does not name the version", b)
+	}
+	var menu []string
+	for _, it := range installerWelcomeItems() {
+		menu = append(menu, it.Label+" "+it.Detail)
+	}
+	w := strings.Join(append(menu, stripANSI(strings.Join(installerWelcomeLines(), "\n"))), "\n")
+	for _, want := range []string{"Install GateNova", "Live Run without installing; nothing is saved"} {
 		if !strings.Contains(w, want) {
-			t.Errorf("installerWelcomeLines missing %q:\n%s", want, w)
+			t.Errorf("the welcome screen is missing %q:\n%s", want, w)
+		}
+	}
+	for _, jargon := range []string{"erofs", "A/B", "in memory"} {
+		if strings.Contains(w, jargon) {
+			t.Errorf("installerWelcomeLines says %q, which means nothing to someone installing", jargon)
+		}
+	}
+}
+
+// An "8 GB" disk as sold (8,000,000,000 bytes) is enough, as the README says.
+func TestEightGBDiskIsATarget(t *testing.T) {
+	devs := []blockDev{{Name: "sda", Type: "disk", Size: 8_000_000_000}, {Name: "sdb", Type: "disk", Size: 7_900_000_000}}
+	got := targets(devs, source{})
+	if len(got) != 1 || got[0].Name != "sda" {
+		t.Errorf("targets = %v", got)
+	}
+}
+
+// Dialog status text stays calm and legible without loud background bands
+// or bold+black (which turns washed-out gray on Linux tty1 VGA consoles).
+func TestDialogTextColoursReadable(t *testing.T) {
+	for name, s := range map[string]string{"muted": dlgMuted("x"), "red": dlgRed("x"), "green": dlgGreen("x"),
+		"progress": strings.Join(progressLinesDialog([]progressStep{{Label: "a", State: stepDone}, {Label: "b", State: stepFailed}, {Label: "c"}}, 0, 0), "\n")} {
+		for _, bad := range []string{bgRed, bgGreen, fgBlueDark + bold, fgBlack + bold} {
+			if strings.Contains(s, bad) {
+				t.Errorf("%s uses an overly loud or broken colour on the gray dialog: %q", name, s)
+			}
+		}
+	}
+}
+
+// Disk sizes are shown in GiB, as Proxmox, VMware and Hyper-V count them:
+// a 12 GiB virtual disk (12,884,901,888 bytes) once showed as "12.9 GB".
+func TestDiskSizeInGiB(t *testing.T) {
+	for b, want := range map[int64]string{
+		12 << 30:        "12.0 GiB",
+		8 << 30:         "8.0 GiB",
+		MinDisk:         "7.5 GiB",
+		128_000_000_000: "119.2 GiB",
+	} {
+		if got := gib(b); got != want {
+			t.Errorf("gib(%d) = %q, want %q", b, got, want)
 		}
 	}
 }

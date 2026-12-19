@@ -48,6 +48,26 @@ func TestHARenders(t *testing.T) {
 			t.Errorf("keepalived.conf missing %q:\n%s", want, conf)
 		}
 	}
+	if strings.Contains(conf, "auth_") {
+		t.Errorf("keepalived.conf must not carry a clear-text VRRP password:\n%s", conf)
+	}
+	// Clients get the virtual IP as gateway and DNS server, so a takeover
+	// does not strand them on the failed node.
+	dm := out.Components["dnsmasq"][0].Content
+	for _, want := range []string{"option:router,192.168.1.254", "option:dns-server,192.168.1.254", "dhcp-range=set:lan,"} {
+		if !strings.Contains(dm, want) {
+			t.Errorf("dnsmasq.conf missing %q:\n%s", want, dm)
+		}
+	}
+	// The standby, and any node that is BACKUP, serves no DHCP.
+	if s := RenderDnsmasq(c, false)[0].Content; strings.Contains(s, "dhcp-range") || strings.Contains(s, "option:router") {
+		t.Errorf("DHCP rendered on a node that must not serve it:\n%s", s)
+	}
+	sb := c.Clone()
+	sb.HA.Role = config.HARoleStandby
+	if DHCPActive(sb) || !DHCPActive(c) {
+		t.Error("only the primary serves DHCP before VRRP reports a state")
+	}
 	nft := out.Components["nft"][0].Content
 	for _, want := range []string{
 		`iifname "eth1" ip saddr 192.168.1.2 ip protocol 112 accept comment "HA VRRP"`,

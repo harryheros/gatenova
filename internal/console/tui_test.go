@@ -152,6 +152,42 @@ func TestHorizontalButtons(t *testing.T) {
 	}
 }
 
+func TestWideConsoleAndRecessedDialog(t *testing.T) {
+	t.Setenv("GATENOVA_SSH", "1")
+	st := &agent.Status{
+		System:   agent.SystemInfo{Hostname: "gatenova", Version: "1.2.0", UptimeSec: 2*86400 + 14*3600, CPUPct: 18, MemUsed: 1360 << 20, MemTotal: 4096 << 20, Conntrack: 1834},
+		WANs:     []agent.WANStatus{{Name: "Fiber", IfName: "enp1s0", State: "up", IPv4: "203.0.113.45", LatencyMs: 4.4, RxBps: 82e6, TxBps: 11e6}},
+		LANs:     []agent.LANStatus{{Name: "LAN", IfName: "br-lan", DHCP: true, Address: "192.168.1.1/24", RxBps: 11e6, TxBps: 82e6}},
+		Devices:  agent.DevCount{Online: 12, Total: 14},
+		Firewall: agent.FirewallInfo{Rules: 14},
+		QoS:      agent.QoSInfo{Enabled: true},
+		IPv6:     agent.IPv6Info{Enabled: true},
+		DNS:      agent.DNSInfo{Encrypted: &agent.EncryptedInfo{State: "ok"}},
+		Health:   agent.HealthSummary{Level: agent.HealthOK},
+	}
+	w := frameWidth(116)
+	hdr := formatStatusLines(st, "1.2.0", false, w-2)
+	rendered := stripANSI(frameSized(30, 116, "v1.2.0 · Console", hdr))
+	for _, want := range []string{"╭", "Network Interfaces", "System Information", "1.8k", "https://192.168.1.1"} {
+		if !strings.Contains(rendered, want) {
+			t.Errorf("wide console missing %q:\n%s", want, rendered)
+		}
+	}
+	// Recessed dialog panel has dark-gray top/left bevel and white bottom/right bevel.
+	well := recessedBox([]string{" [●] 1  Install"}, 40)
+	if len(well) != 3 || !strings.Contains(well[0], fgDarkGray) || !strings.Contains(well[2], fgWhite) {
+		t.Errorf("recessedBox missing 3D bevel: %#v", well)
+	}
+	// Outer gray dialog slab should not use harsh fgBlack outer corners.
+	dlg := dialogFrameSized(25, 80, "GateNova 1.2.0 Installer | 1 / 5  Welcome", "Welcome", well, "↑↓ Move", true)
+	if strings.Contains(dlg, bgGray+fgBlack+"┐") || strings.Contains(dlg, bgGray+fgBlack+"┘") {
+		t.Errorf("outer dialog frame should not draw harsh black corners")
+	}
+	if !strings.Contains(stripANSI(dlg), "1 / 5  Welcome") {
+		t.Errorf("dialog top bar missing step indicator")
+	}
+}
+
 func TestDHCPRangeAndParseBound(t *testing.T) {
 	p := netip.MustParsePrefix("192.168.1.1/24")
 	s, e := dhcpRange(p)

@@ -12,7 +12,7 @@ function stored(): ThemePref {
     const v = localStorage.getItem(KEY)
     if (v === 'light' || v === 'dark' || v === 'system') return v
   } catch { /* storage blocked */ }
-  return 'system'
+  return 'light'
 }
 
 const LAYOUT_KEY = 'gatenova.layout'

@@ -78,7 +78,7 @@
     finally { certBusy = false }
   }
   async function resetCert() {
-    if (!(await ask('Reset TLS certificate', 'Remove the custom certificate and switch back to the router self-signed certificate?', 'Reset'))) return
+    if (!(await ask('Reset TLS certificate', 'Remove the custom certificate and switch back to the self-signed certificate?', 'Reset'))) return
     try { cert = await api<CertInfo>('DELETE', '/auth/tls'); toast('ok', 'Reverted to self-signed certificate.') }
     catch (err) { toast('err', (err as Error).message) }
   }
@@ -163,7 +163,7 @@
 </script>
 
 <div class="page">
-  <div class="page-head"><div><h1>Administration</h1><p>Manage accounts, sign-in security, and access to the router.</p></div></div>
+  <div class="page-head"><div><h1>Administration</h1><p>Accounts, sign-in security, and admin access.</p></div></div>
   <div class="cols">
     <div class="lcol">
     <div class="card card-pad stack">
@@ -335,7 +335,7 @@
     <div class="stack">
       <p class="muted sm">Each code signs you in once if you lose your phone. They are shown only once; store them somewhere safe.</p>
       <div class="codes mono">{#each recovery as c}<span>{c}</span>{/each}</div>
-      <div class="callout"><Icon name="info" /><div>Locked out completely? The router's console (screen and keyboard) can reset sign-in.</div></div>
+      <div class="callout"><Icon name="info" /><div>Locked out completely? The console (screen and keyboard) can reset sign-in.</div></div>
     </div>
     {#snippet footer()}
       <button class="btn" onclick={() => navigator.clipboard?.writeText(recovery!.join('\n')).then(() => toast('ok', 'Copied'))}><Icon name="copy" size={16} />Copy</button>

@@ -210,7 +210,7 @@ func TestNftKernelAccepts(t *testing.T) {
 	for _, variant := range []struct {
 		offload bool
 		load    func(*testing.T) *config.Config
-	}{{true, loadFull}, {false, loadFull}, {true, wgFull}, {true, extrasFull}} {
+	}{{true, loadFull}, {false, loadFull}, {true, wgFull}, {true, extrasFull}, {true, allFeatures}, {false, allFeatures}} {
 		offload := variant.offload
 		c := variant.load(t)
 		c.System.FlowOffload = offload
@@ -426,4 +426,25 @@ func TestDNSFilterRendersProxyWithPlainUpstream(t *testing.T) {
 			t.Errorf("dnsproxy config missing %q:\n%s", want, proxy)
 		}
 	}
+}
+
+// allFeatures turns on everything that adds to the ruleset: WireGuard with
+// a gateway policy route, threat feeds with allowlists, a quarantined
+// device, and High Availability.
+func allFeatures(t *testing.T) *config.Config {
+	t.Helper()
+	c := wgFull(t)
+	c.Firewall.ThreatFeeds = config.ThreatFeeds{Enabled: true, Malware: true, Scanners: true,
+		AllowedIPs: []string{"203.0.113.7", "198.51.100.0/24", "2001:db8::/32"}}
+	c.Firewall.Quarantined = []string{"aa:bb:cc:dd:ee:ff"}
+	c.HA = config.HA{Enabled: true, Role: config.HARolePrimary, SyncInterface: "lan", PeerAddress: "192.168.1.2",
+		SharedSecret: "0123456789abcdef0123", Preempt: true,
+		VirtualIPs: []config.HAVirtualIP{{Interface: "lan", Address: "192.168.1.254/24"}}}
+	c.PolicyRoutes = append(c.PolicyRoutes, config.PolicyRoute{ID: "via-wg", Name: "Via WireGuard", Enabled: true,
+		Source: "192.168.1.50", Destination: "any", Protocol: "any", WAN: config.WGID, Fallback: "drop"})
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	return c
 }

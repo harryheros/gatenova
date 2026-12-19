@@ -59,6 +59,9 @@
       c.firewall.rules = c.firewall.rules.filter(r => r.interface !== id)
       c.port_forwards.forEach(p => { if (p.wan === id) p.wan = 'any' })
       c.policy_routes = (c.policy_routes ?? []).filter(r => r.wan !== id)
+      c.ddns = (c.ddns ?? []).filter(d => d.wan !== id)
+      if (c.upnp && c.upnp.wan === id) c.upnp.wan = c.wans[0]?.id ?? ''
+      if (c.ha?.virtual_ips) c.ha.virtual_ips = c.ha.virtual_ips.filter(v => v.interface !== id)
     })
   }
   async function toggle(i: number, v: boolean) { await saveCandidate(c => { c.wans[i].enabled = v }) }
@@ -83,7 +86,7 @@
         <div class="wtop">
           <span class="ic"><Icon name="globe" size={22} /></span>
           <div class="grow"><div class="nm">{w.name}</div><div class="muted small">{typeLabel[w.type]} · {w.type === 'pppoe' ? `ppp-${w.id} over ${w.device}${w.pppoe?.vlan ? '.' + w.pppoe.vlan : ''}` : w.device}</div></div>
-          <Toggle checked={w.enabled} disabled={readOnly()} onchange={(v) => toggle(i, v)} />
+          <Toggle checked={w.enabled} ariaLabel={`${w.name} enabled`} disabled={readOnly()} onchange={(v) => toggle(i, v)} />
         </div>
         <dl>
           <dt>Status</dt><dd>
@@ -151,7 +154,7 @@
           <div class="field"><label for="mac">MAC address override</label><input id="mac" class="input mono" bind:value={edit.w.mac} placeholder="Use hardware MAC" class:invalid={p('mac')} /><span class="err">{p('mac')}</span></div>
         </div>
         <label class="check adv"><input type="checkbox" checked={!edit.w.allow_private} onchange={(e) => (edit!.w.allow_private = !e.currentTarget.checked)} />
-          <span><b>Block private networks</b><span class="hint">New connections from private (10/8, 172.16/12, 192.168/16), shared (100.64/10), and link-local addresses are dropped, except from this link's own subnet (a modem in front of the router). Turn off only if a larger private network beyond the modem must reach your port forwards.</span></span></label>
+          <span><b>Block private networks</b><span class="hint">New connections from private (10/8, 172.16/12, 192.168/16), shared (100.64/10), and link-local addresses are dropped, except from this link's own subnet (a modem in front of GateNova). Turn off only if a larger private network beyond the modem must reach your port forwards.</span></span></label>
       </details>
     </div>
     {#snippet footer()}

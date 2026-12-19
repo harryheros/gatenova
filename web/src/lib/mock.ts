@@ -30,7 +30,7 @@ const initial: Config = {
     ], dns: [] },
     ipv6: { enabled: true, subnet_id: 0 },
   }, {
-    id: 'guest', name: 'Guest Wi-Fi', role: 'guest', devices: [], vlan: 30, parent: 'enp3s0', address: '192.168.30.1/24',
+    id: 'guest', name: 'Visitors', role: 'guest', devices: [], vlan: 30, parent: 'enp3s0', address: '192.168.30.1/24',
     dhcp: { enabled: true, start: '192.168.30.20', end: '192.168.30.250', lease_hours: 4, static_leases: [], dns: [] },
     ipv6: { enabled: true, subnet_id: 3 },
   }],
@@ -97,6 +97,7 @@ let eventId = 0
 let fwLogClearedAt = 0
 let fwStatsReset = false
 let mockHAMaster = true
+let mockHAPaused = false
 const started = Date.now() - (2 * 86400 + 14 * 3600 + 32 * 60) * 1000
 
 function addEvent(level: EventItem['level'], text: string, ago = 0) {
@@ -161,7 +162,7 @@ const needsConfirm = (c: Change[]) => c.some(x => ['wan', 'lan', 'rule', 'alias'
 function state(): RouterState {
   const changes = diff(running, candidate)
   return {
-    running: clone(running), candidate: clone(candidate), changes, needs_confirm: needsConfirm(changes), version: '1.0.0',
+    running: clone(running), candidate: clone(candidate), changes, needs_confirm: needsConfirm(changes), version: '1.2.0',
     confirm_seconds: confirmWindow(running, candidate),
     confirm: confirm ? { deadline: new Date(confirm.deadline).toISOString(), seconds: confirm.seconds, changes: confirm.changes } : undefined,
   }
@@ -236,7 +237,7 @@ function status(): Status {
   const ips: Record<string, string> = { wan1: '203.0.113.45', wan2: '100.64.12.34', wan3: '192.0.2.10' }
   const balance = running.multiwan.mode === 'balance'
   return {
-    system: { hostname: running.system.hostname, version: '1.0.0', uptime_sec: Math.floor((Date.now() - started) / 1000), cpu_pct: Math.round(30 + Math.random() * 60) / 10, cpus: 4, mem_total: 8 * 1024 ** 3, mem_used: 612 * 1024 ** 2, load1: 0.12, temp_c: 41 + Math.random() * 2, conntrack: 1834 + Math.floor(Math.random() * 40), conntrack_max: 262144, kernel: '6.12.48-amd64', dry_run: true },
+    system: { hostname: running.system.hostname, version: '1.2.0', uptime_sec: Math.floor((Date.now() - started) / 1000), cpu_pct: Math.round(30 + Math.random() * 60) / 10, cpus: 4, mem_total: 8 * 1024 ** 3, mem_used: 612 * 1024 ** 2, load1: 0.12, temp_c: 41 + Math.random() * 2, conntrack: 1834 + Math.floor(Math.random() * 40), conntrack_max: 262144, kernel: '6.12.48-amd64', dry_run: true },
     wans: running.wans.map(w => {
       const down = false
       return {
@@ -259,7 +260,7 @@ function status(): Status {
     dns: mockDNS(),
     devices: { online: devices.filter(d => d.online).length, total: devices.length },
     confirm: state().confirm, pending_changes: diff(running, candidate).length, multiwan_mode: running.multiwan.mode,
-    update_available: running.update.offline ? undefined : '1.1.0',
+    update_available: undefined,
     health: { level: 'healthy', checks: [{ id: 'internet', level: 'healthy', title: 'Internet connected', detail: `All ${running.wans.filter(w => w.enabled).length} lines up`, page: '/routing/gateways' }] },
   }
 }
@@ -342,7 +343,7 @@ export async function mockFetch(method: string, path: string, body: any): Promis
       if (!(body?.cert ?? '').includes('BEGIN CERTIFICATE') || !(body?.key ?? '').includes('BEGIN')) {
         return json(400, { error: 'Certificate and private key must be valid PEM.' })
       }
-      tlsCert = { ...tlsCert, custom: true, subject: 'router.example.com', issuer: 'Enterprise CA', sans: ['router.example.com'], not_after: new Date(Date.now() + 365 * 86400e3).toISOString() }
+      tlsCert = { ...tlsCert, custom: true, subject: 'gatenova.example.com', issuer: 'Enterprise CA', sans: ['gatenova.example.com'], not_after: new Date(Date.now() + 365 * 86400e3).toISOString() }
     }
     if (method === 'DELETE') {
       tlsCert = { ...tlsCert, custom: false, subject: 'GateNova gatenova', issuer: 'GateNova gatenova', sans: ['gatenova', 'gatenova.lan', 'localhost', '192.168.1.1'], not_after: new Date(Date.now() + 3650 * 86400e3).toISOString() }
@@ -469,7 +470,7 @@ export async function mockFetch(method: string, path: string, body: any): Promis
     case 'PUT /v1/candidate': {
       const c = body as Config
       const errs = []
-      for (const [i, l] of c.lans.entries()) if (!/^\d+\.\d+\.\d+\.\d+\/\d+$/.test(l.address)) errs.push({ path: `lans[${i}].address`, message: 'Enter the router LAN address with prefix, e.g. 192.168.1.1/24' })
+      for (const [i, l] of c.lans.entries()) if (!/^\d+\.\d+\.\d+\.\d+\/\d+$/.test(l.address)) errs.push({ path: `lans[${i}].address`, message: 'Enter the LAN address with prefix, e.g. 192.168.1.1/24' })
       for (const [i, l] of c.lans.entries()) {
         if (l.vlan !== undefined && l.vlan !== 0 && (l.vlan < 1 || l.vlan > 4094)) errs.push({ path: `lans[${i}].vlan`, message: 'VLAN ID must be between 1 and 4094' })
         if (l.vlan && !l.parent) errs.push({ path: `lans[${i}].parent`, message: 'Choose the port that carries this VLAN' })
@@ -543,7 +544,7 @@ export async function mockFetch(method: string, path: string, body: any): Promis
     }
     case 'GET /v1/upnp': return json(200, running.upnp.enabled ? [{ protocol: 'UDP', external_port: 3074, target: '192.168.1.118:3074', description: 'Xbox', expires: 0 }] : [])
     case 'GET /v1/ddns': return json(200, running.ddns.map(d => ({ id: d.id, ip: d.wan === 'wan1' ? '203.0.113.45' : '', updated: d.wan === 'wan1' ? Math.floor(Date.now() / 1000) - 3600 : 0, checked: Math.floor(Date.now() / 1000) - 30,
-      error: d.wan === 'wan2' ? 'The WAN address 100.64.12.34 is shared by your ISP (carrier-grade NAT), so the internet cannot reach this router at any name. Ask your ISP for a public IPv4 address.' : '' })))
+      error: d.wan === 'wan2' ? 'The WAN address 100.64.12.34 is shared by your ISP (carrier-grade NAT), so the internet cannot reach GateNova by any name. Ask your ISP for a public IPv4 address.' : '' })))
     case 'POST /v1/wireguard/keys': return json(200, { private_key: fakeKey(), public_key: fakeKey(), preshared_key: fakeKey() })
     case 'GET /v1/exposure': {
       const forwards = running.port_forwards.filter(f => f.enabled).map(f => ({ name: f.name, wan: f.wan === 'any' ? 'All WANs' : running.wans.find(w => w.id === f.wan)?.name ?? f.wan, protocol: f.protocol.toUpperCase(), port: f.external_port, target: f.internal_ip + (f.internal_port ? ':' + f.internal_port : ''), source: f.source }))
@@ -553,7 +554,7 @@ export async function mockFetch(method: string, path: string, body: any): Promis
         { proto: 'TCP', port: 53, addr: '0.0.0.0', service: 'DNS', from_wan: false }, { proto: 'UDP', port: 53, addr: '0.0.0.0', service: 'DNS', from_wan: false },
         { proto: 'UDP', port: 67, addr: '0.0.0.0', service: 'DHCP server', from_wan: false }, { proto: 'TCP', port: 443, addr: '::', service: 'Web UI', from_wan: false },
         { proto: 'TCP', port: 80, addr: '::', service: 'Web UI (redirect)', from_wan: false } ],
-        summary: n === 0 ? 'Nothing behind this router is reachable from the internet.' : n === 1 ? '1 item is reachable from the internet.' : `${n} items are reachable from the internet.` })
+        summary: n === 0 ? 'Nothing behind GateNova is reachable from the internet.' : n === 1 ? '1 item is reachable from the internet.' : `${n} items are reachable from the internet.` })
     }
     case 'POST /v1/diag/ping': {
       const h = body?.host || '1.1.1.1', n = body?.count || 4
@@ -638,7 +639,7 @@ export async function mockFetch(method: string, path: string, body: any): Promis
       if (port === 23) {
         return json(200, { verdict: 'block', matched_by: 'Block outbound Telnet', rule_id: 'r-block-telnet', detail: 'Matched user rule #1 on lan.', evaluated: 1 })
       }
-      return json(200, { verdict: 'pass', matched_by: 'Trusted zone policy', detail: 'Trusted networks permit all remaining unmatched traffic.', evaluated: 1 })
+      return json(200, { verdict: 'pass', matched_by: 'Trusted network policy', detail: 'Trusted networks allow all traffic no rule matched.', evaluated: 1 })
     }
     case 'GET /v1/firewall/feeds':
     case 'POST /v1/firewall/feeds/refresh': {
@@ -650,27 +651,35 @@ export async function mockFetch(method: string, path: string, body: any): Promis
     }
     case 'GET /v1/ha/status':
     case 'POST /v1/ha/sync':
-    case 'POST /v1/ha/failover': {
+    case 'POST /v1/ha/failover':
+    case 'POST /v1/ha/resume': {
       const ha = running.ha
       if (!ha?.enabled) return json(200, { enabled: false, role: 'primary', vrrp_state: 'disabled', virtual_router_id: 51, priority: 120, peer_address: '', peer_reachable: false, in_sync: false, virtual_ips: [] })
       if (method === 'POST' && p === '/v1/ha/failover') {
-        mockHAMaster = !mockHAMaster
-        addEvent('warn', `Manual HA failover triggered (local state is now ${mockHAMaster ? 'MASTER' : 'BACKUP'})`)
+        if (mockHAPaused || !mockHAMaster) return json(409, { error: 'this node is not MASTER, so there is nothing to hand over' })
+        mockHAPaused = true
+        addEvent('warn', 'High Availability: virtual IPs handed to the peer node; this node is paused')
+      } else if (method === 'POST' && p === '/v1/ha/resume') {
+        if (!mockHAPaused) return json(409, { error: 'this node is not paused' })
+        mockHAPaused = false
+        mockHAMaster = ha.preempt && ha.role === 'primary'
+        addEvent('info', 'High Availability: VRRP resumed on this node')
       } else if (method === 'POST' && p === '/v1/ha/sync') {
-        addEvent('success', 'HA configuration synchronized to standby node')
+        addEvent('success', 'High Availability settings sent to the standby node')
       }
+      const state = mockHAPaused ? 'maintenance' : mockHAMaster ? 'master' : 'backup'
       return json(200, {
-        enabled: true, role: ha.role, vrrp_state: mockHAMaster ? 'master' : 'backup',
+        enabled: true, role: ha.role, vrrp_state: state, maintenance: mockHAPaused,
         virtual_router_id: ha.virtual_router_id, priority: ha.priority, peer_address: ha.peer_address,
         peer_reachable: true, peer_hostname: `${running.system.hostname}-${ha.role === 'primary' ? 'standby' : 'primary'}`,
-        peer_role: ha.role === 'primary' ? 'standby' : 'primary', peer_state: mockHAMaster ? 'backup' : 'master',
+        peer_role: ha.role === 'primary' ? 'standby' : 'primary', peer_state: state === 'master' ? 'backup' : 'master',
         in_sync: true, local_hash: 'a1b2c3d4e5f60718', peer_hash: 'a1b2c3d4e5f60718',
         last_sync: new Date().toISOString(), last_heartbeat: new Date().toISOString(),
         virtual_ips: ha.virtual_ips,
       })
     }
-    case 'GET /v1/system/update': return json(200, { current: '1.0.0', available: running.update.offline ? '' : '1.1.0', output: '', supported: true, offline: running.update.offline, source: running.update.url, staged: staged ?? undefined })
-    case 'POST /v1/system/update': return json(200, { output: 'Installed 1.1.0.' })
+    case 'GET /v1/system/update': return json(200, { current: '1.2.0', available: running.update.offline ? '' : '1.2.1', output: '', supported: true, offline: running.update.offline, source: running.update.url, staged: staged ?? undefined })
+    case 'POST /v1/system/update': return json(200, { output: 'Installed 1.2.1.' })
     case 'POST /v1/system/update/upload': {
       const m = /^gatenova-(\d[\w.+~-]*)\.update$/.exec(body?.name ?? '')
       if (!m) return json(422, { error: 'this is not a GateNova update file (gatenova-<version>.update)' })

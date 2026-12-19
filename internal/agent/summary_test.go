@@ -143,3 +143,16 @@ func TestFailedUnitsEventsAndReset(t *testing.T) {
 		t.Fatalf("expected error event for core unit, got %+v", all[1])
 	}
 }
+
+// Memory and disk space are binary sizes and say so (MiB, GiB).
+func TestSizesInBinaryUnits(t *testing.T) {
+	for b, want := range map[uint64]string{
+		512 << 20:  "512 MiB",
+		1536 << 20: "1.5 GiB",
+		12 << 30:   "12 GiB",
+	} {
+		if got := mib(b); got != want {
+			t.Errorf("mib(%d) = %q, want %q", b, got, want)
+		}
+	}
+}
