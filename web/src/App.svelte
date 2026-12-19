@@ -26,6 +26,7 @@
   import Diagnostics from './pages/Diagnostics.svelte'
   import SysGeneral from './pages/SysGeneral.svelte'
   import SysAdmin from './pages/SysAdmin.svelte'
+  import HighAvailability from './pages/HighAvailability.svelte'
   import History from './pages/History.svelte'
   import Backup from './pages/Backup.svelte'
   import Update from './pages/Update.svelte'
@@ -46,7 +47,7 @@
     '/services/ddns': Ddns, '/services/upnp': Upnp, '/system/notify': Notify,
     '/status/devices': Devices, '/status/log': FirewallLog, '/status/events': Events,
     '/diagnostics': Diagnostics,
-    '/system/general': SysGeneral, '/system/admin': SysAdmin, '/system/history': History, '/system/backup': Backup, '/system/update': Update,
+    '/system/general': SysGeneral, '/system/admin': SysAdmin, '/system/ha': HighAvailability, '/system/history': History, '/system/backup': Backup, '/system/update': Update,
   }
   const Page = $derived(routes[app.route] ?? Dashboard)
 

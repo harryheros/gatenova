@@ -12,6 +12,8 @@ systemctl mask systemd-networkd-wait-online.service
 # The packaged UPnP daemon would build its own "filter" table with a
 # dropping forward chain; GateNova runs miniupnpd as gatenova-upnp.service.
 systemctl mask miniupnpd.service
+# GateNova manages keepalived via gatenova-ha.service when HA is enabled.
+systemctl mask keepalived.service 2>/dev/null || true
 # Debian maintenance timers that cannot run on a read-only image without
 # dpkg package metadata or LVM ext4 snapshots.
 systemctl mask dpkg-db-backup.timer dpkg-db-backup.service \

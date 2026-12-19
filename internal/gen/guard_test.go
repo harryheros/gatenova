@@ -61,4 +61,46 @@ func TestWANGuard(t *testing.T) {
 	if out := RenderNft(c, &NftState{}); strings.Contains(out, "ip saddr @private4") {
 		t.Error("private sources still dropped on a line that allows them")
 	}
+
+	// Default-drop logging can be turned off while keeping counters and drops intact.
+	off := false
+	c.Firewall.LogDefaultDrop = &off
+	silent := RenderNft(c, &NftState{})
+	if strings.Contains(silent, `log prefix "gn:default-drop`) || strings.Contains(silent, `log prefix "gn:wan-`) {
+		t.Error("built-in drop log lines still rendered when log_default_drop is false")
+	}
+	if !strings.Contains(silent, `counter drop comment "default-drop:wan1"`) {
+		t.Error("per-interface default-drop counter missing when log_default_drop is false")
+	}
+}
+
+func TestThreatFeedsRender(t *testing.T) {
+	c := config.Default([]string{"eth0", "eth1"})
+	c.Firewall.ThreatFeeds = config.ThreatFeeds{
+		Enabled:    true,
+		Malware:    true,
+		Scanners:   true,
+		AllowedIPs: []string{"198.51.100.10", "2001:db8::/48"},
+	}
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatalf("threat feeds config should validate: %v", err)
+	}
+	out := RenderNft(c, &NftState{})
+	for _, want := range []string{
+		"set threat_v4 {",
+		"set threat_v6 {",
+		"set threat_allow_v4 {",
+		"198.51.100.10",
+		"set threat_allow_v6 {",
+		"2001:db8::/48",
+		`ip saddr @threat_v4 ip saddr != @threat_allow_v4 counter drop comment "threat-feed:in"`,
+		`ip6 saddr @threat_v6 ip6 saddr != @threat_allow_v6 counter drop comment "threat-feed:in"`,
+		`iifname @lan_ifs ip daddr @threat_v4 ip daddr != @threat_allow_v4 counter drop comment "threat-feed:out"`,
+		`iifname @lan_ifs ip6 daddr @threat_v6 ip6 daddr != @threat_allow_v6 counter drop comment "threat-feed:out"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("ruleset missing %q", want)
+		}
+	}
 }

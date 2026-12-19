@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"gatenova/internal/config"
+	"gatenova/internal/gen"
 )
 
 // Serve exposes the agent on a Unix socket readable by the API's group.
@@ -180,6 +181,20 @@ func (a *Agent) Handler() http.Handler {
 		rows, total, err := a.States(1000)
 		respond(w, err, map[string]any{"rows": rows, "total": total})
 	})
+	m.HandleFunc("POST /v1/diag/states/kill", func(w http.ResponseWriter, r *http.Request) {
+		var q KillStateRequest
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q) != nil {
+			writeErr(w, 400, errors.New("bad request"))
+			return
+		}
+		n, err := a.KillState(q)
+		if err == nil {
+			if who := r.Header.Get("X-GateNova-User"); who != "" {
+				a.events.Add(LevelInfo, "Dropped %d active connection(s) for %s by %s", n, sanitize(q.Src), who)
+			}
+		}
+		respond(w, err, map[string]any{"ok": true, "deleted": n})
+	})
 	m.HandleFunc("GET /v1/diag/neighbors", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, a.Neighbors()) })
 	m.HandleFunc("GET /v1/diag/routes", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]string{"output": a.Routes()})
@@ -252,9 +267,39 @@ func (a *Agent) Handler() http.Handler {
 		}
 		respond(w, err, map[string]bool{"ok": true})
 	})
+	m.HandleFunc("POST /v1/firewall/test", func(w http.ResponseWriter, r *http.Request) {
+		var q gen.MatchRequest
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q) != nil {
+			writeErr(w, 400, errors.New("bad request"))
+			return
+		}
+		a.mu.Lock()
+		cfg := a.running
+		a.mu.Unlock()
+		res, err := gen.TestRuleMatch(cfg, q)
+		respond(w, err, res)
+	})
+	m.HandleFunc("GET /v1/firewall/feeds", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, a.ThreatFeedStatus())
+	})
+	m.HandleFunc("POST /v1/firewall/feeds/refresh", func(w http.ResponseWriter, r *http.Request) {
+		info, err := a.RefreshThreatFeeds()
+		respond(w, err, info)
+	})
 	m.HandleFunc("POST /v1/dns/filter/refresh", func(w http.ResponseWriter, r *http.Request) {
 		info, err := a.RefreshBlocklists()
 		respond(w, err, info)
+	})
+	m.HandleFunc("GET /v1/ha/status", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, a.HAStatus())
+	})
+	m.HandleFunc("POST /v1/ha/sync", func(w http.ResponseWriter, r *http.Request) {
+		st, err := a.PushHASync()
+		respond(w, err, st)
+	})
+	m.HandleFunc("POST /v1/ha/failover", func(w http.ResponseWriter, r *http.Request) {
+		st, err := a.TriggerHAFailover(sanitize(r.Header.Get("X-GateNova-User")))
+		respond(w, err, st)
 	})
 
 	// System
@@ -439,6 +484,15 @@ func (a *Agent) Handler() http.Handler {
 			a.notify.event(cfg, "new_device", "New device", fmt.Sprintf("%s joined the network as %s.", sanitize(name), q.IP), time.Now())
 			go a.flushNotify()
 		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
+	m.HandleFunc("POST /v1/hook/ha-state", func(w http.ResponseWriter, r *http.Request) {
+		var q struct{ State string }
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q) != nil {
+			writeErr(w, 400, errors.New("bad request"))
+			return
+		}
+		a.SetHAState(q.State)
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
 	return m

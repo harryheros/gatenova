@@ -1,7 +1,7 @@
 <script lang="ts">
   import { bps, bytes } from '../lib/format'
   import { app, ask, readOnly, saveCandidate, toast } from '../lib/store.svelte'
-  import { get } from '../lib/api'
+  import { get, post } from '../lib/api'
   import type { Device, FieldError } from '../lib/types'
   import Icon from '../components/Icon.svelte'
   import Modal from '../components/Modal.svelte'
@@ -35,6 +35,27 @@
       .sort((a, b) => order === 'usage' ? (b.today?.rx ?? 0) + (b.today?.tx ?? 0) - (a.today?.rx ?? 0) - (a.today?.tx ?? 0) : rank[b.state] - rank[a.state] || safeIpNum(a.ip) - safeIpNum(b.ip))
   )
   const onlineCount = $derived(devices.filter(d => d.online).length)
+  const quarantinedSet = $derived(new Set((app.rs?.candidate.firewall.quarantined ?? []).map(m => m.toLowerCase())))
+  const isQuarantined = (d: Device) => quarantinedSet.has(d.mac.toLowerCase())
+
+  async function toggleQuarantine(d: Device) {
+    if (readOnly()) return
+    const mac = d.mac.toLowerCase()
+    const currently = isQuarantined(d)
+    const label = d.hostname || d.ip || d.mac
+    if (!currently) {
+      if (!(await ask('Quarantine device', `Block ${label} (${mac}) from reaching the internet and other networks? Active connections will be terminated once applied.`, 'Quarantine', true))) return
+    }
+    const fe = await saveCandidate(c => {
+      const list = (c.firewall.quarantined ?? []).filter(x => x.toLowerCase() !== mac)
+      if (!currently) list.push(mac)
+      c.firewall.quarantined = list
+    }, currently ? `Released ${label} from quarantine. Apply changes to restore access.` : `Quarantined ${label}. Apply changes to enforce immediately.`)
+    if (fe.length) { toast('err', fe[0].message); return }
+    if (!currently && d.ip) {
+      try { await post('/v1/diag/states/kill', { src: d.ip }) } catch { /* ignore */ }
+    }
+  }
   const rank: Record<Device['state'], number> = { active: 2, idle: 1, offline: 0 }
   // What each state means, shown on hover.
   const stateHelp: Record<Device['state'], string> = {
@@ -90,7 +111,7 @@
       <button class="mrow" class:gone={!d.online} disabled={readOnly()} onclick={() => open(d)}>
         <span class="dic"><Icon name={kind(d)} size={18} /></span>
         <span class="mtxt">
-          <span class="dn">{d.hostname || 'Unknown device'}</span>
+          <span class="dn">{d.hostname || 'Unknown device'}{#if isQuarantined(d)} <span class="badge red">Quarantined</span>{/if}</span>
           <span class="ms"><span class="dot {d.state}" title={stateHelp[d.state]}></span><span class="mono">{addr(d)}</span>{#if d.static}<span class="fx"><Icon name="pin" size={11} />Fixed</span>{/if}</span>
         </span>
         <span class="mu">{#if d.rx_bps > 0}<span class="live">↓ {bps(d.rx_bps)}</span>{/if}<span class="muted">{bytes(d.today.rx + d.today.tx)} today</span></span>
@@ -111,7 +132,7 @@
               <div class="dev">
                 <span class="dic"><Icon name={kind(d)} size={18} /></span>
                 <div>
-                  <div class="dn">{d.hostname || 'Unknown device'}</div>
+                  <div class="dn">{d.hostname || 'Unknown device'}{#if isQuarantined(d)} <span class="badge red">Quarantined</span>{/if}</div>
                   <div class="ds"><span class="dot {d.state}" title={stateHelp[d.state]}></span><span title={stateHelp[d.state]}>{stateName(d)}</span>{#if d.static}<span class="fx" title="Always gets this address"><Icon name="pin" size={11} />Fixed</span>{/if}</div>
                 </div>
               </div>
@@ -123,6 +144,7 @@
             <td class="nowrap use" title={`Last 30 days: ↓ ${bytes(d.month.rx)} · ↑ ${bytes(d.month.tx)}`}>↓ {bytes(d.today.rx)}<br /><span class="muted">↑ {bytes(d.today.tx)}</span></td>
             <td class="actions">
               {#if !readOnly()}
+                <button class="btn sm" class:q-btn={!isQuarantined(d)} title={isQuarantined(d) ? 'Restore network access' : 'Quarantine device'} onclick={() => toggleQuarantine(d)}>{isQuarantined(d) ? 'Restore' : 'Quarantine'}</button>
                 <button class="btn sm" title="Edit device" onclick={() => open(d)}><Icon name="edit" size={14} />Edit</button>
                 {#if d.static}<button class="btn ghost icon" title="Release fixed IP" onclick={() => unpin(d)}><Icon name="x" size={15} /></button>{/if}
               {/if}
@@ -149,7 +171,10 @@
         <span class="hint">Assigns a static DHCP lease for port forwards and firewall rules.</span></div>
       <div class="usage"><span class="muted">Internet usage</span><span>Today ↓ {bytes(edit.d.today.rx)} · ↑ {bytes(edit.d.today.tx)}</span><span>30 days ↓ {bytes(edit.d.month.rx)} · ↑ {bytes(edit.d.month.tx)}</span></div>
       <div class="muted mono">{edit.d.mac}</div>
-      {#if edit.d.static}<button class="btn ghost sm rel" onclick={async () => { if (await unpin(edit!.d)) edit = null }}><Icon name="x" size={14} />Release fixed IP</button>{/if}
+      <div class="row gap">
+        <button type="button" class="btn sm" class:q-btn={!isQuarantined(edit.d)} onclick={async () => { await toggleQuarantine(edit!.d); edit = null }}>{isQuarantined(edit.d) ? 'Restore access' : 'Quarantine device'}</button>
+        {#if edit.d.static}<button type="button" class="btn ghost sm rel" onclick={async () => { if (await unpin(edit!.d)) edit = null }}><Icon name="x" size={14} />Release fixed IP</button>{/if}
+      </div>
     </div>
     {#snippet footer()}<button class="btn" onclick={() => (edit = null)}>Cancel</button><button class="btn primary" onclick={save}>Save</button>{/snippet}
   </Modal>
@@ -192,6 +217,9 @@
   .mrow.gone .dic { background: var(--card-2); color: var(--dim); }
   .mrow.gone .dn { color: var(--muted); }
   .rel { align-self: flex-start; }
+  .q-btn { color: var(--red-text); }
+  .q-btn:hover:not(:disabled) { background: var(--red-soft); border-color: var(--red); color: var(--red-text); }
+  .gap { gap: 10px; flex-wrap: wrap; }
   .page-head .actions { flex-wrap: wrap; }
   @media (max-width: 900px) { .search { flex: 1 1 200px; } .search .input { width: 100%; } .actions { width: 100%; } .mac { display: none; } }
   @media (max-width: 640px), (max-height: 520px) and (max-width: 1000px) {

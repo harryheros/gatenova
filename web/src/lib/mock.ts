@@ -44,6 +44,9 @@ const initial: Config = {
       { id: 'r-block-telnet', interface: 'lan', enabled: true, action: 'block', family: 'any', protocol: 'tcp', source: 'any', destination: 'any', dest_port: '23', log: true, description: 'Block outbound Telnet' },
       { id: 'r-wan-ping', interface: 'wan1', enabled: false, action: 'pass', family: 'ipv4', protocol: 'icmp', source: 'any', destination: 'self', dest_port: '', log: false, description: 'Allow ping from internet' },
     ],
+    log_default_drop: true,
+    quarantined: [],
+    threat_feeds: { enabled: false, malware: true, scanners: false, custom_lists: [], allowed_ips: [] },
   },
   port_forwards: [
     { id: 'pf-nas', name: 'NAS HTTPS', enabled: true, wan: 'any', protocol: 'tcp', external_port: '8443', internal_ip: '192.168.1.10', internal_port: '443', source: 'any', reflection: true },
@@ -63,6 +66,7 @@ const initial: Config = {
     events: { wan_down: true, login_failures: true, new_device: false, config_change: false }, min_outage_minutes: 5 },
   syslog: { enabled: false, server: '', port: 514, protocol: 'udp' },
   update: { offline: false, url: '' },
+  ha: { enabled: false, role: 'primary', virtual_router_id: 51, priority: 120, preempt: false, sync_interface: 'lan', peer_address: '', sync_port: 9443, shared_secret: '', virtual_ips: [] },
 }
 
 let running = clone(initial)
@@ -92,6 +96,7 @@ let events: EventItem[] = []
 let eventId = 0
 let fwLogClearedAt = 0
 let fwStatsReset = false
+let mockHAMaster = true
 const started = Date.now() - (2 * 86400 + 14 * 3600 + 32 * 60) * 1000
 
 function addEvent(level: EventItem['level'], text: string, ago = 0) {
@@ -127,6 +132,11 @@ function diff(a: Config, b: Config): Change[] {
   const ai = a.firewall.rules.map(r => r.id).join(), bi = b.firewall.rules.map(r => r.id).join()
   if (ai !== bi && [...a.firewall.rules.map(r => r.id)].sort().join() === [...b.firewall.rules.map(r => r.id)].sort().join())
     out.push({ section: 'rule', text: 'Reordered firewall rules' })
+  if ((a.firewall.log_default_drop ?? true) !== (b.firewall.log_default_drop ?? true))
+    out.push({ section: 'firewall_log', text: (b.firewall.log_default_drop ?? true) ? 'Enabled default drop logging' : 'Disabled default drop logging' })
+  const qa = new Set(a.firewall.quarantined ?? []), qb = new Set(b.firewall.quarantined ?? [])
+  for (const m of qb) if (!qa.has(m)) out.push({ section: 'firewall_quarantine', text: `Quarantined device ${m}` })
+  for (const m of qa) if (!qb.has(m)) out.push({ section: 'firewall_quarantine', text: `Released quarantined device ${m}` })
   byId(a.port_forwards, b.port_forwards, p => p.id, p => p.name, 'port forward', 'forward', out)
   if (!eq(a.management, b.management)) out.push({ section: 'management', text: 'Management settings' })
   if (!eq({ ...a.wireguard, peers: [] }, { ...b.wireguard, peers: [] })) out.push({ section: 'vpn', text: 'WireGuard settings' })
@@ -557,38 +567,108 @@ export async function mockFetch(method: string, path: string, body: any): Promis
     case 'GET /v1/diag/states': return json(200, { total: 1834, rows: devices.filter(d => d.online).flatMap((d, i) => [
       { proto: 'tcp', state: 'ESTABLISHED', src: d.ip, dst: ['142.250.72.14', '17.253.144.10', '151.101.1.69', '104.16.132.229'][i % 4], sport: String(50000 + i * 37), dport: '443', nat: 'via 203.0.113.45', ttl: 431000 },
       { proto: 'udp', state: '', src: d.ip, dst: '192.168.1.1', sport: String(40000 + i * 11), dport: '53', ttl: 28 } ]) })
+    case 'POST /v1/diag/states/kill': return json(200, { ok: true, deleted: 1 })
     case 'GET /v1/diag/neighbors': return json(200, devices.map(d => ({ ip: d.ip, mac: d.mac, dev: 'br-lan', state: d.online ? 'REACHABLE' : 'STALE' })))
     case 'GET /v1/diag/routes': return json(200, { output: '# IPv4 routes (all tables)\ndefault via 203.0.113.1 dev enp1s0 table 101 proto dhcp src 203.0.113.45 metric 1024\ndefault dev ppp-wan2 table 102 scope link\ndefault via 192.0.2.1 dev enp5s0 table 103 proto static onlink\n192.168.1.0/24 dev br-lan proto kernel scope link src 192.168.1.1\n203.0.113.0/24 dev enp1s0 proto kernel scope link src 203.0.113.45\n\n# IPv4 policy rules\n0:\tfrom all lookup local\n50:\tfrom all lookup main suppress_prefixlength 0\n101:\tfrom all fwmark 0x1/0xff lookup 101\n102:\tfrom all fwmark 0x2/0xff lookup 102\n103:\tfrom all fwmark 0x3/0xff lookup 103\n32766:\tfrom all lookup main\n40000:\tfrom all lookup 101\n' })
     case 'GET /v1/firewall/log': {
-      const sample = Array.from({ length: 12 }, (_, i) => ({
-        time: new Date(Date.now() - i * 137e3).toISOString(),
-        rule: i % 3 === 0 ? 'r-block-telnet' : 'default-drop',
-        in: i % 3 === 0 ? 'br-lan' : 'enp1s0',
-        out: i % 3 === 0 ? 'enp1s0' : '',
-        src: i % 3 === 0 ? `192.168.1.${100 + (i * 7) % 40}` : `185.199.${110 + (i % 4)}.${12 + i * 9}`,
-        dst: i % 3 === 0 ? `198.51.100.${20 + i}` : '203.0.113.45',
-        proto: i % 4 === 0 ? 'UDP' : 'TCP',
-        sport: String(40000 + i * 13),
-        dport: i % 3 === 0 ? '23' : [445, 22, 3389, 8080][i % 4].toString(),
-      })).filter(r => !fwLogClearedAt || new Date(r.time).getTime() >= fwLogClearedAt)
+      const demoRules = ['default-drop', 'wan-spoofed', 'r-block-telnet', 'default-drop', 'wan-private', 'guest-isolated']
+      const sample = Array.from({ length: 12 }, (_, i) => {
+        const rule = demoRules[i % demoRules.length]
+        const isLan = rule === 'r-block-telnet' || rule === 'guest-isolated'
+        return {
+          time: new Date(Date.now() - i * 137e3).toISOString(),
+          rule,
+          action: 'block' as const,
+          in: isLan ? 'br-lan' : 'enp1s0',
+          out: isLan ? (rule === 'guest-isolated' ? 'vl-guest' : 'enp1s0') : '',
+          src: isLan ? `192.168.1.${100 + (i * 7) % 40}` : (rule === 'wan-spoofed' ? '192.168.1.55' : `185.199.${110 + (i % 4)}.${12 + i * 9}`),
+          dst: isLan ? (rule === 'guest-isolated' ? '10.30.0.14' : `198.51.100.${20 + i}`) : '203.0.113.45',
+          proto: i % 4 === 0 ? 'UDP' : 'TCP',
+          sport: String(40000 + i * 13),
+          dport: rule === 'r-block-telnet' ? '23' : [445, 22, 3389, 8080][i % 4].toString(),
+        }
+      }).filter(r => !fwLogClearedAt || new Date(r.time).getTime() >= fwLogClearedAt)
       return json(200, sample)
     }
     case 'POST /v1/firewall/log/clear': fwLogClearedAt = Date.now(); return json(200, { ok: true })
     case 'GET /v1/firewall/stats': {
       const rules: Record<string, { packets: number; bytes: number }> = {}
       const forwards: Record<string, { packets: number; bytes: number }> = {}
+      const system: Record<string, { packets: number; bytes: number }> = {}
       if (!fwStatsReset) {
+        system['anti-lockout'] = { packets: 2840, bytes: 3_420_000 }
+        system['essential'] = { packets: 19420, bytes: 1_980_000 }
+        system['wan-guard-core'] = { packets: 312, bytes: 22480 }
+        running.wans.filter(w => w.enabled).forEach((w, i) => {
+          if (!w.allow_private) system['wan-private:' + w.id] = { packets: Math.floor(170 / (i + 1)), bytes: Math.floor(13120 / (i + 1)) }
+          system['default-drop:' + w.id] = { packets: Math.floor(1420 / (i + 1)), bytes: Math.floor(108400 / (i + 1)) }
+        })
+        running.lans.forEach((l, i) => {
+          if (l.role === 'trusted' || l.role === 'guest' || l.role === 'iot') {
+            system['policy:' + l.id] = { packets: Math.floor(48200 / (i + 1)), bytes: Math.floor(64_200_000 / (i + 1)) }
+          }
+          if (l.role === 'trusted') system['guest-iso:' + l.id] = { packets: 14, bytes: 840 }
+          else system['default-drop:' + l.id] = { packets: 28 * (i + 1), bytes: 1960 * (i + 1) }
+        })
+        if (running.wireguard.enabled) {
+          system['policy:wg'] = { packets: 6420, bytes: 8_140_000 }
+          system['guest-iso:wg'] = { packets: 2, bytes: 120 }
+        }
         running.firewall.rules.forEach((r, i) => { if (r.enabled) rules[r.id] = { packets: (i + 1) * 42, bytes: (i + 1) * 18400 } })
         running.port_forwards.forEach((pf, i) => { if (pf.enabled) forwards[pf.id] = { packets: (i + 1) * 310, bytes: (i + 1) * 392000 } })
       }
       return json(200, {
         rules,
         forwards,
+        system,
         wan_guard: fwStatsReset ? { packets: 0, bytes: 0 } : { packets: 482, bytes: 35600 },
         default_drop: fwStatsReset ? { packets: 0, bytes: 0 } : { packets: 1420, bytes: 108400 },
       })
     }
     case 'POST /v1/firewall/stats/reset': fwStatsReset = true; addEvent('info', 'Firewall rule counters reset'); return json(200, { ok: true })
+    case 'POST /v1/firewall/test': {
+      const ifc = String(body?.interface ?? 'lan')
+      const port = Number(body?.dest_port ?? 0)
+      if (ifc.startsWith('wan') && port === 8443) {
+        return json(200, { verdict: 'pass', matched_by: 'Port forward: NAS HTTPS', rule_id: 'pf-nas', detail: 'Matched port forward "NAS HTTPS" redirecting to 192.168.1.10:443.', evaluated: 0 })
+      }
+      if (ifc.startsWith('wan')) {
+        return json(200, { verdict: 'block', matched_by: 'Default deny', detail: 'No rule matched; unmatched traffic is blocked by default.', evaluated: 0 })
+      }
+      if (port === 23) {
+        return json(200, { verdict: 'block', matched_by: 'Block outbound Telnet', rule_id: 'r-block-telnet', detail: 'Matched user rule #1 on lan.', evaluated: 1 })
+      }
+      return json(200, { verdict: 'pass', matched_by: 'Trusted zone policy', detail: 'Trusted networks permit all remaining unmatched traffic.', evaluated: 1 })
+    }
+    case 'GET /v1/firewall/feeds':
+    case 'POST /v1/firewall/feeds/refresh': {
+      const tf = running.firewall.threat_feeds
+      if (!tf?.enabled) return json(200, { enabled: false, ipv4: 0, ipv6: 0, blocked: 0 })
+      const ipv4 = (tf.malware ? 1380 : 0) + (tf.scanners ? 14820 : 0) + tf.custom_lists.length * 650
+      const ipv6 = ((tf.malware ? 1 : 0) + (tf.scanners ? 1 : 0) + tf.custom_lists.length) * 42
+      return json(200, { enabled: true, ipv4, ipv6, blocked: 86, updated: new Date().toISOString() })
+    }
+    case 'GET /v1/ha/status':
+    case 'POST /v1/ha/sync':
+    case 'POST /v1/ha/failover': {
+      const ha = running.ha
+      if (!ha?.enabled) return json(200, { enabled: false, role: 'primary', vrrp_state: 'disabled', virtual_router_id: 51, priority: 120, peer_address: '', peer_reachable: false, in_sync: false, virtual_ips: [] })
+      if (method === 'POST' && p === '/v1/ha/failover') {
+        mockHAMaster = !mockHAMaster
+        addEvent('warn', `Manual HA failover triggered (local state is now ${mockHAMaster ? 'MASTER' : 'BACKUP'})`)
+      } else if (method === 'POST' && p === '/v1/ha/sync') {
+        addEvent('success', 'HA configuration synchronized to standby node')
+      }
+      return json(200, {
+        enabled: true, role: ha.role, vrrp_state: mockHAMaster ? 'master' : 'backup',
+        virtual_router_id: ha.virtual_router_id, priority: ha.priority, peer_address: ha.peer_address,
+        peer_reachable: true, peer_hostname: `${running.system.hostname}-${ha.role === 'primary' ? 'standby' : 'primary'}`,
+        peer_role: ha.role === 'primary' ? 'standby' : 'primary', peer_state: mockHAMaster ? 'backup' : 'master',
+        in_sync: true, local_hash: 'a1b2c3d4e5f60718', peer_hash: 'a1b2c3d4e5f60718',
+        last_sync: new Date().toISOString(), last_heartbeat: new Date().toISOString(),
+        virtual_ips: ha.virtual_ips,
+      })
+    }
     case 'GET /v1/system/update': return json(200, { current: '1.0.0', available: running.update.offline ? '' : '1.1.0', output: '', supported: true, offline: running.update.offline, source: running.update.url, staged: staged ?? undefined })
     case 'POST /v1/system/update': return json(200, { output: 'Installed 1.1.0.' })
     case 'POST /v1/system/update/upload': {

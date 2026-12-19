@@ -266,7 +266,6 @@ func (s *Stats) System(cfg *config.Config, version string) SystemInfo {
 	return si
 }
 
-var reCounter = regexp.MustCompile(`counter packets (\d+) bytes \d+ comment "default-drop"`)
 var reRuleCounter = regexp.MustCompile(`counter packets (\d+) bytes (\d+).*comment "([^"]+)"`)
 
 // RuleCounter holds matched packet and byte counts for one firewall rule or
@@ -276,11 +275,12 @@ type RuleCounter struct {
 	Bytes   uint64 `json:"bytes"`
 }
 
-// FirewallStats reports live nftables hit counters per rule, per port forward,
-// and for the built-in WAN guard and default-drop policies.
+// FirewallStats reports live hit counters per rule, per port forward,
+// per built-in system policy, and for WAN guard and default-drop totals.
 type FirewallStats struct {
 	Rules       map[string]RuleCounter `json:"rules"`
 	Forwards    map[string]RuleCounter `json:"forwards"`
+	System      map[string]RuleCounter `json:"system"`
 	WanGuard    RuleCounter            `json:"wan_guard"`
 	DefaultDrop RuleCounter            `json:"default_drop"`
 }
@@ -289,6 +289,13 @@ func parseFirewallStats(out string) FirewallStats {
 	st := FirewallStats{
 		Rules:    map[string]RuleCounter{},
 		Forwards: map[string]RuleCounter{},
+		System:   map[string]RuleCounter{},
+	}
+	add := func(m map[string]RuleCounter, k string, pkts, b uint64) {
+		cur := m[k]
+		cur.Packets += pkts
+		cur.Bytes += b
+		m[k] = cur
 	}
 	for _, line := range strings.Split(out, "\n") {
 		m := reRuleCounter.FindStringSubmatch(line)
@@ -300,24 +307,51 @@ func parseFirewallStats(out string) FirewallStats {
 		comment := m[3]
 		switch {
 		case strings.HasPrefix(comment, "rule:"):
-			id := strings.TrimPrefix(comment, "rule:")
-			cur := st.Rules[id]
-			cur.Packets += pkts
-			cur.Bytes += b
-			st.Rules[id] = cur
+			add(st.Rules, strings.TrimPrefix(comment, "rule:"), pkts, b)
 		case strings.HasPrefix(comment, "forward:"):
-			id := strings.TrimPrefix(comment, "forward:")
-			cur := st.Forwards[id]
-			cur.Packets += pkts
-			cur.Bytes += b
-			st.Forwards[id] = cur
+			add(st.Forwards, strings.TrimPrefix(comment, "forward:"), pkts, b)
 		case comment == "default-drop":
 			st.DefaultDrop.Packets += pkts
 			st.DefaultDrop.Bytes += b
+		case strings.HasPrefix(comment, "default-drop:"):
+			id := strings.TrimPrefix(comment, "default-drop:")
+			add(st.System, "default-drop:"+id, pkts, b)
+			st.DefaultDrop.Packets += pkts
+			st.DefaultDrop.Bytes += b
+		case comment == "management only from allowed LANs":
+			add(st.System, "mgmt-blocked", pkts, b)
+			st.DefaultDrop.Packets += pkts
+			st.DefaultDrop.Bytes += b
+		case comment == "quarantined":
+			add(st.System, "quarantined", pkts, b)
+			st.DefaultDrop.Packets += pkts
+			st.DefaultDrop.Bytes += b
+		case comment == "threat-feed:in" || comment == "threat-feed:out":
+			add(st.System, "threat-feed", pkts, b)
+			st.DefaultDrop.Packets += pkts
+			st.DefaultDrop.Bytes += b
+		case comment == "anti-lockout":
+			add(st.System, "anti-lockout", pkts, b)
+		case strings.HasPrefix(comment, "essential:"):
+			add(st.System, "essential", pkts, b)
+		case strings.HasPrefix(comment, "policy:guest-isolated:"):
+			id := strings.TrimPrefix(comment, "policy:guest-isolated:")
+			add(st.System, "guest-iso:"+id, pkts, b)
+			st.DefaultDrop.Packets += pkts
+			st.DefaultDrop.Bytes += b
+		case strings.HasPrefix(comment, "policy:trusted:"):
+			add(st.System, "policy:"+strings.TrimPrefix(comment, "policy:trusted:"), pkts, b)
+		case strings.HasPrefix(comment, "policy:internet-only:"):
+			add(st.System, "policy:"+strings.TrimPrefix(comment, "policy:internet-only:"), pkts, b)
 		case strings.HasPrefix(comment, "spoofed:") ||
 			comment == "reserved source address" ||
-			comment == "IP options" ||
-			strings.HasPrefix(comment, "private source on "):
+			comment == "IP options":
+			add(st.System, "wan-guard-core", pkts, b)
+			st.WanGuard.Packets += pkts
+			st.WanGuard.Bytes += b
+		case strings.HasPrefix(comment, "private source on "):
+			id := strings.TrimPrefix(comment, "private source on ")
+			add(st.System, "wan-private:"+id, pkts, b)
 			st.WanGuard.Packets += pkts
 			st.WanGuard.Bytes += b
 		}
@@ -325,14 +359,36 @@ func parseFirewallStats(out string) FirewallStats {
 	return st
 }
 
-// FirewallStats reads live per-rule and built-in guard counters from nftables.
+// FirewallStats reads live per-rule and built-in guard counters.
 func (s *Stats) FirewallStats(sys System, cfg *config.Config) FirewallStats {
 	if sys.DryRun() {
 		st := FirewallStats{
-			Rules:       map[string]RuleCounter{},
-			Forwards:    map[string]RuleCounter{},
+			Rules:    map[string]RuleCounter{},
+			Forwards: map[string]RuleCounter{},
+			System: map[string]RuleCounter{
+				"anti-lockout":   {Packets: 2840, Bytes: 3_420_000},
+				"essential":      {Packets: 19420, Bytes: 1_980_000},
+				"wan-guard-core": {Packets: 312, Bytes: 22480},
+				"threat-feed":    {Packets: 86, Bytes: 6020},
+			},
 			WanGuard:    RuleCounter{Packets: 428, Bytes: 31240},
 			DefaultDrop: RuleCounter{Packets: 1180 + s.blocked, Bytes: (1180 + s.blocked) * 74},
+		}
+		for i, wn := range cfg.EnabledWANs() {
+			if !wn.AllowPrivate {
+				st.System["wan-private:"+wn.ID] = RuleCounter{Packets: uint64(116 / (i + 1)), Bytes: uint64(8760 / (i + 1))}
+			}
+			st.System["default-drop:"+wn.ID] = RuleCounter{Packets: uint64((1180 + s.blocked) / uint64(i+1)), Bytes: uint64(((1180 + s.blocked) * 74) / uint64(i+1))}
+		}
+		for i, l := range cfg.LANs {
+			if l.Role == config.RoleTrusted || l.Role == config.RoleGuest || l.Role == config.RoleIoT {
+				st.System["policy:"+l.ID] = RuleCounter{Packets: uint64(48200 / (i + 1)), Bytes: uint64(64_200_000 / (i + 1))}
+			}
+			if l.Role == config.RoleTrusted {
+				st.System["guest-iso:"+l.ID] = RuleCounter{Packets: 14, Bytes: 840}
+			} else {
+				st.System["default-drop:"+l.ID] = RuleCounter{Packets: uint64(24 * (i + 1)), Bytes: uint64(1680 * (i + 1))}
+			}
 		}
 		for i, r := range cfg.Firewall.Rules {
 			if !r.Enabled {
@@ -352,12 +408,12 @@ func (s *Stats) FirewallStats(sys System, cfg *config.Config) FirewallStats {
 	}
 	out, err := sys.Run("nft", "list", "table", "inet", "gatenova")
 	if err != nil {
-		return FirewallStats{Rules: map[string]RuleCounter{}, Forwards: map[string]RuleCounter{}}
+		return FirewallStats{Rules: map[string]RuleCounter{}, Forwards: map[string]RuleCounter{}, System: map[string]RuleCounter{}}
 	}
 	return parseFirewallStats(out)
 }
 
-// ResetFirewallStats zeroes all nftables rule counters in place without
+// ResetFirewallStats zeroes all rule counters in place without
 // disrupting active connections.
 func (s *Stats) ResetFirewallStats(sys System) error {
 	if sys.DryRun() {
@@ -370,7 +426,7 @@ func (s *Stats) ResetFirewallStats(sys System) error {
 	return err
 }
 
-// Blocked returns packets dropped by the default policy since boot.
+// Blocked returns packets dropped by built-in policies and WAN guard since boot.
 func (s *Stats) Blocked(sys System) uint64 {
 	if sys.DryRun() {
 		s.mu.Lock()
@@ -379,18 +435,12 @@ func (s *Stats) Blocked(sys System) uint64 {
 		s.mu.Unlock()
 		return v
 	}
-	var total uint64
-	for _, ch := range []string{"input", "forward"} {
-		out, err := sys.Run("nft", "list", "chain", "inet", "gatenova", ch)
-		if err != nil {
-			continue
-		}
-		if m := reCounter.FindStringSubmatch(out); m != nil {
-			n, _ := strconv.ParseUint(m[1], 10, 64)
-			total += n
-		}
+	out, err := sys.Run("nft", "list", "table", "inet", "gatenova")
+	if err != nil {
+		return 0
 	}
-	return total
+	st := parseFirewallStats(out)
+	return st.DefaultDrop.Packets + st.WanGuard.Packets
 }
 
 func readUint(p string) uint64 {

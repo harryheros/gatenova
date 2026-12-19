@@ -191,8 +191,12 @@ func (c *Config) validateExtras(v *validator) {
 				v.checkPort(c, p+".dest_port", pr.DestPort)
 			}
 		}
-		if c.FindWAN(pr.WAN) == nil {
-			v.add(p+".wan", "WAN does not exist")
+		if pr.WAN == WGID {
+			if !c.WireGuard.Enabled {
+				v.add(p+".wan", "WireGuard is off")
+			}
+		} else if c.FindWAN(pr.WAN) == nil {
+			v.add(p+".wan", "Target gateway does not exist")
 		}
 		switch pr.Fallback {
 		case PolicyFallbackDefault, PolicyFallbackDrop:

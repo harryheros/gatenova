@@ -1,0 +1,3 @@
+#!/bin/sh
+# keepalived notify hook: master|backup|fault
+exec /usr/bin/novad hook ha "$1" >/dev/null 2>&1

@@ -54,6 +54,7 @@ type healthInputs struct {
 	Mem            [2]uint64 // available, total
 	Storage        *storageInfo
 	TempC, TempMax float64 // hottest sensor and its critical point (0 = unknown)
+	HA             *HAStatus
 }
 
 type storageInfo struct {
@@ -231,6 +232,26 @@ func summarize(in healthInputs) HealthSummary {
 		}
 	}
 
+	if ha := in.HA; ha != nil && ha.Enabled {
+		switch {
+		case ha.VRRPState == "fault":
+			add(HealthCheck{ID: "ha", Level: HealthCritical, Title: "High Availability fault", Page: "/system/ha",
+				Detail: "VRRP entered fault state on this node"})
+		case ha.PeerReachable && ha.VRRPState == "master" && ha.PeerState == "master":
+			add(HealthCheck{ID: "ha", Level: HealthCritical, Title: "HA split-brain detected", Page: "/system/ha",
+				Detail: "Both nodes report MASTER state; check the sync link"})
+		case !ha.PeerReachable:
+			detail := "No heartbeat from " + ha.PeerAddress
+			if ha.LastError != "" {
+				detail = ha.LastError
+			}
+			add(HealthCheck{ID: "ha", Level: HealthWarning, Title: "HA peer unreachable", Page: "/system/ha", Detail: detail})
+		case !ha.InSync:
+			add(HealthCheck{ID: "ha", Level: HealthWarning, Title: "HA configuration out of sync", Page: "/system/ha",
+				Detail: "Standby node configuration differs from primary"})
+		}
+	}
+
 	sum := HealthSummary{Level: HealthOK, Checks: checks}
 	for _, c := range checks {
 		if healthRank[c.Level] > healthRank[sum.Level] {
@@ -365,7 +386,8 @@ func (a *Agent) healthSummary(cfg *config.Config, wans []WANStatus, si SystemInf
 	a.mu.Unlock()
 	in := healthInputs{WANs: wans, Degraded: deg, DNS: a.encryptedInfo(cfg),
 		Conntrack: [2]uint64{si.Conntrack, si.ConntrackMax},
-		Mem:       [2]uint64{si.MemTotal - si.MemUsed, si.MemTotal}}
+		Mem:       [2]uint64{si.MemTotal - si.MemUsed, si.MemTotal},
+		HA:        a.HAStatus()}
 	if !a.sys.DryRun() {
 		in.FailedUnits = a.failed.get(a.sys, a.events)
 		in.Storage = settingsStorage()

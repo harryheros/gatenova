@@ -111,6 +111,8 @@ type Health struct {
 	ruleMu   sync.Mutex     // one reconcileRules at a time
 	lastMap  string
 	lastNets string // what the wan_nets sets hold
+	wgUp     bool
+	wgKnown  bool
 	kick     chan struct{}
 }
 
@@ -159,6 +161,9 @@ func (h *Health) HealthySet() map[string]bool {
 		if st.up && st.plan.Enabled {
 			m[id] = true
 		}
+	}
+	if h.cfg != nil && gen.HasWGPolicyRoutes(h.cfg) && (!h.wgKnown || h.wgUp) {
+		m[config.WGID] = true
 	}
 	return m
 }
@@ -283,7 +288,18 @@ func (h *Health) tick() {
 		}
 	}
 	refresh := changed || h.lastMap == ""
+	wgActive := h.cfg != nil && gen.HasWGPolicyRoutes(h.cfg)
 	h.mu.Unlock()
+	if wgActive {
+		up := h.a.sys.DryRun() || (ifindex(config.WGIfName) > 0 && ifaceIPv4(config.WGIfName) != "")
+		h.mu.Lock()
+		if !h.wgKnown || h.wgUp != up {
+			h.wgKnown = true
+			h.wgUp = up
+			refresh = true
+		}
+		h.mu.Unlock()
+	}
 	if refresh {
 		h.updatePick()
 		h.reconcileRules()
@@ -527,10 +543,17 @@ func (h *Health) reconcileRules() {
 	if best != nil {
 		want[gen.RulePrioLast] = fmt.Sprintf("lookup %d", best.plan.Table)
 	}
+	wgPBR := h.cfg != nil && gen.HasWGPolicyRoutes(h.cfg)
+	if wgPBR {
+		want[gen.WGPolicyRulePrio] = fmt.Sprintf("fwmark 0x%x/0xff lookup %d", gen.WGPolicyMark, gen.WGPolicyTable)
+	}
 	have := h.rules
 	h.mu.Unlock()
 
 	sys := h.a.sys
+	if wgPBR && !sys.DryRun() && ifindex(config.WGIfName) > 0 {
+		_, _ = sys.Run("ip", "-4", "route", "replace", "default", "dev", config.WGIfName, "table", strconv.Itoa(gen.WGPolicyTable))
+	}
 	prios := map[int]bool{}
 	for p := range want {
 		prios[p] = true
@@ -582,7 +605,7 @@ func (h *Health) reconcileRules() {
 // FlushRules removes any rules at GateNova priorities left from a
 // previous run, so reconcile starts from a known state.
 func (h *Health) FlushRules() {
-	for _, p := range []int{gen.RulePrioMain, gen.RulePrioLast} {
+	for _, p := range []int{gen.RulePrioMain, gen.WGPolicyRulePrio, gen.RulePrioLast} {
 		for i := 0; i < 8; i++ {
 			if _, err := h.a.sys.Run("ip", "-4", "rule", "del", "priority", strconv.Itoa(p)); err != nil {
 				break

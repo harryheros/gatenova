@@ -2,12 +2,12 @@
 
 > A modern firewall and network operating system for x86 machines and virtual machines, managed from the browser.
 
-[![Version](https://img.shields.io/badge/version-v1.0.0-blue.svg)](https://github.com/harryheros/gatenova/releases)
+[![Version](https://img.shields.io/badge/version-v1.1.0-blue.svg)](https://github.com/harryheros/gatenova/releases)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](#license)
 [![Platform](https://img.shields.io/badge/platform-x86--64%20UEFI-lightgrey.svg)](#install)
 [![CI](https://github.com/harryheros/gatenova/actions/workflows/ci.yml/badge.svg)](https://github.com/harryheros/gatenova/actions/workflows/ci.yml)
 
-[Install](#install) · [Features](#features) · [How it works](#how-it-works) · [Testing](#testing) · [Build](#build) · [Changelog](./CHANGELOG.md) · [License](#license)
+[Install](#install) · [Features](#features) · [How it works](#how-it-works) · [Testing](#testing) · [Build](#build) · [Roadmap](./docs/ROADMAP.md) · [Changelog](./CHANGELOG.md) · [License](#license)
 
 GateNova turns an x86 machine with two or more network ports, or a virtual machine, into a modern firewall and security gateway for offices and homes. It is a read-only system image built from Debian packages, with two system slots for updates. The whole configuration is one file: every change is validated, shown as a pending change, applied as a whole, and rolled back automatically if it would cut you off from the gateway.
 
@@ -38,15 +38,16 @@ On first boot GateNova creates its settings partition from the free disk space, 
 | WAN | DHCP, PPPoE (also tagged), static; IPv6 prefix delegation |
 | Multi-WAN | Failover or weighted balancing; latency, jitter and loss |
 | Networks | LANs and VLANs with trusted, IoT, guest or custom access |
-| Firewall | Rules, hit counters, aliases, live log, one-click IP block |
+| Firewall | Rules, hit counters, rule tester, threat feeds, quarantine |
 | Port forwarding | Presets, NAT loopback; UPnP and NAT-PMP per network |
 | DHCP and DNS | Fixed IPs, encrypted DNS, DNSSEC, threat/ad filtering |
-| WireGuard | Phones and laptops by QR code, and site-to-site tunnels |
-| Routing | Policy routes (failover/kill switch), static routes, DDNS |
+| WireGuard | Phones by QR code, site-to-site, VPN policy gateway |
+| Routing | Policy routes (WAN/VPN, kill switch), static routes, DDNS |
+| High Availability | Active/Standby VRRP virtual IPs and encrypted config sync |
 | QoS | CAKE traffic shaping for upload and download |
 | Monitoring | Health, live map, usage, audit log, Prometheus `/metrics` |
 | Alerts | Email and webhooks for outages and sign-ins; remote syslog |
-| Diagnostics | Ping, traceroute, DNS, `.pcap` capture, states, neighbors |
+| Diagnostics | Ping, traceroute, `.pcap` capture, kill states, neighbors |
 | Administration | Accounts, 2FA, SSH, custom/ACME TLS certs, API tokens |
 | System | A/B updates, guided ISO installer, encrypted `.gnbackup` |
 
@@ -54,11 +55,11 @@ Encrypted DNS sends your devices' lookups to Cloudflare, Quad9, Google, your own
 
 ## How it works
 
-- **One configuration file.** `config.json` holds the whole router. The firewall (nftables), interfaces (systemd-networkd), DHCP and DNS (dnsmasq), PPPoE (pppd), WireGuard and UPnP (miniupnpd) are generated from it and reloaded only where their output changed.
+- **One configuration file.** `config.json` holds the whole gateway. The stateful firewall engine, network interfaces, DHCP/DNS, PPPoE, WireGuard, UPnP, and High Availability VRRP are generated from it and reloaded only where their output changed.
 - **Changes you cannot lock yourself out with.** Edits stay pending until you apply them. A change that could cut off the web interface is undone after 60 seconds unless you confirm it, and the last 50 versions can be restored.
 - **Separated privileges.** The web interface runs as an unprivileged user and passes an allow-list of requests to the agent, the only process running as root. SSH is off unless you turn it on; it opens the console menu for admin accounts only, from the LANs you choose.
 - **Updates in a spare slot.** The system is a read-only image. An update, downloaded or uploaded as a file, is written to the spare slot and starts at the next reboot; if it fails to boot three times, the previous version starts again. Only updates signed with the GateNova release key are installed. Settings live on their own partition and are kept.
-- **A fast path for established connections.** Connections that pass the firewall move to an nftables flowtable, and still count in the per-device usage.
+- **A fast path for established connections.** Connections that pass the firewall move to kernel fast-path acceleration while still counting in per-device usage.
 
 Processes, the apply sequence, multi-WAN routing, disk layout and security defaults: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -87,8 +88,8 @@ make novad            # build/novad with the UI embedded
 make dev              # dry-run router and UI at http://127.0.0.1:8080
 make demo             # static UI with a simulated router (web/dist-demo)
 sudo test/netns-e2e.sh build/novad
-sudo make image iso VERSION=1.0.0
-make vm-images release-assets VERSION=1.0.0
+sudo make image iso VERSION=1.1.0
+make vm-images release-assets VERSION=1.1.0
 ```
 
 `make image` points updates at this repository's latest release; set `GN_UPDATE_URL` to use another server. [test/qemu/run.py](test/qemu/run.py) explains how to run the QEMU test.

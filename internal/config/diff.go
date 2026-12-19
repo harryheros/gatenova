@@ -42,6 +42,23 @@ func Diff(a, b *Config) []Change {
 	if sameSet(a.Firewall.Rules, b.Firewall.Rules) && !sameOrder(a.Firewall.Rules, b.Firewall.Rules) {
 		add("rule", "Reordered firewall rules")
 	}
+	if a.Firewall.LogsDefaultDrop() != b.Firewall.LogsDefaultDrop() {
+		if b.Firewall.LogsDefaultDrop() {
+			add("firewall_log", "Enabled default drop logging")
+		} else {
+			add("firewall_log", "Disabled default drop logging")
+		}
+	}
+	diffStringSet(a.Firewall.Quarantined, b.Firewall.Quarantined, func(kind, mac string) {
+		if kind == "Added" {
+			add("firewall_quarantine", "Quarantined device %s", mac)
+		} else {
+			add("firewall_quarantine", "Released quarantined device %s", mac)
+		}
+	})
+	if !reflect.DeepEqual(a.Firewall.ThreatFeeds, b.Firewall.ThreatFeeds) {
+		add("firewall_feeds", "Threat IP feed settings")
+	}
 	diffByID(a.PortForwards, b.PortForwards, func(p PortForward) string { return p.ID }, func(p PortForward) string { return p.Name },
 		func(kind, name string) { add("forward", "%s port forward \"%s\"", kind, name) })
 	if !reflect.DeepEqual(a.Management, b.Management) {
@@ -77,6 +94,9 @@ func Diff(a, b *Config) []Change {
 	}
 	if a.Update != b.Update {
 		add("update", "Update settings")
+	}
+	if !reflect.DeepEqual(a.HA, b.HA) {
+		add("ha", "High Availability settings")
 	}
 	diffByID(a.WireGuard.Peers, b.WireGuard.Peers, func(p WGPeer) string { return p.ID }, func(p WGPeer) string { return p.Name },
 		func(kind, name string) { add("peer", "%s VPN peer \"%s\"", kind, name) })
@@ -157,6 +177,24 @@ func sameOrder(a, b []Rule) bool {
 		}
 	}
 	return true
+}
+
+func diffStringSet(a, b []string, emit func(kind, v string)) {
+	am, bm := map[string]bool{}, map[string]bool{}
+	for _, x := range a {
+		am[x] = true
+	}
+	for _, y := range b {
+		bm[y] = true
+		if !am[y] {
+			emit("Added", y)
+		}
+	}
+	for _, x := range a {
+		if !bm[x] {
+			emit("Deleted", x)
+		}
+	}
 }
 
 func sameSetByID[T any](a, b []T, id func(T) string) bool {

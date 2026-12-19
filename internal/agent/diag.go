@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"regexp"
 	"strconv"
@@ -167,6 +168,102 @@ func (a *Agent) States(limit int) ([]ConnState, int, error) {
 	return rows, total, nil
 }
 
+// KillStateRequest identifies either one connection (proto + endpoints/ports)
+// or all connections involving one IP address (src only).
+type KillStateRequest struct {
+	Proto string `json:"proto,omitempty"`
+	Src   string `json:"src"`
+	Dst   string `json:"dst,omitempty"`
+	Sport string `json:"sport,omitempty"`
+	Dport string `json:"dport,omitempty"`
+}
+
+func validPortString(s string) bool {
+	if s == "" {
+		return true
+	}
+	n, err := strconv.Atoi(s)
+	return err == nil && n >= 1 && n <= 65535
+}
+
+// KillState terminates matching connection-tracking entries immediately.
+func (a *Agent) KillState(req KillStateRequest) (int, error) {
+	srcAddr, err := netip.ParseAddr(strings.TrimSpace(req.Src))
+	if err != nil || srcAddr.Zone() != "" {
+		return 0, fmt.Errorf("invalid source address")
+	}
+	proto := strings.ToLower(strings.TrimSpace(req.Proto))
+	switch proto {
+	case "", "tcp", "udp", "icmp", "icmpv6":
+	default:
+		return 0, fmt.Errorf("unsupported protocol")
+	}
+	var dstAddr netip.Addr
+	if d := strings.TrimSpace(req.Dst); d != "" {
+		dstAddr, err = netip.ParseAddr(d)
+		if err != nil || dstAddr.Zone() != "" {
+			return 0, fmt.Errorf("invalid destination address")
+		}
+	}
+	sp, dp := strings.TrimSpace(req.Sport), strings.TrimSpace(req.Dport)
+	if !validPortString(sp) || !validPortString(dp) {
+		return 0, fmt.Errorf("invalid port")
+	}
+	if a.sys.DryRun() {
+		return 1, nil
+	}
+	fam := "ipv4"
+	if srcAddr.Is6() {
+		fam = "ipv6"
+	}
+	// If only an IP is provided (e.g. dropping all active sessions for a
+	// blocked host), clear both original source and destination directions.
+	if proto == "" && !dstAddr.IsValid() && sp == "" && dp == "" {
+		killed := 0
+		for _, flag := range []string{"-s", "-d"} {
+			out, runErr := a.sys.Run("conntrack", "-D", "-f", fam, flag, srcAddr.String())
+			killed += parseConntrackDeleted(out)
+			if runErr != nil && !strings.Contains(strings.ToLower(out), "0 flow entries") && !strings.Contains(strings.ToLower(runErr.Error()), "0 flow entries") {
+				// conntrack returns non-zero when 0 entries match; ignore empty misses.
+				if !strings.Contains(strings.ToLower(out), "no such") {
+					continue
+				}
+			}
+		}
+		return killed, nil
+	}
+	args := []string{"-D", "-f", fam}
+	if proto != "" {
+		args = append(args, "-p", proto)
+	}
+	args = append(args, "-s", srcAddr.String())
+	if dstAddr.IsValid() {
+		args = append(args, "-d", dstAddr.String())
+	}
+	if (proto == "tcp" || proto == "udp") && sp != "" {
+		args = append(args, "--sport", sp)
+	}
+	if (proto == "tcp" || proto == "udp") && dp != "" {
+		args = append(args, "--dport", dp)
+	}
+	out, runErr := a.sys.Run("conntrack", args...)
+	n := parseConntrackDeleted(out)
+	if runErr != nil && n == 0 && !strings.Contains(strings.ToLower(out+runErr.Error()), "0 flow entries") {
+		return 0, nil
+	}
+	return n, nil
+}
+
+var reConntrackDel = regexp.MustCompile(`(\d+)\s+flow\s+entr`)
+
+func parseConntrackDeleted(out string) int {
+	if m := reConntrackDel.FindStringSubmatch(out); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		return n
+	}
+	return 0
+}
+
 // Neighbor is an ARP/NDP entry.
 type Neighbor struct {
 	IP    string `json:"ip"`
@@ -210,20 +307,32 @@ func (a *Agent) Routes() string {
 	return "# IPv4 routes (all tables)\n" + v4 + "\n# IPv6 routes\n" + v6 + "\n# IPv4 policy rules\n" + rules
 }
 
-// LogEntry is one firewall log line (rules with logging enabled).
+// LogEntry is one firewall log line (built-in drops or user rules with logging).
 type LogEntry struct {
-	Time  string `json:"time"`
-	Rule  string `json:"rule"`
-	In    string `json:"in"`
-	Out   string `json:"out"`
-	Src   string `json:"src"`
-	Dst   string `json:"dst"`
-	Proto string `json:"proto"`
-	Sport string `json:"sport"`
-	Dport string `json:"dport"`
+	Time   string `json:"time"`
+	Rule   string `json:"rule"`
+	Action string `json:"action,omitempty"`
+	In     string `json:"in"`
+	Out    string `json:"out"`
+	Src    string `json:"src"`
+	Dst    string `json:"dst"`
+	Proto  string `json:"proto"`
+	Sport  string `json:"sport"`
+	Dport  string `json:"dport"`
 }
 
 var reLog = regexp.MustCompile(`^(\S+) .*\bgn:(\S+) (.*)$`)
+
+func logActionForRule(rule string, byID map[string]string) string {
+	if act, ok := byID[rule]; ok {
+		return act
+	}
+	switch rule {
+	case "default-drop", "wan-spoofed", "wan-reserved", "wan-ip-options", "wan-private", "guest-isolated", "mgmt-blocked", "quarantined", "threat-feed":
+		return "block"
+	}
+	return ""
+}
 
 func (a *Agent) ClearFirewallLog() {
 	a.fwLogMu.Lock()
@@ -235,16 +344,34 @@ func (a *Agent) FirewallLog(limit int) []LogEntry {
 	a.fwLogMu.Lock()
 	since := a.fwLogSince
 	a.fwLogMu.Unlock()
+	a.mu.Lock()
+	ruleActions := make(map[string]string, len(a.running.Firewall.Rules))
+	for _, r := range a.running.Firewall.Rules {
+		ruleActions[r.ID] = string(r.Action)
+	}
+	a.mu.Unlock()
 	out := []LogEntry{}
 	if a.sys.DryRun() {
 		now := time.Now()
+		demoRules := []string{"default-drop", "wan-spoofed", "default-drop", "iot-no-lan", "wan-private", "default-drop", "guest-isolated", "default-drop"}
+		demoPorts := []string{"22", "445", "3389", "445", "8080", "23", "80", "5900"}
 		for i := 0; i < 8; i++ {
 			ts := now.Add(-time.Duration((i+1)*97) * time.Second)
 			if !since.IsZero() && !ts.After(since) {
 				continue
 			}
-			out = append(out, LogEntry{Time: ts.Format(time.RFC3339), Rule: "iot-no-lan", In: "eth5", Out: "br-lan",
-				Src: "10.20.0." + strconv.Itoa(50+i), Dst: "192.168.1.10", Proto: "TCP", Sport: strconv.Itoa(40000 + i*13), Dport: "445"})
+			rule := demoRules[i%len(demoRules)]
+			inIf, outIf := "eth0", ""
+			src, dst := "185.199.110."+strconv.Itoa(12+i*9), "203.0.113.45"
+			if rule == "iot-no-lan" || rule == "guest-isolated" {
+				inIf, outIf = "eth5", "br-lan"
+				src, dst = "10.20.0."+strconv.Itoa(50+i), "192.168.1.10"
+			}
+			out = append(out, LogEntry{
+				Time: ts.Format(time.RFC3339), Rule: rule, Action: logActionForRule(rule, ruleActions),
+				In: inIf, Out: outIf, Src: src, Dst: dst, Proto: "TCP",
+				Sport: strconv.Itoa(40000 + i*13), Dport: demoPorts[i%len(demoPorts)],
+			})
 		}
 		return out
 	}
@@ -264,7 +391,7 @@ func (a *Agent) FirewallLog(limit int) []LogEntry {
 				continue
 			}
 		}
-		e := LogEntry{Time: m[1], Rule: m[2]}
+		e := LogEntry{Time: m[1], Rule: m[2], Action: logActionForRule(m[2], ruleActions)}
 		for _, kv := range strings.Fields(m[3]) {
 			k, v, _ := strings.Cut(kv, "=")
 			switch k {

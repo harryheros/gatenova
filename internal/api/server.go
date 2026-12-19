@@ -202,7 +202,7 @@ func allowed(method, path string) bool {
 	}
 	for _, pre := range []string{"/v1/state", "/v1/candidate", "/v1/discard", "/v1/apply", "/v1/confirm", "/v1/revert", "/v1/reapply",
 		"/v1/history", "/v1/status", "/v1/traffic", "/v1/devices", "/v1/events", "/v1/exposure", "/v1/nics",
-		"/v1/diag/", "/v1/firewall/", "/v1/dns/", "/v1/system/", "/v1/wireguard", "/v1/upnp", "/v1/ddns", "/v1/notify/"} {
+		"/v1/diag/", "/v1/firewall/", "/v1/dns/", "/v1/ha/", "/v1/system/", "/v1/wireguard", "/v1/upnp", "/v1/ddns", "/v1/notify/"} {
 		if strings.HasPrefix(p, pre) {
 			return true
 		}
@@ -251,7 +251,9 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 		acct := accountOf(r)
-		if acct.Role != RoleAdmin && r.Method != http.MethodGet && (!strings.HasPrefix(r.URL.Path, "/api/v1/diag/") || r.URL.Path == "/api/v1/diag/capture") {
+		if acct.Role != RoleAdmin && r.Method != http.MethodGet &&
+			(!strings.HasPrefix(r.URL.Path, "/api/v1/diag/") || r.URL.Path == "/api/v1/diag/capture" || r.URL.Path == "/api/v1/diag/states/kill") &&
+			r.URL.Path != "/api/v1/firewall/test" {
 			writeJSON(w, 403, map[string]string{"error": "Your account can view settings but not change them."})
 			return
 		}
@@ -281,6 +283,8 @@ func (s *Server) Handler() http.Handler {
 				s.recordAudit(r, acct, "firewall_log_cleared", "ok", "")
 			case origPath == "/v1/firewall/stats/reset":
 				s.recordAudit(r, acct, "firewall_counters_reset", "ok", "")
+			case origPath == "/v1/firewall/feeds/refresh":
+				s.recordAudit(r, acct, "threat_feeds_refresh", "ok", "")
 			case origPath == "/v1/system/reset-failed":
 				s.recordAudit(r, acct, "service_reset", "ok", "")
 			case origPath == "/v1/system/reboot":
@@ -289,6 +293,12 @@ func (s *Server) Handler() http.Handler {
 				s.recordAudit(r, acct, "system_update", "ok", origPath)
 			case origPath == "/v1/diag/capture":
 				s.recordAudit(r, acct, "packet_capture", "ok", "")
+			case origPath == "/v1/diag/states/kill":
+				s.recordAudit(r, acct, "state_kill", "ok", "")
+			case origPath == "/v1/ha/sync":
+				s.recordAudit(r, acct, "ha_sync", "ok", "")
+			case origPath == "/v1/ha/failover":
+				s.recordAudit(r, acct, "ha_failover", "ok", "")
 			}
 		}
 	}))
@@ -394,6 +404,7 @@ var secretKeys = map[string]bool{
 	"password":      true,
 	"private_key":   true,
 	"preshared_key": true,
+	"shared_secret": true,
 	"token":         true,
 	"url":           true,
 	"path":          true,

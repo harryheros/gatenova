@@ -29,12 +29,15 @@ const (
 	DNSProxyListen   = "127.0.0.1:5053"
 	DNSProxyStatus   = "/run/gatenova-dns/status.json"
 	// Root trust anchors shipped with dnsmasq for DNSSEC.
-	TrustAnchors = "/usr/share/dnsmasq-base/trust-anchors.conf"
-	TableBase    = 100   // WAN n uses routing table TableBase+n
-	RulePrioMark = 100   // fwmark rules start here
-	RulePrioMain = 50    // main table without default route
-	RulePrioLast = 40000 // fallback to the active WAN's table
-	BalanceMod   = 100   // numgen buckets for weighted balancing
+	TrustAnchors     = "/usr/share/dnsmasq-base/trust-anchors.conf"
+	TableBase        = 100   // WAN n uses routing table TableBase+n
+	RulePrioMark     = 100   // fwmark rules start here
+	WGPolicyMark     = 0x40  // fwmark for policy routes targeting the WireGuard tunnel
+	WGPolicyTable    = 150   // routing table for WireGuard gateway PBR
+	WGPolicyRulePrio = 150   // ip rule priority for WireGuard gateway PBR
+	RulePrioMain     = 50    // main table without default route
+	RulePrioLast     = 40000 // fallback to the active WAN's table
+	BalanceMod       = 100   // numgen buckets for weighted balancing
 )
 
 type File struct {
@@ -94,6 +97,9 @@ func Render(c *config.Config) (*Output, error) {
 	}
 	if f := renderSSH(c); f != nil {
 		out.Components["ssh"] = f
+	}
+	if f := renderHA(c); f != nil {
+		out.Components["ha"] = f
 	}
 	for _, w := range c.EnabledWANs() {
 		if w.Type == config.WANPPPoE {

@@ -44,13 +44,15 @@ type Agent struct {
 	syslog *syslogState
 	usage  *Usage
 
-	dnsProxy   *dnsProxyState
-	blocklists *blocklistState
-	captureMu  sync.Mutex
-	fwLogMu    sync.Mutex
-	fwLogSince time.Time
-	failed     failedUnits
-	upd        *updater
+	dnsProxy    *dnsProxyState
+	blocklists  *blocklistState
+	threatFeeds *threatFeedState
+	ha          *haState
+	captureMu   sync.Mutex
+	fwLogMu     sync.Mutex
+	fwLogSince  time.Time
+	failed      failedUnits
+	upd         *updater
 }
 
 // Degraded explains why the running system may not match the saved settings.
@@ -70,7 +72,7 @@ type pendingConfirm struct {
 }
 
 func New(sys System, version string) *Agent {
-	a := &Agent{sys: sys, store: &store{sys: sys}, Version: version, bootTime: time.Now(), ddns: &ddnsState{last: map[string]DDNSStatus{}}, notify: newNotifier(), syslog: &syslogState{}, usage: newUsage(UsagePath), dnsProxy: &dnsProxyState{}, blocklists: &blocklistState{}, upd: newUpdater()}
+	a := &Agent{sys: sys, store: &store{sys: sys}, Version: version, bootTime: time.Now(), ddns: &ddnsState{last: map[string]DDNSStatus{}}, notify: newNotifier(), syslog: &syslogState{}, usage: newUsage(UsagePath), dnsProxy: &dnsProxyState{}, blocklists: &blocklistState{}, threatFeeds: &threatFeedState{}, ha: newHAState(), upd: newUpdater()}
 	if sys.DryRun() {
 		a.notify.deliver = func(_ config.Notify, _, ch string, m message) error {
 			slog.Info("dry-run notification", "channel", ch, "title", m.Title)
@@ -192,6 +194,7 @@ func (a *Agent) Boot() error {
 		a.degraded = &Degraded{Since: time.Now(), Reason: "The firewall rules failed to load at startup: " + err.Error()}
 		return err
 	}
+	a.loadThreatSetsFromDisk(a.running)
 	a.applied = out
 	return nil
 }
@@ -212,6 +215,8 @@ func (a *Agent) Start() {
 	go a.usageLoop()
 	go a.dnsWatchLoop()
 	go a.blocklistLoop()
+	go a.threatFeedLoop()
+	go a.haLoop()
 	go a.updateLoop()
 	a.events.Add(LevelInfo, "GateNova %s started", a.Version)
 }
@@ -349,6 +354,9 @@ func (a *Agent) ApplyAs(user string) (*ApplyResult, error) {
 		a.recordLocked(changes, "", user)
 		a.events.Add(LevelSuccess, "Applied %d change(s)%s", len(changes), by(user))
 		a.notifyChanges(changes, user)
+		if next.HA.Enabled && next.HA.Role == config.HARolePrimary {
+			go func() { _, _ = a.PushHASync() }()
+		}
 	}
 	res.Duration = time.Since(start).Round(time.Millisecond).String()
 	return res, nil
@@ -415,6 +423,9 @@ func (a *Agent) Confirm() error {
 	a.recordLocked(p.changes, "", p.user)
 	a.events.Add(LevelSuccess, "Changes confirmed%s", by(p.user))
 	a.notifyChanges(p.changes, p.user)
+	if p.next.HA.Enabled && p.next.HA.Role == config.HARolePrimary {
+		go func() { _, _ = a.PushHASync() }()
+	}
 	return nil
 }
 
@@ -544,6 +555,7 @@ func (a *Agent) applyLocked(cfg *config.Config, force bool) ([]string, error) {
 		if _, err := a.sys.Run("nft", "-f", gen.NftPath); err != nil {
 			return nil, fmt.Errorf("firewall load failed: %w", err)
 		}
+		a.loadThreatSetsFromDisk(cfg)
 		markApplied("nft")
 		reloaded = append(reloaded, "firewall")
 	}
@@ -675,6 +687,23 @@ func (a *Agent) applyLocked(cfg *config.Config, force bool) ([]string, error) {
 		reloaded = append(reloaded, "ssh")
 	}
 
+	// 4d. High Availability (VRRP).
+	if changed("ha") {
+		if err := a.syncFiles(old, out, "ha"); err != nil {
+			markApplied("ha")
+			return reloaded, err
+		}
+		markApplied("ha")
+		if len(out.Components["ha"]) > 0 {
+			if _, err := a.sys.Run("systemctl", "restart", haUnit); err != nil {
+				return reloaded, err
+			}
+		} else {
+			_, _ = a.sys.Run("systemctl", "stop", haUnit)
+		}
+		reloaded = append(reloaded, "ha")
+	}
+
 	// 5. Runtime state: routing rules, QoS, hostname, time zone.
 	a.applied = out
 	a.health.Reconfigure(cfg, out)
@@ -695,6 +724,8 @@ func (a *Agent) applyLocked(cfg *config.Config, force bool) ([]string, error) {
 	a.applySyslog(cfg.Syslog, cfg.System.Hostname)
 	a.applyUpdateSource(cfg.Update)
 	a.applyDNSFilter(cfg)
+	a.applyThreatFeeds(cfg)
+	a.applyHA(cfg)
 	return reloaded, nil
 }
 
@@ -714,6 +745,9 @@ func (a *Agent) startServices(out *gen.Output) {
 	if len(out.Components["ssh"]) > 0 {
 		_, _ = a.sys.Run("systemctl", "start", sshUnit)
 	}
+	if len(out.Components["ha"]) > 0 {
+		_, _ = a.sys.Run("systemctl", "start", haUnit)
+	}
 	for _, n := range out.ComponentNames() {
 		if strings.HasPrefix(n, "ppp:") {
 			_, _ = a.sys.Run("systemctl", "start", "gatenova-ppp@"+strings.TrimPrefix(n, "ppp:")+".service")
@@ -727,6 +761,8 @@ func (a *Agent) startServices(out *gen.Output) {
 	a.applySyslog(a.running.Syslog, a.running.System.Hostname)
 	a.applyUpdateSource(a.running.Update)
 	a.applyDNSFilter(a.running)
+	a.applyThreatFeeds(a.running)
+	a.applyHA(a.running)
 }
 
 // writeFile writes one generated file and hands it to its group.

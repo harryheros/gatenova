@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -465,6 +466,13 @@ func (c *Config) Validate() error {
 			v.add(p+".description", "Description is too long")
 		}
 	}
+	for i, mac := range c.Firewall.Quarantined {
+		hw, err := net.ParseMAC(mac)
+		if err != nil || len(hw) != 6 {
+			v.add(fmt.Sprintf("firewall.quarantined[%d]", i), "Enter a valid MAC address, e.g. aa:bb:cc:dd:ee:ff")
+		}
+	}
+	c.validateThreatFeeds(v)
 
 	routerAddrs := map[netip.Addr]bool{}
 	for i := range c.LANs {
@@ -616,6 +624,7 @@ func (c *Config) Validate() error {
 	c.validateExtras(v)
 	c.validateNotify(v)
 	c.validateUpdate(v)
+	c.validateHA(v)
 	if len(v.errs) > 0 {
 		return &ValidationError{Errors: v.errs}
 	}
@@ -746,4 +755,51 @@ func portSpan(s string) int {
 func portRangeHits(s string, port int) bool {
 	lo, hi, ok := ParsePortRange(s)
 	return ok && port >= lo && port <= hi
+}
+
+const (
+	maxThreatFeedLists  = 8
+	maxThreatAllowedIPs = 200
+)
+
+func (c *Config) validateThreatFeeds(v *validator) {
+	tf := &c.Firewall.ThreatFeeds
+	if len(tf.CustomLists) > maxThreatFeedLists {
+		v.add("firewall.threat_feeds.custom_lists", "Enter at most %d custom threat feed URLs", maxThreatFeedLists)
+	}
+	seenURL := map[string]bool{}
+	for i, raw := range tf.CustomLists {
+		p := fmt.Sprintf("firewall.threat_feeds.custom_lists[%d]", i)
+		u, err := url.Parse(raw)
+		host := ""
+		if u != nil {
+			host = strings.ToLower(u.Hostname())
+		}
+		badHost := host == "" || host == "localhost" || strings.HasSuffix(host, ".local")
+		if ip, ipErr := netip.ParseAddr(host); ipErr == nil {
+			if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+				badHost = true
+			}
+		}
+		switch {
+		case err != nil || u.Scheme != "https" || u.User != nil || badHost || strings.ContainsAny(raw, " \t\r\n"):
+			v.add(p, "Enter a valid public https:// threat feed URL")
+		case seenURL[raw]:
+			v.add(p, "Duplicate threat feed URL")
+		}
+		seenURL[raw] = true
+	}
+	if len(tf.AllowedIPs) > maxThreatAllowedIPs {
+		v.add("firewall.threat_feeds.allowed_ips", "Enter at most %d allowlist entries", maxThreatAllowedIPs)
+	}
+	seenIP := map[string]bool{}
+	for i, raw := range tf.AllowedIPs {
+		p := fmt.Sprintf("firewall.threat_feeds.allowed_ips[%d]", i)
+		if !isAddrOrPrefix(raw) {
+			v.add(p, "Enter a valid IP address or CIDR subnet")
+		} else if seenIP[raw] {
+			v.add(p, "Duplicate entry")
+		}
+		seenIP[raw] = true
+	}
 }

@@ -71,7 +71,8 @@ func TestWireGuardRenders(t *testing.T) {
 	for _, want := range []string{
 		`iifname @wan_ifs udp dport 51820 accept comment "WireGuard"`,
 		`"wg0" : jump rules_wg`,
-		"chain rules_wg {\n\t\toifname \"vl-guest\" drop comment \"policy:guest-isolated\"\n\t\taccept comment \"policy:trusted\"\n\t}",
+		`oifname "vl-guest" counter drop comment "policy:guest-isolated:wg"`,
+		`counter accept comment "policy:trusted:wg"`,
 		`10.66.0.0/24`, `172.16.10.0/24`,
 	} {
 		if !strings.Contains(nft, want) {
@@ -101,5 +102,56 @@ func TestWireGuardOffRendersNothing(t *testing.T) {
 	}
 	if nft := out.Components["nft"][0].Content; strings.Contains(nft, "wg0") || strings.Contains(nft, "WireGuard") {
 		t.Error("ruleset mentions WireGuard while it is off")
+	}
+}
+
+func TestWireGuardGatewayPolicyRoute(t *testing.T) {
+	c := wgFull(t)
+	c.WireGuard.Peers[1].Networks = []string{"0.0.0.0/0"}
+	c.PolicyRoutes = []config.PolicyRoute{{
+		ID:          "pr-vpn",
+		Name:        "Route LAN via WireGuard",
+		Enabled:     true,
+		Source:      "lan-net",
+		Destination: "any",
+		Protocol:    "any",
+		WAN:         config.WGID,
+		Fallback:    config.PolicyFallbackDrop,
+	}}
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatalf("valid WireGuard gateway PBR rejected: %v", err)
+	}
+	out, err := Render(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var netdev string
+	for _, f := range out.Components["networkd"] {
+		if filepath.Base(f.Path) == "10-gn-wg0.netdev" {
+			netdev = f.Content
+		}
+	}
+	if !strings.Contains(netdev, "AllowedIPs=10.66.0.3/32,0.0.0.0/0\nRouteTable=150") {
+		t.Errorf("exit peer missing RouteTable=150:\n%s", netdev)
+	}
+	nft := out.Components["nft"][0].Content
+	for _, want := range []string{
+		"0x40 : 0x40",
+		`meta mark set 0x40 ct mark set meta mark map @wan_up ct mark != 0 return comment "pbr:pr-vpn"`,
+		`counter drop comment "pbr:pr-vpn:drop"`,
+		`oifname "wg0" meta nfproto ipv4 masquerade comment "WireGuard gateway NAT"`,
+		`oifname "wg0" ct mark 0x40 counter accept comment "policy:internet-only:guest"`,
+	} {
+		if !strings.Contains(nft, want) {
+			t.Errorf("ruleset missing %q", want)
+		}
+	}
+	if strings.Contains(nft, "0.0.0.0/0") {
+		t.Error("0.0.0.0/0 leaked into nftables lan_nets4 set")
+	}
+	downMap := PolicyWANMap(c, map[string]bool{"wan1": true, config.WGID: false})
+	if !strings.Contains(downMap, "0x40 : 0x0") {
+		t.Errorf("expected wg0 down map entry 0x40 : 0x0, got %q", downMap)
 	}
 }

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { labels } from '../lib/labels'
-  import { app, toast, readOnly } from '../lib/store.svelte'
+  import { app, toast, ask, readOnly } from '../lib/store.svelte'
   import { get, post } from '../lib/api'
   import { ifName } from '../lib/net'
   import type { ConnState, Neighbor, CaptureResult } from '../lib/types'
@@ -114,6 +114,23 @@
     if (!q) return states
     return states.filter(s => [s.src, s.sport, s.dst, s.dport, s.proto, s.state, s.nat].some(v => v?.toLowerCase().includes(q)))
   })
+  let killingKey = $state('')
+  async function killState(s: ConnState) {
+    if (readOnly()) return
+    const label = `${s.proto.toUpperCase()} ${s.src}:${s.sport} → ${s.dst}:${s.dport}`
+    if (!(await ask('Disconnect active flow', `Immediately terminate ${label}?`, 'Disconnect', true))) return
+    const key = `${s.proto}|${s.src}|${s.sport}|${s.dst}|${s.dport}`
+    killingKey = key
+    try {
+      await post('/v1/diag/states/kill', { proto: s.proto, src: s.src, dst: s.dst, sport: s.sport, dport: s.dport })
+      toast('ok', `Terminated ${s.src}:${s.sport} → ${s.dst}:${s.dport}`)
+      await loadTab('states')
+    } catch (e) {
+      toast('err', (e as Error).message)
+    } finally {
+      killingKey = ''
+    }
+  }
 </script>
 
 <div class="page">
@@ -197,9 +214,15 @@
       <div class="search"><Icon name="search" size={16} /><input class="input" placeholder="Filter by address, port, or protocol" bind:value={sq} /></div>
       <button class="btn" disabled={tableLoading} onclick={() => loadTab('states')}><Icon name="refresh" size={16} />Refresh</button></div>
     <div class="card table-wrap">
-      <table class="t tcards" use:labels><thead><tr><th>Protocol</th><th>Source</th><th>Destination</th><th>State</th><th>NAT</th></tr></thead>
-        <tbody>{#each shownStates as s}<tr><td>{s.proto.toUpperCase()}</td><td class="mono">{s.src}:{s.sport}</td><td class="mono">{s.dst}:{s.dport}</td><td>{s.state || '—'}</td><td class="mono muted">{s.nat ?? '—'}</td></tr>
-        {:else}<tr><td colspan="5" class="empty">{tableLoading ? 'Loading…' : 'No matching connections.'}</td></tr>{/each}</tbody></table>
+      <table class="t tcards" use:labels><thead><tr><th>Protocol</th><th>Source</th><th>Destination</th><th>State</th><th>NAT</th>{#if !readOnly()}<th></th>{/if}</tr></thead>
+        <tbody>{#each shownStates as s}
+          {@const sk = `${s.proto}|${s.src}|${s.sport}|${s.dst}|${s.dport}`}
+          <tr><td>{s.proto.toUpperCase()}</td><td class="mono">{s.src}:{s.sport}</td><td class="mono">{s.dst}:{s.dport}</td><td>{s.state || '—'}</td><td class="mono muted">{s.nat ?? '—'}</td>
+            {#if !readOnly()}
+              <td class="actions"><button type="button" class="btn ghost sm drop-btn" disabled={killingKey === sk} onclick={() => killState(s)}>{killingKey === sk ? 'Dropping…' : 'Drop'}</button></td>
+            {/if}
+          </tr>
+        {:else}<tr><td colspan={readOnly() ? 5 : 6} class="empty">{tableLoading ? 'Loading…' : 'No matching connections.'}</td></tr>{/each}</tbody></table>
     </div>
   {:else if tab === 'neigh'}
     <div class="row sp0"><div class="grow"></div><button class="btn" disabled={tableLoading} onclick={() => loadTab('neigh')}><Icon name="refresh" size={16} />Refresh</button></div>
@@ -227,6 +250,8 @@
   .search { position: relative; }
   .search :global(svg) { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--dim); pointer-events: none; }
   .search .input { padding-left: 34px; width: 280px; }
+  .drop-btn { color: var(--red-text); }
+  .drop-btn:hover:not(:disabled) { background: var(--red-soft); color: var(--red-text); }
   @media (max-width: 640px) {
     .bar > .grow { flex-basis: 100%; }
     .bar > .btn { flex: 1; }

@@ -34,9 +34,11 @@ func TestDefaultRenders(t *testing.T) {
 	for _, want := range []string{
 		`set lan_ifs {`, `elements = { "br-lan" }`, `oifname @wan_ifs meta nfproto ipv4 masquerade`,
 		`flowtable ft {`, `devices = { "enp1s0", "enp2s0", "enp3s0" }`,
-		`iifname @mgmt_ifs tcp dport { 80, 443 } accept comment "anti-lockout"`,
+		`iifname @mgmt_ifs tcp dport { 80, 443 } counter accept comment "anti-lockout"`,
 		"devices = { \"enp1s0\", \"enp2s0\", \"enp3s0\" }\n\t\tcounter\n\t}",
-		"chain rules_lan {\n\t\taccept comment \"policy:trusted\"\n\t}",
+		"chain rules_lan {\n\t\tcounter accept comment \"policy:trusted:lan\"\n\t}",
+		`limit rate 20/second burst 40 packets log prefix "gn:default-drop " level info`,
+		`counter drop comment "default-drop:wan1"`,
 	} {
 		if !strings.Contains(nft, want) {
 			t.Errorf("default ruleset missing %q", want)
@@ -60,20 +62,22 @@ func TestRolePolicies(t *testing.T) {
 		return nft[i : i+strings.Index(nft[i:], "\n\t}")]
 	}
 	lan := chain("lan")
-	if !strings.Contains(lan, `oifname "vl-guest" drop comment "policy:guest-isolated"`) ||
-		!strings.HasSuffix(lan, `accept comment "policy:trusted"`) {
+	if !strings.Contains(lan, `oifname "vl-guest" counter drop comment "policy:guest-isolated:lan"`) ||
+		!strings.HasSuffix(lan, `counter accept comment "policy:trusted:lan"`) {
 		t.Errorf("trusted chain:\n%s", lan)
 	}
 	if strings.Index(lan, `comment "rule:lan-any"`) > strings.Index(lan, "policy:") {
 		t.Error("user rules must come before the role policy")
 	}
 	for _, id := range []string{"iot", "guest"} {
-		if c := chain(id); !strings.HasSuffix(c, `oifname @wan_ifs accept comment "policy:internet-only"`) {
+		c := chain(id)
+		if !strings.Contains(c, `oifname @wan_ifs counter accept comment "policy:internet-only:`+id+`"`) ||
+			!strings.HasSuffix(c, `counter drop comment "default-drop:`+id+`"`) {
 			t.Errorf("%s chain:\n%s", id, c)
 		}
 	}
-	if c := chain("cams"); strings.Contains(c, "policy:") {
-		t.Errorf("custom chain has a policy:\n%s", c)
+	if c := chain("cams"); strings.Contains(c, "policy:") || !strings.HasSuffix(c, `counter drop comment "default-drop:cams"`) {
+		t.Errorf("custom chain:\n%s", c)
 	}
 	if !strings.Contains(nft, `elements = { "br-lan", "eth5", "vl-guest", "vl-cams" }`) {
 		t.Error("VLAN interfaces missing from lan_ifs")

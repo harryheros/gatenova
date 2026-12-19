@@ -5,6 +5,7 @@
   import { app, toast, ask, readOnly, saveCandidate, uid } from '../lib/store.svelte'
   import type { LogEntry } from '../lib/types'
   import Icon from '../components/Icon.svelte'
+  import Toggle from '../components/Toggle.svelte'
 
   let rows = $state<LogEntry[]>([])
   let loading = $state(true)
@@ -12,6 +13,8 @@
   let clearing = $state(false)
   let q = $state('')
   let proto = $state<'all' | 'TCP' | 'UDP' | 'ICMP'>('all')
+  let actFilter = $state<'all' | 'block' | 'pass'>('all')
+  const logDefaultsOn = $derived(app.rs?.candidate.firewall.log_default_drop ?? true)
 
   async function load(silent = false) {
     if (!silent) loading = true
@@ -25,17 +28,61 @@
     return () => clearInterval(t)
   })
 
-  // Log lines carry the rule id; show the rule's description instead.
-  const names = $derived(new Map((app.rs?.running.firewall.rules ?? []).map(r => [r.id, r.description])))
-  const ruleName = (id: string) => names.get(id) || (names.has(id) ? 'Untitled rule' : id)
+  const builtinNames: Record<string, string> = {
+    'default-drop': 'Default deny',
+    'wan-spoofed': 'WAN guard: spoofed source',
+    'wan-reserved': 'WAN guard: reserved range',
+    'wan-ip-options': 'WAN guard: IP options',
+    'wan-private': 'WAN guard: private network',
+    'guest-isolated': 'Guest network isolation',
+    'mgmt-blocked': 'Management port protected',
+    'quarantined': 'Quarantined device',
+    'threat-feed': 'Threat IP feed',
+  }
+  const rulesByID = $derived(new Map((app.rs?.running.firewall.rules ?? []).map(r => [r.id, r])))
+  const ruleName = (id: string) => {
+    const r = rulesByID.get(id)
+    if (r) return r.description || 'Untitled rule'
+    return builtinNames[id] ?? id
+  }
+  const entryAction = (r: LogEntry): 'pass' | 'block' | 'reject' => {
+    if (r.action === 'pass' || r.action === 'block' || r.action === 'reject') return r.action
+    const cfg = rulesByID.get(r.rule)
+    if (cfg) return cfg.action
+    return 'block'
+  }
+  const actionMeta = {
+    block: { label: 'Blocked', cls: 'red' },
+    reject: { label: 'Rejected', cls: 'amber' },
+    pass: { label: 'Allowed', cls: 'green' },
+  } as const
+  function ifaceName(dev: string): string {
+    if (!dev) return ''
+    const st = app.status
+    const w = st?.wans.find(x => x.ifname === dev)
+    if (w) return `${w.name} (${dev})`
+    const l = st?.lans.find(x => x.ifname === dev)
+    if (l) return `${l.name} (${dev})`
+    if (dev === 'wg0') return 'WireGuard (wg0)'
+    return dev
+  }
+
+  async function toggleLogDefaults(v: boolean) {
+    const errs = await saveCandidate(c => { c.firewall.log_default_drop = v },
+      v ? 'Default drop logging enabled. Apply changes to activate.' : 'Default drop logging disabled. Apply changes to activate.')
+    if (errs.length) toast('err', errs[0].message)
+  }
 
   const shown = $derived.by(() => {
     const t = q.trim().toLowerCase()
     return rows.filter(r => {
       const rp = r.proto.toUpperCase()
       if (proto !== 'all' && !(proto === 'ICMP' ? rp.startsWith('ICMP') : rp === proto)) return false
+      const act = entryAction(r)
+      if (actFilter === 'block' && act === 'pass') return false
+      if (actFilter === 'pass' && act !== 'pass') return false
       if (!t) return true
-      return [r.src, r.dst, r.sport, r.dport, r.in, r.out, r.proto, r.rule, ruleName(r.rule)]
+      return [r.src, r.dst, r.sport, r.dport, r.in, r.out, ifaceName(r.in), ifaceName(r.out), r.proto, r.rule, ruleName(r.rule), actionMeta[act].label]
         .some(v => v?.toLowerCase().includes(t))
     })
   })
@@ -82,8 +129,8 @@
     const family: 'ipv4' | 'ipv6' = r.src.includes(':') ? 'ipv6' : 'ipv4'
     const ok = await ask(
       'Block source IP',
-      `Queue a firewall block rule for ${r.src} on ${ifc.label}? It will appear in Pending changes so you can review and apply it safely.`,
-      'Queue block rule',
+      `Queue a firewall block rule for ${r.src} on ${ifc.label} and immediately terminate any active connections from this IP? The rule will appear in Pending changes so you can review and apply it safely.`,
+      'Block & drop active',
       true,
     )
     if (!ok) return
@@ -102,7 +149,8 @@
         description: `Blocked ${r.src} from firewall log`,
       })
     }, `Queued block rule for ${r.src}. Apply when ready.`)
-    if (errs.length) toast('err', errs[0].message)
+    if (errs.length) { toast('err', errs[0].message); return }
+    try { await post('/v1/diag/states/kill', { src: r.src }) } catch { /* ignore */ }
   }
 
   async function clearLog() {
@@ -128,7 +176,7 @@
 
 <div class="page">
   <div class="page-head">
-    <div><h1>Firewall Log</h1><p>Real-time packet matches from firewall rules with logging enabled, newest first.</p></div>
+    <div><h1>Firewall Log</h1><p>Real-time matches from built-in blocks and logged firewall rules, newest first.</p></div>
     <div class="actions">
       <button type="button" class="btn" class:live-on={live} onclick={() => (live = !live)}>
         <span class="dot" class:green={live}></span>{live ? 'Live' : 'Paused'}
@@ -168,22 +216,32 @@
       <Icon name="search" size={16} />
       <input class="input" type="search" placeholder="Filter by IP, port, rule, or interface…" bind:value={q} aria-label="Filter firewall log" />
     </div>
+    <div class="seg" role="group" aria-label="Filter by action">
+      {#each [['all', 'All'], ['block', 'Blocked'], ['pass', 'Allowed']] as [id, label]}
+        <button type="button" class:on={actFilter === id} onclick={() => (actFilter = id as typeof actFilter)}>{label}</button>
+      {/each}
+    </div>
     <div class="seg" role="group" aria-label="Filter by protocol">
       {#each [['all', 'All'], ['TCP', 'TCP'], ['UDP', 'UDP'], ['ICMP', 'ICMP']] as [id, label]}
         <button type="button" class:on={proto === id} onclick={() => (proto = id as typeof proto)}>{label}</button>
       {/each}
     </div>
+    {#if !readOnly()}
+      <div class="log-toggle"><Toggle checked={logDefaultsOn} label="Log default blocks" onchange={toggleLogDefaults} /></div>
+    {/if}
   </div>
 
   <div class="card table-wrap">
     <table class="t tcards" use:labels>
-      <thead><tr><th>Time</th><th>Rule</th><th>Interface</th><th>Source</th><th>Destination</th><th>Protocol</th>{#if !readOnly()}<th></th>{/if}</tr></thead>
+      <thead><tr><th>Time</th><th>Action</th><th>Rule</th><th>Interface</th><th>Source</th><th>Destination</th><th>Protocol</th>{#if !readOnly()}<th></th>{/if}</tr></thead>
       <tbody>
         {#each shown as r}
+          {@const act = actionMeta[entryAction(r)]}
           <tr>
             <td class="muted nowrap">{clock(r.time)}</td>
+            <td><span class="badge {act.cls}">{act.label}</span></td>
             <td><b>{ruleName(r.rule)}</b></td>
-            <td class="mono">{r.in}{r.out ? ' → ' + r.out : ''}</td>
+            <td class="mono">{ifaceName(r.in)}{r.out ? ' → ' + ifaceName(r.out) : ''}</td>
             <td class="mono">{r.src}{r.sport ? ':' + r.sport : ''}</td>
             <td class="mono">{r.dst}{r.dport ? ':' + r.dport : ''}</td>
             <td><span class="badge">{r.proto}</span></td>
@@ -196,7 +254,7 @@
             {/if}
           </tr>
         {:else}
-          <tr><td colspan={readOnly() ? 6 : 7} class="empty">{loading ? 'Loading…' : rows.length ? 'No entries match the current filter.' : 'No firewall log entries. Enable "Log matches" on a firewall rule to record traffic.'}</td></tr>
+          <tr><td colspan={readOnly() ? 7 : 8} class="empty">{loading ? 'Loading…' : rows.length ? 'No entries match the current filter.' : logDefaultsOn ? 'No firewall log entries yet. Blocked probes and logged rule matches appear here in real time.' : 'No firewall log entries. Turn on "Log default blocks" above or enable logging on a firewall rule.'}</td></tr>
         {/each}
       </tbody>
     </table>
@@ -210,7 +268,8 @@
   .search { position: relative; flex: 1 1 240px; max-width: 380px; }
   .search :global(svg) { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--dim); pointer-events: none; }
   .search .input { padding-left: 34px; }
+  .log-toggle { margin-left: auto; }
   .block-btn { color: var(--red-text); }
   .block-btn:hover:not(:disabled) { background: var(--red-soft); color: var(--red-text); }
-  @media (max-width: 640px) { .search { max-width: none; flex-basis: 100%; } }
+  @media (max-width: 640px) { .search { max-width: none; flex-basis: 100%; } .log-toggle { margin-left: 0; } }
 </style>

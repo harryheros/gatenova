@@ -217,10 +217,21 @@ func (c *Config) validateWireGuard(v *validator) {
 		if pr.Kind == PeerSite && len(pr.Networks) == 0 {
 			v.add(pp+".networks", "Add the networks behind this site")
 		}
+		hasDefaultExit := false
 		for j, n := range pr.Networks {
 			np, err := netip.ParsePrefix(n)
+			if err == nil && np.Addr().Is4() && np.Bits() == 0 && np == np.Masked() && pr.Kind == PeerSite {
+				// 0.0.0.0/0 turns this site peer into an outbound VPN exit
+				// gateway for Policy-Based Routing (installed into its own
+				// routing table, never the main table).
+				if hasDefaultExit {
+					v.add(fmt.Sprintf("%s.networks[%d]", pp, j), "Duplicate 0.0.0.0/0 exit network")
+				}
+				hasDefaultExit = true
+				continue
+			}
 			if err != nil || !np.Addr().Is4() || np != np.Masked() || np.Bits() < 8 {
-				v.add(fmt.Sprintf("%s.networks[%d]", pp, j), "Enter a network such as 172.16.10.0/24")
+				v.add(fmt.Sprintf("%s.networks[%d]", pp, j), "Enter a network such as 172.16.10.0/24 or 0.0.0.0/0 for a VPN gateway")
 				continue
 			}
 			for _, t := range taken {

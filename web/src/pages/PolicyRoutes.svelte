@@ -10,12 +10,19 @@
   const c = $derived(app.rs!.candidate)
   const policies = $derived(c.policy_routes ?? [])
   const wans = $derived(c.wans)
+  const gateways = $derived([
+    ...c.wans.map(w => ({ id: w.id, name: w.name, enabled: w.enabled, vpn: false })),
+    ...(c.wireguard?.enabled ? [{ id: 'wg', name: 'WireGuard Tunnel', enabled: true, vpn: true }] : []),
+  ])
   const portAliases = $derived(c.firewall.aliases.filter(a => a.type === 'ports'))
 
   let edit = $state<{ r: PolicyRoute; index: number; title: string } | null>(null)
   let errs = $state<FieldError[]>([])
 
-  function wanName(id: string) { return wans.find(w => w.id === id)?.name ?? id }
+  function wanName(id: string) {
+    if (id === 'wg') return 'WireGuard Tunnel'
+    return wans.find(w => w.id === id)?.name ?? id
+  }
   function epLabel(v: string) {
     if (!v || v === 'any') return 'Any'
     if (v === 'wg-net') return 'WireGuard'
@@ -74,29 +81,29 @@
 
 <div class="page">
   <div class="page-head">
-    <div><h1>Policy Routes</h1><p>Steer outbound IPv4 traffic from specific networks, hosts, or ports through a chosen WAN. Rules are checked top to bottom; first match wins.</p></div>
+    <div><h1>Policy Routes</h1><p>Steer outbound IPv4 traffic from specific networks, hosts, or ports through a chosen WAN or WireGuard tunnel. Rules are checked top to bottom; first match wins.</p></div>
     {#if !readOnly()}
-      <div class="actions"><button class="btn primary" disabled={!wans.length} onclick={() => open(null, -1)}><Icon name="plus" size={16} />Add policy</button></div>
+      <div class="actions"><button class="btn primary" disabled={!gateways.length} onclick={() => open(null, -1)}><Icon name="plus" size={16} />Add policy</button></div>
     {/if}
   </div>
 
-  {#if wans.length < 2}
-    <div class="callout info-gap"><Icon name="info" /><div>You currently have one WAN configured. Add a second WAN under <a href="#/interfaces/wan">Interfaces › WAN</a> to steer traffic between lines, or use a policy with a kill switch to block traffic if the line goes down.</div></div>
+  {#if gateways.length < 2}
+    <div class="callout info-gap"><Icon name="info" /><div>You currently have one outbound gateway configured. Add a second WAN under <a href="#/interfaces/wan">Interfaces › WAN</a> or enable <a href="#/vpn/wireguard">VPN › WireGuard</a> to steer traffic between lines, or use a kill switch to block traffic when the gateway goes down.</div></div>
   {/if}
 
   <div class="card table-wrap">
     <table class="t tcards" use:labels>
-      <thead><tr><th style="width:60px"></th><th>Name</th><th>Source</th><th>Destination</th><th>Protocol</th><th>Target WAN</th><th>When down</th><th></th></tr></thead>
+      <thead><tr><th style="width:60px"></th><th>Name</th><th>Source</th><th>Destination</th><th>Protocol</th><th>Target Gateway</th><th>When down</th><th></th></tr></thead>
       <tbody>
         {#each policies as r, i}
-          {@const w = wans.find(x => x.id === r.wan)}
+          {@const gw = gateways.find(x => x.id === r.wan)}
           <tr class:off={!r.enabled}>
             <td><Toggle checked={r.enabled} ariaLabel={`Enable policy ${r.name}`} disabled={readOnly()} onchange={(v) => toggle(i, v)} /></td>
             <td><b>{r.name}</b></td>
             <td class="mono">{epLabel(r.source)}</td>
             <td class="mono">{epLabel(r.destination)}</td>
             <td class="mono">{protoLabel(r)}</td>
-            <td><span class="badge {w?.enabled ? 'blue' : ''}">{wanName(r.wan)}</span></td>
+            <td><span class="badge {gw?.vpn ? 'green' : gw?.enabled ? 'blue' : ''}">{wanName(r.wan)}</span></td>
             <td>{#if r.fallback === 'drop'}<span class="badge red">Kill switch</span>{:else}<span class="badge">Failover</span>{/if}</td>
             <td class="actions">
               {#if !readOnly()}
@@ -120,9 +127,9 @@
     <div class="stack">
       <div class="grid2">
         <div class="field"><label for="pn">Name</label><input id="pn" class="input" placeholder="Guest VLAN via Cable" bind:value={edit.r.name} class:invalid={e('name')} /><span class="err">{e('name')}</span></div>
-        <div class="field"><label for="pw">Target WAN</label>
+        <div class="field"><label for="pw">Target Gateway</label>
           <select id="pw" class="input" bind:value={edit.r.wan} class:invalid={e('wan')}>
-            {#each wans as w}<option value={w.id}>{w.name}{w.enabled ? '' : ' (disabled)'}</option>{/each}
+            {#each gateways as g}<option value={g.id}>{g.name}{g.enabled ? '' : ' (disabled)'}</option>{/each}
           </select><span class="err">{e('wan')}</span>
         </div>
       </div>
@@ -148,12 +155,12 @@
           </div>
         {/if}
       </div>
-      <div class="field"><span class="label">If target WAN is down</span>
+      <div class="field"><span class="label">If target gateway is down</span>
         <div class="seg" role="radiogroup" aria-label="Fallback behavior">
           <button role="radio" aria-checked={edit.r.fallback === 'default'} class:on={edit.r.fallback === 'default'} onclick={() => (edit!.r.fallback = 'default')}>Fail over to default routing</button>
           <button role="radio" aria-checked={edit.r.fallback === 'drop'} class:on={edit.r.fallback === 'drop'} onclick={() => (edit!.r.fallback = 'drop')}>Drop traffic (kill switch)</button>
         </div>
-        <span class="hint">{edit.r.fallback === 'drop' ? 'Blocks matching outbound connections while the target WAN is offline so traffic never leaks to another line.' : 'Falls through to lower policy rules or the default multi-WAN policy when the target WAN is offline.'}</span>
+        <span class="hint">{edit.r.fallback === 'drop' ? 'Blocks matching outbound connections while the target gateway is offline so traffic never leaks to another line.' : 'Falls through to lower policy rules or the default multi-WAN policy when the target gateway is offline.'}</span>
       </div>
     </div>
     {#snippet footer()}

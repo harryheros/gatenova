@@ -257,6 +257,11 @@ func runHook(args []string) error {
 			host = args[4]
 		}
 		path, body = "/v1/hook/dhcp", map[string]string{"action": args[1], "mac": args[2], "ip": args[3], "host": host}
+	case "ha":
+		if len(args) < 2 {
+			return fmt.Errorf("hook ha: missing state")
+		}
+		path, body = "/v1/hook/ha-state", map[string]string{"state": args[1]}
 	default:
 		return fmt.Errorf("hook: unknown kind %q", args[0])
 	}

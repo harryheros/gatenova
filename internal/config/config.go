@@ -35,6 +35,7 @@ type Config struct {
 	Notify       Notify        `json:"notify"`
 	Syslog       Syslog        `json:"syslog"`
 	Update       Update        `json:"update"`
+	HA           HA            `json:"ha"`
 }
 
 type System struct {
@@ -207,6 +208,30 @@ type Firewall struct {
 	// Rules are evaluated per ingress interface, top to bottom, first match
 	// wins. Interface is a LAN or WAN id.
 	Rules []Rule `json:"rules"`
+	// LogDefaultDrop records packets blocked by built-in policies (default
+	// deny, WAN guard, zone isolation, and management port protection) with
+	// a kernel rate limit. Defaults to true when omitted.
+	LogDefaultDrop *bool `json:"log_default_drop,omitempty"`
+	// Quarantined lists lowercase MAC addresses of LAN devices temporarily
+	// blocked from forwarding traffic (internet and cross-LAN access).
+	Quarantined []string `json:"quarantined,omitempty"`
+	// ThreatFeeds automatically downloads and enforces external IP/CIDR
+	// threat intelligence blocklists at the firewall layer.
+	ThreatFeeds ThreatFeeds `json:"threat_feeds"`
+}
+
+// ThreatFeeds holds settings for automated threat intelligence IP feeds.
+type ThreatFeeds struct {
+	Enabled     bool     `json:"enabled"`
+	Malware     bool     `json:"malware"`
+	Scanners    bool     `json:"scanners"`
+	CustomLists []string `json:"custom_lists"`
+	AllowedIPs  []string `json:"allowed_ips"`
+}
+
+// LogsDefaultDrop reports whether built-in firewall drops are logged.
+func (f Firewall) LogsDefaultDrop() bool {
+	return f.LogDefaultDrop == nil || *f.LogDefaultDrop
 }
 
 type AliasType string
@@ -490,8 +515,50 @@ func (c *Config) Normalize() {
 	if c.Firewall.Aliases == nil {
 		c.Firewall.Aliases = []Alias{}
 	}
+	if c.Firewall.LogDefaultDrop == nil {
+		c.Firewall.LogDefaultDrop = boolPtr(true)
+	}
+	if c.Firewall.Quarantined == nil {
+		c.Firewall.Quarantined = []string{}
+	}
+	seenQ := map[string]bool{}
+	var cleanQ []string
+	for _, mac := range c.Firewall.Quarantined {
+		m := strings.ToLower(strings.TrimSpace(mac))
+		if m == "" || seenQ[m] {
+			continue
+		}
+		seenQ[m] = true
+		cleanQ = append(cleanQ, m)
+	}
+	if cleanQ == nil {
+		cleanQ = []string{}
+	}
+	c.Firewall.Quarantined = cleanQ
+	c.Firewall.ThreatFeeds.normalize()
+	c.HA.normalize()
 	fillLists(reflect.ValueOf(c).Elem())
 }
+
+func (t *ThreatFeeds) normalize() {
+	clean := func(in []string) []string {
+		out := []string{}
+		seen := map[string]bool{}
+		for _, raw := range in {
+			s := strings.TrimSpace(raw)
+			if s == "" || seen[s] {
+				continue
+			}
+			seen[s] = true
+			out = append(out, s)
+		}
+		return out
+	}
+	t.CustomLists = clean(t.CustomLists)
+	t.AllowedIPs = clean(t.AllowedIPs)
+}
+
+func boolPtr(v bool) *bool { return &v }
 
 // fillLists turns every nil list in the config, however deep, into an
 // empty one. The web interface reads each list as an array, and a null in
@@ -549,8 +616,11 @@ func Default(nics []string) *Config {
 		}},
 		DNS: DNS{Upstream: "auto", Servers: []string{}, Hosts: []HostEntry{}},
 		Firewall: Firewall{
-			Aliases: []Alias{},
-			Rules:   []Rule{},
+			Aliases:        []Alias{},
+			Rules:          []Rule{},
+			LogDefaultDrop: boolPtr(true),
+			Quarantined:    []string{},
+			ThreatFeeds:    ThreatFeeds{CustomLists: []string{}, AllowedIPs: []string{}},
 		},
 		PortForwards: []PortForward{},
 		Management:   Management{HTTPSPort: 443, AllowLANs: []string{"lan"}, ConfirmSeconds: 60},

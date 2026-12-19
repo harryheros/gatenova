@@ -333,7 +333,7 @@ func normalizeDialogLine(s string) string {
 	return dlgBody + strings.ReplaceAll(s, reset, reset+dlgBody)
 }
 
-// dialogFrameSized renders a clean pfSense/OPNsense-style installer screen:
+// dialogFrameSized renders a clean classic appliance installer screen:
 // full-screen standard blue backdrop, quiet top title bar, centered light-gray
 // beveled dialog with black drop shadow, and footer on the outer blue canvas.
 // When fullClear is false it overwrites in place from cursor home (zero flicker).
@@ -669,7 +669,7 @@ func formatButtonRow(buttons []button, sel int, innerW int, dark bool) string {
 	return strings.Repeat(" ", padL) + strings.Join(parts, strings.Repeat(" ", gap))
 }
 
-// chooseDialogButtons shows a classic blue+gray dialog with horizontal pfSense-style
+// chooseDialogButtons shows a classic blue+gray dialog with horizontal appliance-style
 // confirmation buttons (←/→/Tab switch, Enter confirms, Esc cancels).
 func chooseDialogButtons(banner, title string, lines []string, buttons []button, defaultIdx int, footer string) int {
 	sel := defaultIdx

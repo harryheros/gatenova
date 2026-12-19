@@ -24,6 +24,10 @@ type NftState struct {
 // the like are dropped unconditionally.
 var PrivateSources = []string{"10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16"}
 
+// defaultDropLogRate caps built-in drop logging so scans or floods never
+// saturate the kernel log buffer.
+const defaultDropLogRate = "limit rate 20/second burst 40 packets"
+
 type fam int
 
 const (
@@ -65,7 +69,11 @@ func RenderNft(c *config.Config, st *NftState) string {
 		lanGws = append(lanGws, wg.Prefix().Addr().String())
 		for _, p := range wg.Peers {
 			if p.Enabled {
-				lanNets = append(lanNets, p.Networks...)
+				for _, net := range p.Networks {
+					if net != "0.0.0.0/0" {
+						lanNets = append(lanNets, net)
+					}
+				}
 			}
 		}
 		if contains(c.Management.AllowLANs, config.WGID) {
@@ -99,6 +107,27 @@ func RenderNft(c *config.Config, st *NftState) string {
 	}
 	setDecl(w, "wan_nets4", "ipv4_addr", "interval", false, wn4)
 	setDecl(w, "wan_nets6", "ipv6_addr", "interval", false, wn6)
+	if len(c.Firewall.Quarantined) > 0 {
+		setDecl(w, "quarantined_macs", "ether_addr", "", false, c.Firewall.Quarantined)
+	}
+	var threatAllow4, threatAllow6 []string
+	if c.Firewall.ThreatFeeds.Enabled {
+		setDecl(w, "threat_v4", "ipv4_addr", "interval", true, nil)
+		setDecl(w, "threat_v6", "ipv6_addr", "interval", true, nil)
+		for _, raw := range c.Firewall.ThreatFeeds.AllowedIPs {
+			if isV6(raw) {
+				threatAllow6 = append(threatAllow6, raw)
+			} else {
+				threatAllow4 = append(threatAllow4, raw)
+			}
+		}
+		if len(threatAllow4) > 0 {
+			setDecl(w, "threat_allow_v4", "ipv4_addr", "interval", true, threatAllow4)
+		}
+		if len(threatAllow6) > 0 {
+			setDecl(w, "threat_allow_v6", "ipv6_addr", "interval", true, threatAllow6)
+		}
+	}
 
 	// Aliases become named sets so rules stay short and readable in
 	// `nft list ruleset`.
@@ -195,6 +224,8 @@ func RenderNft(c *config.Config, st *NftState) string {
 	w(1, "}")
 	b.WriteByte('\n')
 
+	logDefault := c.Firewall.LogsDefaultDrop()
+
 	// --- input --------------------------------------------------------------
 	w(1, "chain input {")
 	w(2, "type filter hook input priority filter; policy drop;")
@@ -206,26 +237,55 @@ func RenderNft(c *config.Config, st *NftState) string {
 	w(2, "iifname @wan_ifs udp sport 67 udp dport 68 accept comment \"DHCPv4 client\"")
 	w(2, "iifname @wan_ifs meta nfproto ipv6 ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept comment \"DHCPv6 client\"")
 	w(2, "iifname @wan_ifs jump wan_guard")
+	if c.Firewall.ThreatFeeds.Enabled {
+		ex4, ex6 := "", ""
+		if len(threatAllow4) > 0 {
+			ex4 = " ip daddr != @threat_allow_v4"
+		}
+		if len(threatAllow6) > 0 {
+			ex6 = " ip6 daddr != @threat_allow_v6"
+		}
+		if logDefault {
+			w(2, "iifname @lan_ifs ip daddr @threat_v4%s %s log prefix \"gn:threat-feed \" level info", ex4, defaultDropLogRate)
+		}
+		w(2, "iifname @lan_ifs ip daddr @threat_v4%s counter drop comment \"threat-feed:out\"", ex4)
+		if logDefault {
+			w(2, "iifname @lan_ifs ip6 daddr @threat_v6%s %s log prefix \"gn:threat-feed \" level info", ex6, defaultDropLogRate)
+		}
+		w(2, "iifname @lan_ifs ip6 daddr @threat_v6%s counter drop comment \"threat-feed:out\"", ex6)
+	}
 	if c.WireGuard.Enabled {
 		w(2, "iifname @wan_ifs udp dport %d accept comment \"WireGuard\"", c.WireGuard.ListenPort)
 	}
-	w(2, "iifname @mgmt_ifs tcp dport { 80, %d } accept comment \"anti-lockout\"", c.Management.HTTPSPort)
+	if c.HA.Enabled {
+		if syncLAN := c.FindLAN(c.HA.SyncInterface); syncLAN != nil {
+			w(2, "iifname %s ip saddr %s ip protocol 112 accept comment \"HA VRRP\"", q(syncLAN.IfName()), c.HA.PeerAddress)
+			w(2, "iifname %s ip saddr %s tcp dport %d accept comment \"HA config sync\"", q(syncLAN.IfName()), c.HA.PeerAddress, c.HA.SyncPort)
+		}
+	}
+	w(2, "iifname @mgmt_ifs tcp dport { 80, %d } counter accept comment \"anti-lockout\"", c.Management.HTTPSPort)
 	mgmtPorts := fmt.Sprintf("80, %d", c.Management.HTTPSPort)
 	if ssh := c.Management.SSH; ssh.Enabled {
 		w(2, "iifname @mgmt_ifs tcp dport %d accept comment \"SSH\"", ssh.Port)
 		mgmtPorts += fmt.Sprintf(", %d", ssh.Port)
 	}
-	w(2, "iifname @lan_ifs udp dport { 53, 67 } accept comment \"DNS, DHCP\"")
-	w(2, "iifname @lan_ifs tcp dport 53 accept comment \"DNS\"")
+	w(2, "iifname @lan_ifs udp dport { 53, 67 } counter accept comment \"essential:dns-dhcp\"")
+	w(2, "iifname @lan_ifs tcp dport 53 counter accept comment \"essential:dns\"")
 	if ifs := upnpIfs(c); ifs != "" {
 		w(2, "iifname %s udp dport { 1900, 5351 } accept comment \"UPnP, NAT-PMP\"", ifs)
 		w(2, "iifname %s tcp dport %d accept comment \"UPnP\"", ifs, UPnPHTTPPort)
 	}
-	w(2, "iifname @lan_ifs meta l4proto { icmp, icmpv6 } accept comment \"ping\"")
+	w(2, "iifname @lan_ifs meta l4proto { icmp, icmpv6 } counter accept comment \"essential:ping\"")
 	// The web UI (and SSH) is never reachable from anything but management
 	// LANs, even if a user rule would allow it.
-	w(2, "tcp dport { %s } drop comment \"management only from allowed LANs\"", mgmtPorts)
+	if logDefault {
+		w(2, "tcp dport { %s } %s log prefix \"gn:mgmt-blocked \" level info", mgmtPorts, defaultDropLogRate)
+	}
+	w(2, "tcp dport { %s } counter drop comment \"management only from allowed LANs\"", mgmtPorts)
 	writeIfaceDispatch(w, c)
+	if logDefault {
+		w(2, "%s log prefix \"gn:default-drop \" level info", defaultDropLogRate)
+	}
 	w(2, "counter comment \"default-drop\"")
 	w(1, "}")
 	b.WriteByte('\n')
@@ -233,6 +293,12 @@ func RenderNft(c *config.Config, st *NftState) string {
 	// --- forward ------------------------------------------------------------
 	w(1, "chain forward {")
 	w(2, "type filter hook forward priority filter; policy drop;")
+	if len(c.Firewall.Quarantined) > 0 {
+		if logDefault {
+			w(2, "iifname @lan_ifs ether saddr @quarantined_macs %s log prefix \"gn:quarantined \" level info", defaultDropLogRate)
+		}
+		w(2, "iifname @lan_ifs ether saddr @quarantined_macs counter drop comment \"quarantined\"")
+	}
 	for _, wn := range c.EnabledWANs() {
 		if wn.Type == config.WANPPPoE {
 			w(2, "oifname %s tcp flags syn / syn,rst tcp option maxseg size set rt mtu comment \"PPPoE MSS clamp\"", q(wn.IfName()))
@@ -244,6 +310,23 @@ func RenderNft(c *config.Config, st *NftState) string {
 	w(2, "ct state vmap { established : accept, related : accept, invalid : drop }")
 	w(2, "meta l4proto icmpv6 icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem } accept")
 	w(2, "iifname @wan_ifs jump wan_guard")
+	if c.Firewall.ThreatFeeds.Enabled {
+		ex4, ex6 := "", ""
+		if len(threatAllow4) > 0 {
+			ex4 = " ip daddr != @threat_allow_v4"
+		}
+		if len(threatAllow6) > 0 {
+			ex6 = " ip6 daddr != @threat_allow_v6"
+		}
+		if logDefault {
+			w(2, "iifname @lan_ifs ip daddr @threat_v4%s %s log prefix \"gn:threat-feed \" level info", ex4, defaultDropLogRate)
+		}
+		w(2, "iifname @lan_ifs ip daddr @threat_v4%s counter drop comment \"threat-feed:out\"", ex4)
+		if logDefault {
+			w(2, "iifname @lan_ifs ip6 daddr @threat_v6%s %s log prefix \"gn:threat-feed \" level info", ex6, defaultDropLogRate)
+		}
+		w(2, "iifname @lan_ifs ip6 daddr @threat_v6%s counter drop comment \"threat-feed:out\"", ex6)
+	}
 	for _, pf := range c.PortForwards {
 		if !pf.Enabled || !wanEnabled(c, pf.WAN) {
 			continue
@@ -267,6 +350,9 @@ func RenderNft(c *config.Config, st *NftState) string {
 		w(2, "iifname %s oifname %s ct status dnat accept comment \"UPnP mappings\"", q(c.FindWAN(c.UPnP.WAN).IfName()), ifs)
 	}
 	writeIfaceDispatch(w, c)
+	if logDefault {
+		w(2, "%s log prefix \"gn:default-drop \" level info", defaultDropLogRate)
+	}
 	w(2, "counter comment \"default-drop\"")
 	w(1, "}")
 	b.WriteByte('\n')
@@ -279,16 +365,51 @@ func RenderNft(c *config.Config, st *NftState) string {
 	// Router Alert option is how multicast TV is signalled). Established
 	// traffic never reaches this chain.
 	w(1, "chain wan_guard {")
+	if logDefault {
+		w(2, "ip saddr @lan_nets4 %s log prefix \"gn:wan-spoofed \" level info", defaultDropLogRate)
+	}
 	w(2, "ip saddr @lan_nets4 counter drop comment \"spoofed: a local network from the internet\"")
+	if logDefault {
+		w(2, "ip saddr { 0.0.0.0/8, 127.0.0.0/8, 224.0.0.0/4, 240.0.0.0/4 } %s log prefix \"gn:wan-reserved \" level info", defaultDropLogRate)
+	}
 	w(2, "ip saddr { 0.0.0.0/8, 127.0.0.0/8, 224.0.0.0/4, 240.0.0.0/4 } counter drop comment \"reserved source address\"")
+	if logDefault {
+		w(2, "ip6 saddr { ::1, ::ffff:0.0.0.0/96, ff00::/8 } %s log prefix \"gn:wan-reserved \" level info", defaultDropLogRate)
+	}
 	w(2, "ip6 saddr { ::1, ::ffff:0.0.0.0/96, ff00::/8 } counter drop comment \"reserved source address\"")
+	if logDefault {
+		w(2, "ip hdrlength != 5 ip protocol != igmp %s log prefix \"gn:wan-ip-options \" level info", defaultDropLogRate)
+	}
 	w(2, "ip hdrlength != 5 ip protocol != igmp counter drop comment \"IP options\"")
 	for _, wn := range c.EnabledWANs() {
 		if wn.AllowPrivate {
 			continue
 		}
+		if logDefault {
+			w(2, "iifname %s ip saddr @private4 ip saddr != @wan_nets4 %s log prefix \"gn:wan-private \" level info", q(wn.IfName()), defaultDropLogRate)
+		}
 		w(2, "iifname %s ip saddr @private4 ip saddr != @wan_nets4 counter drop comment \"private source on %s\"", q(wn.IfName()), wn.ID)
+		if logDefault {
+			w(2, "iifname %s ip6 saddr fc00::/7 ip6 saddr != @wan_nets6 %s log prefix \"gn:wan-private \" level info", q(wn.IfName()), defaultDropLogRate)
+		}
 		w(2, "iifname %s ip6 saddr fc00::/7 ip6 saddr != @wan_nets6 counter drop comment \"private source on %s\"", q(wn.IfName()), wn.ID)
+	}
+	if c.Firewall.ThreatFeeds.Enabled {
+		ex4, ex6 := "", ""
+		if len(threatAllow4) > 0 {
+			ex4 = " ip saddr != @threat_allow_v4"
+		}
+		if len(threatAllow6) > 0 {
+			ex6 = " ip6 saddr != @threat_allow_v6"
+		}
+		if logDefault {
+			w(2, "ip saddr @threat_v4%s %s log prefix \"gn:threat-feed \" level info", ex4, defaultDropLogRate)
+		}
+		w(2, "ip saddr @threat_v4%s counter drop comment \"threat-feed:in\"", ex4)
+		if logDefault {
+			w(2, "ip6 saddr @threat_v6%s %s log prefix \"gn:threat-feed \" level info", ex6, defaultDropLogRate)
+		}
+		w(2, "ip6 saddr @threat_v6%s counter drop comment \"threat-feed:in\"", ex6)
 	}
 	w(1, "}")
 	b.WriteByte('\n')
@@ -310,8 +431,14 @@ func RenderNft(c *config.Config, st *NftState) string {
 		} else if ifc.id == config.WGID {
 			role = c.WireGuard.Role
 		}
-		for _, line := range rolePolicy(c, role) {
+		for _, line := range rolePolicy(c, ifc.id, role, logDefault) {
 			w(2, "%s", line)
+		}
+		if role != config.RoleTrusted {
+			if logDefault {
+				w(2, "%s log prefix \"gn:default-drop \" level info", defaultDropLogRate)
+			}
+			w(2, "counter drop comment \"default-drop:%s\"", ifc.id)
 		}
 		w(1, "}")
 		b.WriteByte('\n')
@@ -342,6 +469,9 @@ func RenderNft(c *config.Config, st *NftState) string {
 	w(1, "chain postrouting_nat {")
 	w(2, "type nat hook postrouting priority srcnat; policy accept;")
 	w(2, "oifname @wan_ifs meta nfproto ipv4 masquerade")
+	if HasWGPolicyRoutes(c) {
+		w(2, "oifname %s meta nfproto ipv4 masquerade comment \"WireGuard gateway NAT\"", q(config.WGIfName))
+	}
 	w(2, "iifname @lan_ifs oifname @lan_ifs ct status dnat meta nfproto ipv4 masquerade comment \"NAT reflection\"")
 	w(1, "}")
 
@@ -401,8 +531,27 @@ func BalanceElements(c *config.Config, healthy map[string]bool) string {
 	return strings.Join(parts, ", ")
 }
 
-// HasPolicyRoutes reports whether any enabled policy route targets an enabled WAN.
+// HasWGPolicyRoutes reports whether any enabled policy route targets the
+// WireGuard tunnel while WireGuard is enabled.
+func HasWGPolicyRoutes(c *config.Config) bool {
+	if !c.WireGuard.Enabled {
+		return false
+	}
+	for i := range c.PolicyRoutes {
+		pr := &c.PolicyRoutes[i]
+		if pr.Enabled && pr.WAN == config.WGID {
+			return true
+		}
+	}
+	return false
+}
+
+// HasPolicyRoutes reports whether any enabled policy route targets an enabled
+// WAN or the active WireGuard tunnel.
 func HasPolicyRoutes(c *config.Config) bool {
+	if HasWGPolicyRoutes(c) {
+		return true
+	}
 	for i := range c.PolicyRoutes {
 		pr := &c.PolicyRoutes[i]
 		if !pr.Enabled {
@@ -416,7 +565,7 @@ func HasPolicyRoutes(c *config.Config) bool {
 }
 
 // PolicyWANMap builds the wan_up map elements for policy routes: each enabled
-// WAN mark maps to itself when healthy, or to 0x0 when down.
+// gateway mark maps to itself when healthy, or to 0x0 when down.
 func PolicyWANMap(c *config.Config, healthy map[string]bool) string {
 	var parts []string
 	for i := range c.WANs {
@@ -431,13 +580,29 @@ func PolicyWANMap(c *config.Config, healthy map[string]bool) string {
 			parts = append(parts, fmt.Sprintf("0x%x : 0x0", mark))
 		}
 	}
+	if HasWGPolicyRoutes(c) {
+		if healthy == nil || healthy[config.WGID] {
+			parts = append(parts, fmt.Sprintf("0x%x : 0x%x", WGPolicyMark, WGPolicyMark))
+		} else {
+			parts = append(parts, fmt.Sprintf("0x%x : 0x0", WGPolicyMark))
+		}
+	}
 	return strings.Join(parts, ", ")
 }
 
 func renderPolicyRoute(c *config.Config, pr *config.PolicyRoute) []string {
-	idx := c.WANIndex(pr.WAN)
-	if idx < 0 || !c.WANs[idx].Enabled {
-		return nil
+	var mark int
+	if pr.WAN == config.WGID {
+		if !c.WireGuard.Enabled {
+			return nil
+		}
+		mark = WGPolicyMark
+	} else {
+		idx := c.WANIndex(pr.WAN)
+		if idx < 0 || !c.WANs[idx].Enabled {
+			return nil
+		}
+		mark = idx + 1
 	}
 	src, ok1 := endpointExpr(c, "saddr", pr.Source, v4)
 	dst, ok2 := endpointExpr(c, "daddr", pr.Destination, v4)
@@ -466,7 +631,6 @@ func renderPolicyRoute(c *config.Config, pr *config.PolicyRoute) []string {
 	if len(match) > 0 {
 		prefix = strings.Join(match, " ") + " "
 	}
-	mark := idx + 1
 	out := []string{
 		fmt.Sprintf("%smeta mark set 0x%x ct mark set meta mark map @wan_up ct mark != 0 return comment \"pbr:%s\"", prefix, mark, pr.ID),
 	}
@@ -553,7 +717,7 @@ func writeIfaceDispatch(w func(int, string, ...any), c *config.Config) {
 // rolePolicy is what a LAN may reach after its own rules: the chain is
 // entered from both input and forward, and oifname is empty for traffic to
 // the router itself. DNS, DHCP and ping to the router are accepted earlier.
-func rolePolicy(c *config.Config, role string) []string {
+func rolePolicy(c *config.Config, ifaceID, role string, logDefault bool) []string {
 	switch role {
 	case config.RoleTrusted:
 		var out, guests []string
@@ -563,13 +727,23 @@ func rolePolicy(c *config.Config, role string) []string {
 			}
 		}
 		if len(guests) == 1 {
-			out = append(out, fmt.Sprintf("oifname %s drop comment \"policy:guest-isolated\"", guests[0]))
+			if logDefault {
+				out = append(out, fmt.Sprintf("oifname %s %s log prefix \"gn:guest-isolated \" level info", guests[0], defaultDropLogRate))
+			}
+			out = append(out, fmt.Sprintf("oifname %s counter drop comment \"policy:guest-isolated:%s\"", guests[0], ifaceID))
 		} else if len(guests) > 1 {
-			out = append(out, fmt.Sprintf("oifname { %s } drop comment \"policy:guest-isolated\"", strings.Join(guests, ", ")))
+			if logDefault {
+				out = append(out, fmt.Sprintf("oifname { %s } %s log prefix \"gn:guest-isolated \" level info", strings.Join(guests, ", "), defaultDropLogRate))
+			}
+			out = append(out, fmt.Sprintf("oifname { %s } counter drop comment \"policy:guest-isolated:%s\"", strings.Join(guests, ", "), ifaceID))
 		}
-		return append(out, "accept comment \"policy:trusted\"")
+		return append(out, fmt.Sprintf("counter accept comment \"policy:trusted:%s\"", ifaceID))
 	case config.RoleGuest, config.RoleIoT:
-		return []string{"oifname @wan_ifs accept comment \"policy:internet-only\""}
+		out := []string{fmt.Sprintf("oifname @wan_ifs counter accept comment \"policy:internet-only:%s\"", ifaceID)}
+		if HasWGPolicyRoutes(c) {
+			out = append(out, fmt.Sprintf("oifname %s ct mark 0x%x counter accept comment \"policy:internet-only:%s\"", q(config.WGIfName), WGPolicyMark, ifaceID))
+		}
+		return out
 	}
 	return nil
 }

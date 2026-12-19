@@ -216,8 +216,19 @@ func renderNetworkd(c *config.Config) []File {
 			if p.Address != "" {
 				allowed = append(allowed, p.Address)
 			}
+			isExit := false
+			for _, net := range p.Networks {
+				if net == "0.0.0.0/0" {
+					isExit = true
+				}
+			}
 			allowed = append(allowed, p.Networks...)
 			nd.kv("AllowedIPs", strings.Join(allowed, ","))
+			if isExit {
+				// Keep 0.0.0.0/0 out of the main table; Policy-Based Routing
+				// selects table WGPolicyTable via fwmark WGPolicyMark.
+				nd.kv("RouteTable", fmt.Sprint(WGPolicyTable))
+			}
 			if p.Endpoint != "" {
 				nd.kv("Endpoint", p.Endpoint)
 			}

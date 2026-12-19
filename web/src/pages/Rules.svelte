@@ -3,7 +3,7 @@
   import { get, post } from '../lib/api'
   import { app, readOnly, saveCandidate, clone, fieldErr, uid, ask, toast } from '../lib/store.svelte'
   import { protoLabel, compact, bytes } from '../lib/format'
-  import type { Rule, FieldError, FirewallStats, RuleCounter } from '../lib/types'
+  import type { Rule, FieldError, FirewallStats, RuleCounter, RuleMatchResult } from '../lib/types'
   import Icon from '../components/Icon.svelte'
   import Modal from '../components/Modal.svelte'
   import Tabs from '../components/Tabs.svelte'
@@ -37,7 +37,7 @@
     return () => clearInterval(t)
   })
   async function resetCounters() {
-    if (!(await ask('Reset firewall counters', 'Zero all nftables packet and byte hit counters? Active connections are not interrupted. This action is recorded in the audit log.', 'Reset counters', false))) return
+    if (!(await ask('Reset firewall counters', 'Zero all firewall packet and byte hit counters? Active connections are not interrupted. This action is recorded in the audit log.', 'Reset counters', false))) return
     resetting = true
     try {
       await post('/v1/firewall/stats/reset')
@@ -67,10 +67,53 @@
     if (!rc || rc.packets === 0) return null
     return { pkts: compact(rc.packets), vol: bytes(rc.bytes) }
   }
-  const ddHits = $derived(fmtHits(stats?.default_drop))
+  const sysHits = (key: string) => fmtHits(stats?.system?.[key])
+  const ddHits = $derived(sysHits('default-drop:' + tab))
+  const antiLockoutHits = $derived(sysHits('anti-lockout'))
+  const essentialHits = $derived(sysHits('essential'))
+  const wanGuardCoreHits = $derived(sysHits('wan-guard-core') ?? fmtHits(stats?.wan_guard))
+  const wanPrivateHits = $derived(sysHits('wan-private:' + tab))
+  const guestIsoHits = $derived(sysHits('guest-iso:' + tab))
+  const policyHits = $derived(sysHits('policy:' + tab))
 
   let edit = $state<{ r: Rule; gi: number } | null>(null)
   let errs = $state<FieldError[]>([])
+  let testOpen = $state(false)
+  let testForm = $state({ interface: 'lan', protocol: 'tcp', source: '192.168.1.100', destination: '1.1.1.1', dest_port: '443' })
+  let testRes = $state<RuleMatchResult | null>(null)
+  let testErr = $state('')
+  let testBusy = $state(false)
+
+  function openTest() {
+    testRes = null
+    testErr = ''
+    const isWan = cur?.kind === 'wan'
+    testForm = {
+      interface: tab,
+      protocol: 'tcp',
+      source: isWan ? '198.51.100.7' : '192.168.1.100',
+      destination: isWan ? '203.0.113.10' : '1.1.1.1',
+      dest_port: '443',
+    }
+    testOpen = true
+  }
+  async function runTest(e: Event) {
+    e.preventDefault()
+    testBusy = true; testErr = ''; testRes = null
+    try {
+      testRes = await post<RuleMatchResult>('/v1/firewall/test', {
+        interface: testForm.interface,
+        protocol: testForm.protocol,
+        source: testForm.source.trim(),
+        destination: testForm.destination.trim(),
+        dest_port: testForm.protocol === 'icmp' ? 0 : Number(testForm.dest_port) || 0,
+      })
+    } catch (err) {
+      testErr = (err as Error).message
+    } finally {
+      testBusy = false
+    }
+  }
 
   function epLabel(v: string) {
     if (v === 'any') return 'Any'
@@ -121,20 +164,21 @@
 <div class="page">
   <div class="page-head">
     <div><h1>Firewall Rules</h1><p>Rules apply to traffic entering an interface, top to bottom. The first match wins.</p></div>
-    {#if !readOnly()}
-      <div class="actions">
+    <div class="actions">
+      <button class="btn" onclick={openTest}><Icon name="search" size={15} />Test match</button>
+      {#if !readOnly()}
         <button class="btn" disabled={resetting} onclick={resetCounters}><Icon name="refresh" size={15} />{resetting ? 'Resetting…' : 'Reset counters'}</button>
         <button class="btn primary" onclick={() => open(null, -1)}><Icon name="plus" size={16} />Add rule</button>
-      </div>
-    {/if}
+      {/if}
+    </div>
   </div>
 
   <section class="card kpi-strip" aria-label="Firewall posture">
-    <div class="kpi">
-      <span class="kk">Engine</span>
-      <span class="kv ok"><span class="dot green"></span>nftables Active</span>
-      <span class="ks">{app.status?.firewall.offload ?? c.system.flow_offload ? 'Flowtable fast-path on' : 'Standard kernel path'}</span>
-    </div>
+    <a class="kpi kpi-link" href="#/diagnostics">
+      <span class="kk">Active Connections</span>
+      <span class="kv">{compact(app.status?.system.conntrack ?? 0)}</span>
+      <span class="ks">{app.status?.firewall.offload ?? c.system.flow_offload ? 'Fast-path acceleration on' : 'Standard forwarding'}</span>
+    </a>
     <div class="kpi">
       <span class="kk">Blocked Packets</span>
       <span class="kv">{compact(totalBlockedPkts)}</span>
@@ -160,19 +204,24 @@
       <thead><tr><th style="width:84px"></th><th>Action</th><th>Protocol</th><th>Source</th><th>Destination</th><th>Port</th><th>Hits</th><th>Description</th><th></th></tr></thead>
       <tbody>
         {#if cur?.kind === 'lan' && mgmtHere}
-          <tr class="sys"><td><Icon name="lock" size={15} /></td><td><span class="badge green">Pass</span></td><td>TCP</td><td>Any</td><td>This router</td><td class="mono">80, {c.management.https_port}</td><td class="muted">—</td><td class="muted">Anti-lockout: web interface always reachable</td><td></td></tr>
+          <tr class="sys"><td><Icon name="lock" size={15} /></td><td><span class="badge green">Pass</span></td><td>TCP</td><td>Any</td><td>This router</td><td class="mono">80, {c.management.https_port}</td>
+            <td class="hits">{#if antiLockoutHits}<span class="mono">{antiLockoutHits.pkts}</span><span class="hsub">{antiLockoutHits.vol}</span>{:else}<span class="muted">0</span>{/if}</td>
+            <td class="muted">Anti-lockout: web interface always reachable</td><td></td></tr>
         {/if}
         {#if cur?.kind === 'lan'}
-          <tr class="sys"><td><Icon name="lock" size={15} /></td><td><span class="badge green">Pass</span></td><td>DNS, DHCP, ICMP</td><td>Any</td><td>This router</td><td class="mono">53, 67</td><td class="muted">—</td><td class="muted">Essential router services (DNS, DHCP, ICMP)</td><td></td></tr>
+          <tr class="sys"><td><Icon name="lock" size={15} /></td><td><span class="badge green">Pass</span></td><td>DNS, DHCP, ICMP</td><td>Any</td><td>This router</td><td class="mono">53, 67</td>
+            <td class="hits">{#if essentialHits}<span class="mono">{essentialHits.pkts}</span><span class="hsub">{essentialHits.vol}</span>{:else}<span class="muted">0</span>{/if}</td>
+            <td class="muted">Essential router services (DNS, DHCP, ICMP)</td><td></td></tr>
         {/if}
         {#if cur?.kind === 'wan'}
           {@const wanCfg = c.wans.find(w => w.id === tab)}
-          {@const wgHits = fmtHits(stats?.wan_guard)}
           <tr class="sys"><td><Icon name="lock" size={15} /></td><td><span class="badge red">Block</span></td><td>Any</td><td>Local subnets, reserved ranges</td><td>Any</td><td>—</td>
-            <td class="hits">{#if wgHits}<span class="mono">{wgHits.pkts}</span><span class="hsub">{wgHits.vol}</span>{:else}<span class="muted">0</span>{/if}</td>
+            <td class="hits">{#if wanGuardCoreHits}<span class="mono">{wanGuardCoreHits.pkts}</span><span class="hsub">{wanGuardCoreHits.vol}</span>{:else}<span class="muted">0</span>{/if}</td>
             <td class="muted">Bogon, spoofed, and IP-option packets</td><td></td></tr>
           {#if !wanCfg?.allow_private}
-            <tr class="sys"><td><Icon name="lock" size={15} /></td><td><span class="badge red">Block</span></td><td>Any</td><td>Private networks</td><td>Any</td><td>—</td><td class="muted">—</td><td class="muted">Except this WAN's local subnet (<a href="#/interfaces/wan">change</a>)</td><td></td></tr>
+            <tr class="sys"><td><Icon name="lock" size={15} /></td><td><span class="badge red">Block</span></td><td>Any</td><td>Private networks</td><td>Any</td><td>—</td>
+              <td class="hits">{#if wanPrivateHits}<span class="mono">{wanPrivateHits.pkts}</span><span class="hsub">{wanPrivateHits.vol}</span>{:else}<span class="muted">0</span>{/if}</td>
+              <td class="muted">Except this WAN's local subnet (<a href="#/interfaces/wan">change</a>)</td><td></td></tr>
           {/if}
         {/if}
         {#each forwards as f}
@@ -206,11 +255,17 @@
         {/each}
         {#if lanHere?.role === 'trusted'}
           {#if guestNets.length}
-            <tr class="sys"><td><Icon name="lock" size={15} /></td><td><span class="badge red">Block</span></td><td>Any</td><td>Any</td><td>{guestNets.map(g => g.name).join(', ')}</td><td>—</td><td class="muted">—</td><td class="muted">Guest networks are isolated</td><td></td></tr>
+            <tr class="sys"><td><Icon name="lock" size={15} /></td><td><span class="badge red">Block</span></td><td>Any</td><td>Any</td><td>{guestNets.map(g => g.name).join(', ')}</td><td>—</td>
+              <td class="hits">{#if guestIsoHits}<span class="mono">{guestIsoHits.pkts}</span><span class="hsub">{guestIsoHits.vol}</span>{:else}<span class="muted">0</span>{/if}</td>
+              <td class="muted">Guest networks are isolated</td><td></td></tr>
           {/if}
-          <tr class="sys"><td><Icon name="lock" size={15} /></td><td><span class="badge green">Pass</span></td><td>Any</td><td>Any</td><td>Any</td><td>—</td><td class="muted">—</td><td class="muted">Trusted network: all remaining traffic allowed (<a href={tab === 'wg' ? '#/vpn/wireguard' : '#/interfaces/lan'}>change</a>)</td><td></td></tr>
+          <tr class="sys"><td><Icon name="lock" size={15} /></td><td><span class="badge green">Pass</span></td><td>Any</td><td>Any</td><td>Any</td><td>—</td>
+            <td class="hits">{#if policyHits}<span class="mono">{policyHits.pkts}</span><span class="hsub">{policyHits.vol}</span>{:else}<span class="muted">0</span>{/if}</td>
+            <td class="muted">Trusted network: all remaining traffic allowed (<a href={tab === 'wg' ? '#/vpn/wireguard' : '#/interfaces/lan'}>change</a>)</td><td></td></tr>
         {:else if lanHere?.role === 'guest' || lanHere?.role === 'iot'}
-          <tr class="sys"><td><Icon name="lock" size={15} /></td><td><span class="badge green">Pass</span></td><td>Any</td><td>Any</td><td>Internet</td><td>—</td><td class="muted">—</td><td class="muted">{lanHere.role === 'guest' ? 'Guest' : 'IoT'} network: internet only (<a href="#/interfaces/lan">change</a>)</td><td></td></tr>
+          <tr class="sys"><td><Icon name="lock" size={15} /></td><td><span class="badge green">Pass</span></td><td>Any</td><td>Any</td><td>Internet</td><td>—</td>
+            <td class="hits">{#if policyHits}<span class="mono">{policyHits.pkts}</span><span class="hsub">{policyHits.vol}</span>{:else}<span class="muted">0</span>{/if}</td>
+            <td class="muted">{lanHere.role === 'guest' ? 'Guest' : 'IoT'} network: internet only (<a href="#/interfaces/lan">change</a>)</td><td></td></tr>
         {/if}
         <tr class="sys"><td><Icon name="lock" size={15} /></td><td><span class="badge red">Block</span></td><td>Any</td><td>Any</td><td>Any</td><td>—</td>
           <td class="hits">{#if ddHits}<span class="mono">{ddHits.pkts}</span><span class="hsub">{ddHits.vol}</span>{:else}<span class="muted">0</span>{/if}</td>
@@ -259,7 +314,54 @@
   </Modal>
 {/if}
 
+{#if testOpen}
+  <Modal title="Test firewall rule match" onclose={() => (testOpen = false)} wide>
+    <form class="stack" onsubmit={runTest}>
+      <p class="muted small m0">Simulate a new packet entering an interface against the currently running firewall policy.</p>
+      <div class="grid3">
+        <div class="field"><label for="ti">Ingress interface</label>
+          <select id="ti" class="input" bind:value={testForm.interface}>{#each ifaces as i}<option value={i.id}>{i.label}</option>{/each}</select></div>
+        <div class="field"><label for="tp">Protocol</label>
+          <select id="tp" class="input" bind:value={testForm.protocol}><option value="tcp">TCP</option><option value="udp">UDP</option><option value="icmp">ICMP</option></select></div>
+        {#if testForm.protocol !== 'icmp'}
+          <div class="field"><label for="tpt">Destination port</label>
+            <input id="tpt" class="input mono" type="number" min="1" max="65535" bind:value={testForm.dest_port} required /></div>
+        {/if}
+      </div>
+      <div class="grid2">
+        <div class="field"><label for="ts">Source IP</label><input id="ts" class="input mono" bind:value={testForm.source} placeholder="192.168.1.100" required /></div>
+        <div class="field"><label for="td">Destination IP</label><input id="td" class="input mono" bind:value={testForm.destination} placeholder="1.1.1.1" required /></div>
+      </div>
+      {#if testErr}<div class="err">{testErr}</div>{/if}
+      {#if testRes}
+        <div class="match-res" class:pass={testRes.verdict === 'pass'} class:block={testRes.verdict === 'block'} class:reject={testRes.verdict === 'reject'}>
+          <div class="row gap-sm">
+            <span class="badge {actionBadge[testRes.verdict]}">{testRes.verdict === 'pass' ? 'Allowed' : testRes.verdict === 'block' ? 'Blocked' : 'Rejected'}</span>
+            <b>{testRes.matched_by}</b>
+            {#if testRes.evaluated > 0}<span class="muted small">({testRes.evaluated} {testRes.evaluated === 1 ? 'rule' : 'rules'} evaluated)</span>{/if}
+          </div>
+          <p class="muted small m0">{testRes.detail}</p>
+        </div>
+      {/if}
+      <div class="row end gap-sm">
+        <button type="button" class="btn" onclick={() => (testOpen = false)}>Close</button>
+        <button type="submit" class="btn primary" disabled={testBusy}>{testBusy ? 'Testing…' : 'Evaluate'}</button>
+      </div>
+    </form>
+  </Modal>
+{/if}
+
 <style>
+  .m0 { margin: 0; }
+  .small { font-size: 13px; }
+  .gap-sm { gap: 10px; flex-wrap: wrap; }
+  .end { justify-content: flex-end; }
+  .match-res { padding: 14px 16px; border-radius: var(--radius-sm); border: 1px solid var(--border-2); background: var(--card-2); display: flex; flex-direction: column; gap: 6px; }
+  .match-res.pass { border-color: var(--green); background: var(--green-soft); }
+  .match-res.block { border-color: var(--red); background: var(--red-soft); }
+  .match-res.reject { border-color: var(--amber); background: var(--amber-soft); }
+  .kpi-link { color: inherit; text-decoration: none; transition: background .12s; }
+  .kpi-link:hover { background: var(--row-hover); color: inherit; }
   .posture { display: flex; align-items: center; gap: 8px; margin: -6px 0 12px; font-size: 12.5px; color: var(--muted); }
   .posture :global(svg) { color: var(--accent-text); flex: none; }
   .sys td { color: var(--muted); background: var(--card-2); }

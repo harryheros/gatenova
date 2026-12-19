@@ -111,7 +111,7 @@ export interface Config {
   multiwan: { mode: 'failover' | 'balance'; interval_sec: number; fail_count: number }
   lans: LAN[]
   dns: DNSConfig
-  firewall: { aliases: Alias[]; rules: Rule[] }
+  firewall: { aliases: Alias[]; rules: Rule[]; log_default_drop?: boolean; quarantined?: string[]; threat_feeds?: ThreatFeeds }
   port_forwards: PortForward[]
   management: { https_port: number; allow_lans: string[]; confirm_seconds: number; ssh?: SSHSettings }
   wireguard: WireGuard
@@ -123,6 +123,40 @@ export interface Config {
   syslog: { enabled: boolean; server: string; port: number; protocol: 'udp' | 'tcp' }
   /** offline: never contact an update server; url: a mirror, '' for GateNova's releases. */
   update: { offline: boolean; url: string }
+  ha?: HAConfig
+}
+
+export interface HAVirtualIP { interface: string; address: string }
+export interface HAConfig {
+  enabled: boolean
+  role: 'primary' | 'standby'
+  virtual_router_id: number
+  priority: number
+  preempt: boolean
+  sync_interface: string
+  peer_address: string
+  sync_port: number
+  shared_secret: string
+  virtual_ips: HAVirtualIP[]
+}
+export interface HAStatus {
+  enabled: boolean
+  role: 'primary' | 'standby' | string
+  vrrp_state: 'master' | 'backup' | 'fault' | 'disabled' | string
+  virtual_router_id: number
+  priority: number
+  peer_address: string
+  peer_reachable: boolean
+  peer_hostname?: string
+  peer_role?: string
+  peer_state?: string
+  in_sync: boolean
+  local_hash?: string
+  peer_hash?: string
+  last_sync?: string
+  last_heartbeat?: string
+  last_error?: string
+  virtual_ips: HAVirtualIP[]
 }
 
 export interface Webhook { id: string; name: string; enabled: boolean; format: 'json' | 'discord' | 'slack' | 'ntfy'; url: string }
@@ -251,10 +285,33 @@ export interface RuleCounter { packets: number; bytes: number }
 export interface FirewallStats {
   rules: Record<string, RuleCounter>
   forwards: Record<string, RuleCounter>
+  system?: Record<string, RuleCounter>
   wan_guard: RuleCounter
   default_drop: RuleCounter
 }
 
+export interface RuleMatchResult {
+  verdict: 'pass' | 'block' | 'reject'
+  matched_by: string
+  rule_id?: string
+  detail: string
+  evaluated: number
+}
+export interface ThreatFeeds {
+  enabled: boolean
+  malware: boolean
+  scanners: boolean
+  custom_lists: string[]
+  allowed_ips: string[]
+}
+export interface ThreatFeedStatus {
+  enabled: boolean
+  ipv4: number
+  ipv6: number
+  blocked: number
+  updated?: string
+  error?: string
+}
 export interface Exposure {
   forwards: { name: string; wan: string; protocol: string; port: string; target: string; source: string }[]
   wan_rules: { id: string; wan: string; description: string; protocol: string; destination: string; port: string }[]
@@ -266,7 +323,7 @@ export interface ConnState { proto: string; state: string; src: string; dst: str
 export interface CapturePacket { time: string; proto: string; src: string; dst: string; length: number; info?: string }
 export interface CaptureResult { interface: string; count: number; truncated?: boolean; filename: string; pcap: string; packets: CapturePacket[] }
 export interface Neighbor { ip: string; mac: string; dev: string; state: string }
-export interface LogEntry { time: string; rule: string; in: string; out: string; src: string; dst: string; proto: string; sport: string; dport: string }
+export interface LogEntry { time: string; rule: string; action?: 'pass' | 'block' | 'reject' | ''; in: string; out: string; src: string; dst: string; proto: string; sport: string; dport: string }
 
 export interface Me { name: string; role: 'admin' | 'viewer'; totp: boolean; created: string; last_login?: string; ip?: string; since?: string }
 

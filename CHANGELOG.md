@@ -1,10 +1,22 @@
 # GateNova Changelog
 
+## 1.1.0 (2026-12-19)
+
+High Availability, automated threat intelligence, and firewall operational polish for **GateNova**.
+
+- **High Availability (Active/Standby)**: unicast VRRP failover (`gatenova-ha.service`) with floating LAN and static WAN virtual IPs, live MASTER/BACKUP/FAULT state tracking, manual failover trigger, split-brain and peer-health alerting, and AES-256-GCM encrypted, replay-protected live configuration synchronization from Primary to Standby (preserving each node's local identity and management IPs).
+- **Automated Threat IP Intelligence Feeds**: built-in Malware & Botnet Netblocks (Spamhaus DROP) and Active Internet Scanners (CINS Army) feeds plus custom HTTPS IP/CIDR blocklists and allowlist overrides, automatically rejecting private/loopback/oversized ranges, refreshing every 12 hours, and reloading kernel sets atomically with live inbound and outbound drop counters.
+- **Firewall Visibility & Built-In Telemetry**: rate-limited logging for default-deny, WAN guard, zone isolation, quarantine, threat-feed, and management protection blocks enabled by default (with an admin toggle on the Firewall Log page), live packet and byte hit counters for every built-in protection rule, color-coded Blocked/Rejected/Allowed action badges, action filtering, and human-readable interface and rule names.
+- **Active Connection Kill & Instant Block**: terminate individual connections from **Diagnostics › States** (`Kill State`), and automatically sever active sessions immediately whenever an IP is blocked from the Firewall Log or a device is quarantined.
+- **One-Click Device Quarantine / Pause**: instantly isolate any LAN client from internet and cross-LAN forwarding by MAC address directly from the **Devices** page while preserving router management access, with one-click restore.
+- **Firewall Rule Match Tester (Policy Lookup)**: simulate any packet (ingress interface, protocol, source IP, destination IP, and port) against the live policy stack—WAN guard, port forwards, anti-lockout/essential rules, ordered user rules, zone policies, and default deny—to see the exact matching rule and verdict in milliseconds.
+- **WireGuard Tunnel as Policy-Based Routing Gateway**: steer specific LANs, VLANs, hosts, or ports out through a WireGuard exit tunnel (`0.0.0.0/0` peer in its own routing table with automatic tunnel NAT) with health-aware failover or strict kill-switch drop mode.
+
 ## 1.0.0 (2026-12-18)
 
 Initial release of **GateNova**, a modern firewall and network operating system for x86-64 machines and virtual machines, built from Debian 13 packages with Go 1.27.5 and managed from the browser.
 
-- **Firewall & WAN security**: per-network nftables rules with live per-rule, per-forward, WAN-guard, and default-drop packet/byte hit counters (with in-place counter reset), host and port aliases, WAN anti-spoofing/reserved/private-source guard, IP-options filtering, real-time filterable firewall log with one-click source IP blocking, port forwarding with NAT loopback, per-network UPnP/NAT-PMP, internet exposure audit, and nftables flowtable fast-path offloading with accurate per-device byte accounting.
+- **Firewall & WAN security**: stateful per-network firewall rules with live per-rule, per-forward, WAN-guard, and default-drop packet/byte hit counters (with in-place counter reset), host and port aliases, WAN anti-spoofing/reserved/private-source guard, IP-options filtering, real-time filterable firewall log with one-click source IP blocking, port forwarding with NAT loopback, per-network UPnP/NAT-PMP, internet exposure audit, and kernel fast-path flow offloading with accurate per-device byte accounting.
 - **WAN, Multi-WAN & policy-based routing**: DHCP, PPPoE (including VLAN-tagged), and static WANs with IPv6 prefix delegation; multi-WAN failover or weighted load balancing with live latency, jitter, and loss probes; ordered IPv4 policy routes with live health-aware failover or strict kill-switch drop mode; static routes and dynamic DNS (Cloudflare, DuckDNS, dynv6, No-IP, and custom HTTPS endpoints).
 - **Networks, DHCP, encrypted DNS & filtering**: untagged LANs, bridges, and 802.1Q VLANs with trusted, IoT, guest, or custom isolation; DHCP with static leases and custom per-LAN DNS servers; local DNS with rebinding protection and optional DNSSEC; unprivileged DNS forwarder (`novad dns-proxy`) supporting DNS over TLS/HTTPS (Cloudflare, Quad9, Google, DNSNova, or custom servers) and built-in malware, phishing, ad/tracker, and custom domain filtering with live block counters and top-blocked reporting.
 - **WireGuard VPN**: remote-access devices with one-time QR code and `.conf` generation plus site-to-site tunnels.
