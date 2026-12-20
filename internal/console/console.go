@@ -318,7 +318,7 @@ func formatStatusLines(st *agent.Status, version string, live bool, w int) []str
 				break
 			}
 			dhcp := fgDarkGray + "----" + reset
-			if lan.DHCP {
+			if lan.DHCP || lan.Relay { // served here or relayed
 				dhcp = green("DHCP")
 			}
 			down, up := "-", "-"
@@ -407,7 +407,7 @@ func formatStatusLines(st *agent.Status, version string, live bool, w int) []str
 				break
 			}
 			dhcp := fgDarkGray + "----" + reset
-			if lan.DHCP {
+			if lan.DHCP || lan.Relay { // served here or relayed
 				dhcp = green("DHCP")
 			}
 			right := ""
@@ -587,6 +587,9 @@ func assignInterfaces(c *client) {
 			cfg.WANs[i].Enabled = false
 		}
 	}
+	if cfg.IPTV.Enabled && (cfg.IPTV.Port == wan || contains(lans, cfg.IPTV.Port)) {
+		cfg.IPTV.Enabled = false // the set-top box's port now belongs to the WAN or LAN
+	}
 	// Remove reassigned ports from secondary untagged LANs to avoid duplicate claims.
 	for i := 1; i < len(cfg.LANs); i++ {
 		if cfg.LANs[i].VLAN != 0 {
@@ -643,19 +646,33 @@ func setLANAddress(c *client) {
 		return
 	}
 	defStart, defEnd := dhcpRange(p)
-	dhcpDefault := 0 // Yes
-	if !l.DHCP.Enabled {
-		dhcpDefault = 1 // No
+	relay, dhcpOn := false, l.DHCP.Serves()
+	if l.DHCP.Relays() {
+		// Requests go to another server: keep that, or switch.
+		choice := chooseDarkButtons("LAN DHCP", []string{
+			"LAN address: " + strong(v),
+			"",
+			"DHCP requests on this LAN go to " + strong(strings.Join(l.DHCP.Relay, ", ")) + ".",
+		}, []button{{Label: "Keep relay"}, {Label: "DHCP server"}, {Label: "Off"}}, 0, "←→ Switch   Enter Confirm   Esc Cancel")
+		if choice < 0 {
+			return
+		}
+		relay, dhcpOn = choice == 0, choice == 1
+	} else {
+		dhcpDefault := 0 // Yes
+		if !dhcpOn {
+			dhcpDefault = 1 // No
+		}
+		dhcpChoice := chooseDarkButtons("LAN DHCP server", []string{
+			"LAN address: " + strong(v),
+			"",
+			"Enable DHCP server on this LAN?",
+		}, []button{{Label: "Yes"}, {Label: "No"}}, dhcpDefault, "←→ Switch   Enter Confirm   Esc Cancel")
+		if dhcpChoice < 0 {
+			return
+		}
+		dhcpOn = dhcpChoice == 0
 	}
-	dhcpChoice := chooseDarkButtons("LAN DHCP server", []string{
-		"LAN address: " + strong(v),
-		"",
-		"Enable DHCP server on this LAN?",
-	}, []button{{Label: "Yes"}, {Label: "No"}}, dhcpDefault, "←→ Switch   Enter Confirm   Esc Cancel")
-	if dhcpChoice < 0 {
-		return
-	}
-	dhcpOn := dhcpChoice == 0
 	start, end := defStart, defEnd
 	if dhcpOn {
 		var errMsg string
@@ -710,7 +727,9 @@ func setLANAddress(c *client) {
 	}
 
 	l.Address = v
-	l.DHCP.Enabled = dhcpOn
+	if !relay {
+		l.DHCP.Enabled, l.DHCP.Mode = dhcpOn, ""
+	}
 	l.DHCP.Start, l.DHCP.End = start, end
 	// Static mappings outside the new subnet would fail validation.
 	keep := []config.StaticLease{}
@@ -728,7 +747,9 @@ func setLANAddress(c *client) {
 		return
 	}
 	lines := []string{green("LAN address set to " + v)}
-	if dhcpOn {
+	if relay {
+		lines = append(lines, "DHCP relay: "+strings.Join(l.DHCP.Relay, ", "))
+	} else if dhcpOn {
 		lines = append(lines, "DHCP range: "+start+" - "+end)
 	} else {
 		lines = append(lines, "DHCP server: Disabled")

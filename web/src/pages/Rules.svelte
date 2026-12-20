@@ -9,6 +9,7 @@
   import Tabs from '../components/Tabs.svelte'
   import Toggle from '../components/Toggle.svelte'
   import Endpoint from '../components/Endpoint.svelte'
+  import { weekDays, scheduleLabel } from '../lib/schedule'
 
   const c = $derived(app.rs!.candidate)
   const ifaces = $derived([
@@ -136,6 +137,9 @@
     if (!edit) return
     const r = clone(edit.r), gi = edit.gi
     if (!['tcp', 'udp', 'tcp/udp'].includes(r.protocol)) r.dest_port = ''
+    // Midnight as an end is the end of the day; every day needs no list.
+    if (r.schedule?.end === '00:00') r.schedule.end = '24:00'
+    if (r.schedule && (r.schedule.days?.length ?? 0) === 7) delete r.schedule.days
     errs = await saveCandidate(cf => {
       if (gi < 0) {
         // New rules go after the last rule of this interface.
@@ -158,6 +162,20 @@
   }
   async function toggle(gi: number, v: boolean) { await saveCandidate(cf => { cf.firewall.rules[gi].enabled = v }, '') }
   const ep = (f: string) => edit ? fieldErr(errs, `firewall.rules[${edit.gi < 0 ? insertIndex(edit.r.interface) : edit.gi}].${f}`) : ''
+  // Schedule: on and off, and the days, kept as the configuration has them.
+  function setScheduled(on: boolean) {
+    if (!edit) return
+    if (on) edit.r.schedule = { start: '22:00', end: '07:00' }
+    else delete edit.r.schedule
+  }
+  const dayOn = (d: string) => !edit?.r.schedule?.days?.length || edit.r.schedule.days.includes(d)
+  function toggleDay(d: string) {
+    const s = edit?.r.schedule
+    if (!s) return
+    const days = weekDays.map(([x]) => x).filter(x => (x === d ? !dayOn(x) : dayOn(x)))
+    if (days.length) s.days = days // at least one day stays
+  }
+  const tz = $derived(app.rs!.running.system.timezone)
   const actionBadge = { pass: 'green', block: 'red', reject: 'amber' } as const
 </script>
 
@@ -242,7 +260,7 @@
             <td>{epLabel(r.destination)}</td>
             <td class="mono">{r.dest_port ? (r.dest_port.startsWith('alias:') ? r.dest_port.slice(6) : r.dest_port) : '—'}</td>
             <td class="hits">{#if !r.enabled}<span class="muted">—</span>{:else if rh}<span class="mono">{rh.pkts}</span><span class="hsub">{rh.vol}</span>{:else}<span class="muted">0</span>{/if}</td>
-            <td>{r.description || '—'}</td>
+            <td>{r.description || (r.schedule ? '' : '—')}{#if r.schedule}{@const on = stats?.schedules?.[r.id]}<div class="when" class:now={on}><Icon name="clock" size={13} /><span>{scheduleLabel(r.schedule, true)}</span>{#if on !== undefined && r.enabled}<span class="state">{on ? 'On now' : 'Off now'}</span>{/if}</div>{/if}</td>
             <td class="actions">
               {#if !readOnly()}
                 <button class="btn ghost icon" title="Move up" disabled={i === 0} onclick={() => move(gi, -1)}><Icon name="chevronUp" size={16} /></button>
@@ -305,6 +323,21 @@
         </div>
       {/if}
       <div class="field"><label for="ds">Description</label><input id="ds" class="input" bind:value={edit.r.description} placeholder="What this rule is for" /></div>
+      <div class="sched">
+        <Toggle checked={!!edit.r.schedule} label="Only at certain times" onchange={setScheduled} />
+        {#if edit.r.schedule}
+          {@const s = edit.r.schedule}
+          <div class="days" role="group" aria-label="Days">
+            {#each weekDays as [d, l]}<button type="button" class="day" class:on={dayOn(d)} aria-pressed={dayOn(d)} onclick={() => toggleDay(d)}>{l}</button>{/each}
+          </div>
+          {#if ep('schedule.days')}<span class="err">{ep('schedule.days')}</span>{/if}
+          <div class="times">
+            <div class="field"><label for="st">From</label><input id="st" class="input mono" type="time" bind:value={s.start} class:invalid={ep('schedule.start')} /><span class="err">{ep('schedule.start')}</span></div>
+            <div class="field"><label for="en">Until</label><input id="en" class="input mono" type="time" value={s.end === '24:00' ? '00:00' : s.end} oninput={(e) => (s.end = (e.currentTarget as HTMLInputElement).value)} class:invalid={ep('schedule.end')} /><span class="err">{ep('schedule.end')}</span></div>
+          </div>
+          <span class="hint">{scheduleLabel({ ...s, end: s.end === '00:00' ? '24:00' : s.end })}, GateNova time ({tz}). {edit.r.action === 'pass' ? 'When it ends, the connections it let through are closed unless something else allows them.' : 'When it starts, the open connections it blocks are closed.'}</span>
+        {/if}
+      </div>
       <div class="row gap"><Toggle bind:checked={edit.r.enabled} label="Enabled" /><Toggle bind:checked={edit.r.log} label="Log matches" /></div>
     </div>
     {#snippet footer()}
@@ -353,6 +386,15 @@
 
 <style>
   .m0 { margin: 0; }
+  .sched { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .days { display: grid; grid-template-columns: repeat(7, minmax(0, 52px)); gap: 6px; }
+  .day { border: 1px solid var(--border-2); background: var(--field); color: var(--muted); border-radius: 999px; padding: 4px 0; font-size: 13px; cursor: pointer; text-align: center; }
+  .day.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); font-weight: 500; }
+  .times { display: grid; grid-template-columns: repeat(2, minmax(0, 170px)); gap: 12px; }
+  .when { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 5px; margin-top: 3px; font-size: 12px; color: var(--muted); }
+  .when :global(svg) { flex: none; }
+  .when .state { padding: 0 6px; border-radius: 999px; background: var(--card-2); font-size: 11px; white-space: nowrap; }
+  .when.now .state { background: var(--accent-soft); color: var(--accent-text); }
   .small { font-size: 13px; }
   .gap-sm { gap: 10px; flex-wrap: wrap; }
   .end { justify-content: flex-end; }

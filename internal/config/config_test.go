@@ -52,3 +52,34 @@ func TestOlderVersionReadsNewerSettings(t *testing.T) {
 		t.Errorf("the factory settings have unknown fields: %v", u)
 	}
 }
+
+// Every connection type can be tagged. A PPPoE line keeps its tag in its
+// PPPoE settings, where a version before 1.3.0 reads it after a rollback
+// from the boot menu; a tag sent for it at the top level moves there.
+func TestWANVLAN(t *testing.T) {
+	c := Default([]string{"eth0", "eth1"})
+	w := &c.WANs[0]
+	if w.LowerDevice() != "eth0" || w.IfName() != "eth0" {
+		t.Fatalf("untagged = %s/%s", w.LowerDevice(), w.IfName())
+	}
+	w.VLAN = 10
+	if w.LowerDevice() != "eth0.10" || w.IfName() != "eth0.10" {
+		t.Errorf("tagged DHCP = %s/%s, want eth0.10", w.LowerDevice(), w.IfName())
+	}
+	w.Type, w.PPPoE = WANPPPoE, &PPPoE{Username: "u", Password: "p"}
+	c.Normalize()
+	if w.VLAN != 0 || w.PPPoE.VLAN != 10 {
+		t.Errorf("PPPoE tag not moved: vlan=%d pppoe.vlan=%d", w.VLAN, w.PPPoE.VLAN)
+	}
+	if w.LowerDevice() != "eth0.10" || w.IfName() != "ppp-wan1" {
+		t.Errorf("tagged PPPoE = %s/%s", w.LowerDevice(), w.IfName())
+	}
+	if !strings.Contains(string(c.Marshal()), `"vlan": 10`) {
+		t.Error("PPPoE tag not saved")
+	}
+	// A PPPoE block left behind by a type change does not tag a DHCP line.
+	w.Type = WANDHCP
+	if w.Tag() != 0 {
+		t.Errorf("DHCP line tagged by leftover PPPoE settings: %d", w.Tag())
+	}
+}

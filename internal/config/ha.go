@@ -161,7 +161,7 @@ func (c *Config) validateHA(v *validator) {
 // dhcpUses says how a LAN's DHCP server could hand out a: "in the DHCP
 // range" or "a DHCP static lease", or "" when it cannot.
 func dhcpUses(l *LAN, a netip.Addr) string {
-	if !l.DHCP.Enabled {
+	if !l.DHCP.Serves() {
 		return ""
 	}
 	start, err1 := netip.ParseAddr(l.DHCP.Start)

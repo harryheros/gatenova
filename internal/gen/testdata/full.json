@@ -19,7 +19,10 @@
   "lans": [
     { "id": "lan", "name": "LAN", "devices": ["eth2", "eth3"], "address": "192.168.1.1/24",
       "dhcp": { "enabled": true, "start": "192.168.1.100", "end": "192.168.1.250", "lease_hours": 12,
-        "static_leases": [ { "mac": "AA:BB:CC:00:11:22", "ip": "192.168.1.10", "name": "nas" } ] },
+        "static_leases": [ { "mac": "AA:BB:CC:00:11:22", "ip": "192.168.1.10", "name": "nas" } ],
+        "options": [ { "code": 42, "type": "ip", "value": "192.168.1.10" }, { "code": 119, "type": "domains", "value": "home.arpa, corp.example.com" },
+          { "code": 66, "type": "text", "value": "tftp.home.arpa" }, { "code": 43, "type": "hex", "value": "01:04:C0:A8:01:0A" },
+          { "code": 46, "type": "hex", "value": "08" } ] },
       "ipv6": { "enabled": true, "subnet_id": 0 } },
     { "id": "iot", "name": "IoT", "role": "iot", "devices": ["eth5"], "address": "10.20.0.1/24",
       "dhcp": { "enabled": true, "start": "10.20.0.50", "end": "10.20.0.200", "lease_hours": 24, "static_leases": [] },
@@ -28,7 +31,7 @@
       "dhcp": { "enabled": true, "start": "10.30.0.100", "end": "10.30.0.250", "lease_hours": 4, "static_leases": [] },
       "ipv6": { "enabled": true, "subnet_id": 3 } },
     { "id": "cams", "name": "Cameras", "role": "custom", "devices": [], "vlan": 40, "parent": "eth5", "address": "10.40.0.1/24",
-      "dhcp": { "enabled": false, "start": "", "end": "", "lease_hours": 12, "static_leases": [] },
+      "dhcp": { "enabled": true, "mode": "relay", "relay": ["192.168.1.5", "172.16.0.5"], "start": "", "end": "", "lease_hours": 12, "static_leases": [] },
       "ipv6": { "enabled": false } }
   ],
   "dns": { "upstream": "custom", "servers": ["1.1.1.1", "2606:4700:4700::1111"], "hosts": [ { "name": "nas.home.arpa", "ip": "192.168.1.10" } ] },
@@ -38,6 +41,10 @@
       { "name": "web", "type": "ports", "values": ["80", "443", "8000-8100"], "description": "" }
     ],
     "rules": [
+      { "id": "kids-night", "interface": "lan", "enabled": true, "action": "block", "source": "192.168.1.60", "destination": "any", "log": true,
+        "description": "Tablet off at night", "schedule": { "days": ["sun", "mon", "tue", "wed", "thu"], "start": "21:30", "end": "07:00" } },
+      { "id": "wan-ssh-day", "interface": "wan2", "enabled": true, "action": "pass", "protocol": "tcp", "source": "any", "destination": "self", "dest_port": "2222",
+        "schedule": { "start": "09:00", "end": "17:00" } },
       { "id": "lan-any", "interface": "lan", "enabled": true, "action": "pass", "source": "lan-net", "destination": "any", "description": "Allow LAN to any" },
       { "id": "iot-no-lan", "interface": "iot", "enabled": true, "action": "block", "source": "iot-net", "destination": "lan-net", "log": true, "description": "IoT cannot reach LAN" },
       { "id": "iot-web", "interface": "iot", "enabled": true, "action": "pass", "protocol": "tcp", "source": "iot-net", "destination": "any", "dest_port": "alias:web", "description": "IoT web only" },

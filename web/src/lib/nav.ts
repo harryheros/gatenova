@@ -5,7 +5,7 @@ export type Group = { label: string; icon: string; tint: string; path?: string; 
 
 export const nav: Group[] = [
   { label: 'Dashboard', icon: 'dashboard', tint: 'blue', path: '/' },
-  { label: 'Interfaces', icon: 'interfaces', tint: 'teal', items: [{ label: 'WAN', path: '/interfaces/wan' }, { label: 'LAN', path: '/interfaces/lan' }] },
+  { label: 'Interfaces', icon: 'interfaces', tint: 'teal', items: [{ label: 'WAN', path: '/interfaces/wan' }, { label: 'LAN', path: '/interfaces/lan' }, { label: 'IPTV', path: '/interfaces/iptv' }] },
   { label: 'Firewall', icon: 'firewall', tint: 'indigo', items: [
     { label: 'Rules', path: '/firewall/rules' }, { label: 'Port Forwards', path: '/firewall/forward' },
     { label: 'Aliases', path: '/firewall/aliases' }, { label: 'Threat Feeds', path: '/firewall/threats' },
@@ -36,6 +36,7 @@ export const keywords: Record<string, string> = {
   '/': 'dashboard home overview traffic health',
   '/interfaces/wan': 'internet pppoe dhcp static ipv6 isp mtu',
   '/interfaces/lan': 'network vlan guest iot bridge subnet',
+  '/interfaces/iptv': 'tv television set-top box stb vlan bridge port',
   '/firewall/rules': 'allow block pass drop',
   '/firewall/forward': 'nat open port dnat',
   '/firewall/aliases': 'groups hosts ports ip subnet',

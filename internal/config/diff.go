@@ -92,6 +92,9 @@ func Diff(a, b *Config) []Change {
 	if !reflect.DeepEqual(a.UPnP, b.UPnP) {
 		add("upnp", "UPnP settings")
 	}
+	if a.IPTV != b.IPTV {
+		add("iptv", "IPTV settings")
+	}
 	if a.Update != b.Update {
 		add("update", "Update settings")
 	}

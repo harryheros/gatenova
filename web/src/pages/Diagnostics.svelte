@@ -2,7 +2,7 @@
   import { labels } from '../lib/labels'
   import { app, toast, ask, readOnly } from '../lib/store.svelte'
   import { get, post } from '../lib/api'
-  import { ifName } from '../lib/net'
+  import { ifName, wanIfName } from '../lib/net'
   import type { ConnState, Neighbor, CaptureResult } from '../lib/types'
   import Tabs from '../components/Tabs.svelte'
   import Icon from '../components/Icon.svelte'
@@ -35,7 +35,7 @@
     const r = app.rs!.running
     const list: { ifname: string; label: string }[] = []
     for (const w of r.wans) {
-      const nm = w.type === 'pppoe' ? 'ppp-' + w.id : w.device
+      const nm = wanIfName(w)
       list.push({ ifname: nm, label: `${w.name} (${nm})` })
     }
     for (const l of r.lans) {

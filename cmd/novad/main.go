@@ -43,7 +43,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-var version = "1.2.1"
+var version = "1.3.0"
 
 var defaultSock = "/run/gatenova/agent.sock"
 
@@ -168,6 +168,15 @@ func runAgent(args []string) error {
 		a.FlushRules()
 	}
 	a.Start()
+	// Stopping (a reboot, an update) saves device usage and line quality
+	// first; they are otherwise written every few minutes.
+	go func() {
+		c := make(chan os.Signal, 1)
+		signal.Notify(c, syscall.SIGTERM, os.Interrupt)
+		<-c
+		a.SaveState()
+		os.Exit(0)
+	}()
 	gid := -1
 	if g, err := user.LookupGroup(*group); err == nil {
 		gid, _ = strconv.Atoi(g.Gid)

@@ -97,7 +97,19 @@ func renderDnsmasq(c *config.Config, dhcpActive bool) []File {
 	}
 	for i := range c.LANs {
 		l := &c.LANs[i]
-		if !l.DHCP.Enabled || !dhcpActive {
+		if !dhcpActive {
+			continue
+		}
+		if l.DHCP.Relays() {
+			// Requests on this LAN go to the servers with the LAN's own
+			// address as the relay address, which picks the server's
+			// scope; their answers come back to that address.
+			for _, s := range l.DHCP.Relay {
+				w("dhcp-relay=%s,%s", lanPrefix(l).Addr(), s)
+			}
+			continue
+		}
+		if !l.DHCP.Serves() {
 			continue
 		}
 		p := lanPrefix(l)
@@ -113,6 +125,9 @@ func renderDnsmasq(c *config.Config, dhcpActive bool) []File {
 			w("dhcp-option=tag:%s,option:dns-server,%s", l.ID, strings.Join(v4, ","))
 		} else {
 			w("dhcp-option=tag:%s,option:dns-server", l.ID)
+		}
+		for _, o := range l.DHCP.Options {
+			w("dhcp-option=tag:%s,%s", l.ID, dhcpOptionArg(o))
 		}
 		for _, sl := range l.DHCP.StaticLeases {
 			mac := strings.ToLower(sl.MAC)
@@ -222,4 +237,34 @@ func renderPPP(c *config.Config, w *config.WAN) File {
 	}
 	o("ipparam %s", w.ID)
 	return File{Path: fmt.Sprintf("%s/%s.options", PPPDir, w.ID), Content: b.String(), Mode: 0o600}
+}
+
+// dhcpOptionArg is an option as dnsmasq reads it, typed so it cannot guess
+// otherwise: addresses as addresses, text quoted, bytes as colon-separated
+// hex (one byte as a one-byte number: dnsmasq reads a lone 0a as text).
+func dhcpOptionArg(o config.DHCPOption) string {
+	val := strings.TrimSpace(o.Value)
+	switch o.Type {
+	case "ip", "domains":
+		list := config.SplitList(val)
+		for i, s := range list {
+			if a, err := netip.ParseAddr(s); err == nil {
+				list[i] = a.String()
+			} else {
+				list[i] = strings.ToLower(s)
+			}
+		}
+		return fmt.Sprintf("%d,%s", o.Code, strings.Join(list, ","))
+	case "hex":
+		b, _ := config.HexBytes(val)
+		if len(b) == 1 {
+			return fmt.Sprintf("%d,%db", o.Code, b[0])
+		}
+		hx := make([]string, len(b))
+		for i, x := range b {
+			hx[i] = fmt.Sprintf("%02x", x)
+		}
+		return fmt.Sprintf("%d,%s", o.Code, strings.Join(hx, ":"))
+	}
+	return fmt.Sprintf("%d,\"%s\"", o.Code, val)
 }

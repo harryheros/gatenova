@@ -4,6 +4,7 @@
   import type { NIC, WAN, FieldError } from '../lib/types'
   import Icon from '../components/Icon.svelte'
   import Logo from '../components/Logo.svelte'
+  import { wanTag, setWanTag } from '../lib/net'
 
   let step = $state(1)
   let nics = $state<NIC[]>([])
@@ -11,11 +12,11 @@
   let wan = $state<WAN>(clone(cand.wans[0]))
   let lanAddr = $state(cand.lans[0].address)
   let lanDevs = $state<string[]>([...cand.lans[0].devices])
-  let dhcpOn = $state(cand.lans[0].dhcp.enabled)
+  let dhcpOn = $state(cand.lans[0].dhcp.enabled && cand.lans[0].dhcp.mode !== 'relay')
   let dhcpStart = $state(cand.lans[0].dhcp.start)
   let dhcpEnd = $state(cand.lans[0].dhcp.end)
   let lastLanPrefix = $state(cand.lans[0].address.replace(/\.\d+\/\d+$/, ''))
-  let vlanText = $state(cand.wans[0].pppoe?.vlan ? String(cand.wans[0].pppoe.vlan) : '')
+  let tag = $state<number | undefined>(wanTag(cand.wans[0]) || undefined)
   let errs = $state<FieldError[]>([])
   let busy = $state(false)
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -79,7 +80,7 @@
     errs = await saveCandidate(c => {
       c.system.timezone = tz || c.system.timezone
       c.wans[0] = { ...wan, enabled: true }
-      if (wan.type === 'pppoe' && c.wans[0].pppoe) c.wans[0].pppoe.vlan = vlanText.trim() ? Number(vlanText) : 0
+      setWanTag(c.wans[0], Number(tag) || 0)
       if (wan.type !== 'pppoe') delete c.wans[0].pppoe
       if (wan.type !== 'static') delete c.wans[0].static
       const l = c.lans[0]
@@ -88,7 +89,7 @@
         l.dhcp.static_leases = []
       }
       l.devices = lanDevs.filter(d => d !== wan.device)
-      l.dhcp.enabled = dhcpOn
+      if (dhcpOn || l.dhcp.mode !== 'relay') { l.dhcp.enabled = dhcpOn; delete l.dhcp.mode }
       if (dhcpOn) {
         const fallback = dhcpRange(lanAddr)
         l.dhcp.start = expandBound(dhcpStart, lanAddr) || fallback?.[0] || l.dhcp.start
@@ -101,6 +102,7 @@
     if (!app.rs?.changes.length || app.rs?.confirm) app.wizard = false
   }
   const e = (p: string) => errs.find(x => x.path === p)?.message ?? ''
+  const vlanErrPath = () => (wan.type === 'pppoe' ? 'wans[0].pppoe.vlan' : 'wans[0].vlan')
 </script>
 
 <div class="backdrop">
@@ -117,19 +119,21 @@
           <button class="choice" class:on={wan.type === id} onclick={() => setType(id as WAN['type'])}><b>{t}</b><span>{d}</span></button>
         {/each}
       </div>
-      <div class="field">
-        <label for="wd">WAN port (to modem)</label>
-        <select id="wd" class="input" bind:value={wan.device}>
-          {#each nics as n}<option value={n.name}>{n.name} — {linkLabel(n)}</option>{/each}
-          {#if !nics.some(n => n.name === wan.device)}<option value={wan.device}>{wan.device}</option>{/if}
-        </select>
+      <div class="grid2">
+        <div class="field">
+          <label for="wd">WAN port (to modem)</label>
+          <select id="wd" class="input" bind:value={wan.device}>
+            {#each nics as n}<option value={n.name}>{n.name} — {linkLabel(n)}</option>{/each}
+            {#if !nics.some(n => n.name === wan.device)}<option value={wan.device}>{wan.device}</option>{/if}
+          </select>
+        </div>
+        <div class="field"><label for="pv">VLAN tag (only if your ISP requires one)</label><input id="pv" class="input" type="number" min="1" max="4094" bind:value={tag} placeholder="None" class:invalid={e(vlanErrPath())} /><span class="err">{e(vlanErrPath())}</span></div>
       </div>
       {#if wan.type === 'pppoe' && wan.pppoe}
         <div class="grid2">
           <div class="field"><label for="pu">Username</label><input id="pu" class="input" class:invalid={e('wans[0].pppoe.username')} bind:value={wan.pppoe.username} autocomplete="off" /><span class="err">{e('wans[0].pppoe.username')}</span></div>
           <div class="field"><label for="pp">Password</label><input id="pp" class="input" type="password" class:invalid={e('wans[0].pppoe.password')} bind:value={wan.pppoe.password} autocomplete="off" /><span class="err">{e('wans[0].pppoe.password')}</span></div>
         </div>
-        <div class="field"><label for="pv">VLAN tag (only if your ISP requires one)</label><input id="pv" class="input" type="number" min="1" max="4094" bind:value={vlanText} placeholder="None" class:invalid={e('wans[0].pppoe.vlan')} /><span class="err">{e('wans[0].pppoe.vlan')}</span></div>
       {/if}
       {#if wan.type === 'static' && wan.static}
         <div class="grid2">

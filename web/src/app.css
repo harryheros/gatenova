@@ -13,6 +13,13 @@
   --card-2: #f4f7fc;
   --card-hover: #ebf1fa;
   --field: #ffffff;
+  /* A field sits a little into its card; a control lights up under the
+     pointer or finger; the phone's tab bar floats as a pane of glass. */
+  --field-inset: inset 0 1.5px 3px rgba(15, 23, 42, 0.09);
+  --glow-touch: rgba(2, 112, 178, 0.16);
+  --bar-glass: rgba(255, 255, 255, 0.84);
+  --bar-rim: rgba(15, 23, 42, 0.08);
+  --bar-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 12px 30px -12px rgba(15, 23, 42, 0.32), 0 2px 6px rgba(15, 23, 42, 0.06);
   --border: #dfe7f2;
   --border-2: #cbd7e8;
   --border-3: #a3b6d1;
@@ -60,7 +67,11 @@
   --bg-glow: radial-gradient(960px 360px at 55% -12%, rgba(56, 189, 248, 0.12), transparent 65%);
   --bg-pattern: none;
   --card-fill: linear-gradient(#ffffff, #ffffff);
-  --card-edge: linear-gradient(#dfe7f2, #dfe7f2);
+  /* Light cards: an edge that darkens toward the bottom and a highlight
+     along the top, the same light-from-above as the dark theme's glass
+     edge, so a white card stands off the pale page. No blur, no see-through. */
+  --card-edge: linear-gradient(180deg, #e3eaf4 0%, #cbd7e7 55%, #b7c6dc 100%);
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 1px 2px rgba(15, 23, 42, 0.05), 0 12px 26px -14px rgba(15, 23, 42, 0.16);
   --card-edge-hover: linear-gradient(#93c5fd, #bfdbfe);
   --seg-on-bg: var(--accent);
   --seg-on-text: #ffffff;
@@ -77,6 +88,11 @@
   --card-2: #1a3868;
   --card-hover: #22467e;
   --field: #0c2147;
+  --field-inset: inset 0 1.5px 3px rgba(0, 4, 16, 0.55);
+  --glow-touch: rgba(140, 215, 255, 0.24);
+  --bar-glass: rgba(12, 32, 70, 0.86);
+  --bar-rim: rgba(140, 195, 255, 0.26);
+  --bar-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 14px 34px -12px rgba(0, 4, 16, 0.9), 0 2px 8px rgba(0, 6, 20, 0.4);
   --border: rgba(125, 180, 255, 0.22);
   --border-2: rgba(140, 195, 255, 0.32);
   --border-3: rgba(165, 214, 255, 0.48);
@@ -125,6 +141,7 @@
   --bg-pattern: linear-gradient(180deg, #0b1f45 0%, #071736 52%, #05112b 100%);
   --card-fill: linear-gradient(180deg, rgba(32, 62, 116, 0.84) 0%, rgba(15, 34, 70, 0.88) 100%);
   --card-edge: linear-gradient(180deg, rgba(150, 215, 255, 0.50) 0%, rgba(125, 180, 255, 0.20) 45%, rgba(125, 180, 255, 0.10) 100%);
+  --card-shadow: var(--shadow);
   --card-edge-hover: linear-gradient(180deg, rgba(150, 236, 252, 0.62) 0%, rgba(125, 200, 255, 0.30) 45%, rgba(125, 188, 255, 0.18) 100%);
   --seg-on-bg: linear-gradient(90deg, rgba(34, 211, 238, 0.30), rgba(139, 92, 246, 0.26));
   --seg-on-text: #ffffff;
@@ -142,6 +159,11 @@
     --card-2: #1a3868;
     --card-hover: #22467e;
     --field: #0c2147;
+    --field-inset: inset 0 1.5px 3px rgba(0, 4, 16, 0.55);
+    --glow-touch: rgba(140, 215, 255, 0.24);
+    --bar-glass: rgba(12, 32, 70, 0.86);
+    --bar-rim: rgba(140, 195, 255, 0.26);
+    --bar-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 14px 34px -12px rgba(0, 4, 16, 0.9), 0 2px 8px rgba(0, 6, 20, 0.4);
     --border: rgba(125, 180, 255, 0.22);
     --border-2: rgba(140, 195, 255, 0.32);
     --border-3: rgba(165, 214, 255, 0.48);
@@ -190,6 +212,7 @@
     --bg-pattern: linear-gradient(180deg, #0b1f45 0%, #071736 52%, #05112b 100%);
     --card-fill: linear-gradient(180deg, rgba(32, 62, 116, 0.84) 0%, rgba(15, 34, 70, 0.88) 100%);
     --card-edge: linear-gradient(180deg, rgba(150, 215, 255, 0.50) 0%, rgba(125, 180, 255, 0.20) 45%, rgba(125, 180, 255, 0.10) 100%);
+    --card-shadow: var(--shadow);
     --card-edge-hover: linear-gradient(180deg, rgba(150, 236, 252, 0.62) 0%, rgba(125, 200, 255, 0.30) 45%, rgba(125, 188, 255, 0.18) 100%);
     --seg-on-bg: linear-gradient(90deg, rgba(34, 211, 238, 0.30), rgba(139, 92, 246, 0.26));
     --seg-on-text: #ffffff;
@@ -243,7 +266,7 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
   background: var(--card-fill) padding-box, var(--card-edge) border-box;
   border: 1px solid transparent;
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
+  box-shadow: var(--card-shadow, var(--shadow));
 }
 .card-pad { padding: 20px 22px; }
 .card-head { display: flex; align-items: center; gap: 12px; padding: 18px 22px 0; }
@@ -270,6 +293,20 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
 .btn.sm { height: 30px; padding: 0 10px; font-size: 13px; border-radius: 8px; }
 .btn.icon { width: 32px; padding: 0; height: 32px; }
 .btn.sm.icon { width: 30px; height: 30px; }
+/* Touch light: where the pointer is over a control, it lights up, and more
+   while pressed (lib/glow.ts says where). No light while nothing moves. */
+.btn, .seg button { position: relative; isolation: isolate; }
+.btn::after, .seg button::after {
+  content: ''; position: absolute; inset: -1px; z-index: -1; border-radius: inherit; pointer-events: none; /* under the label */
+  background: radial-gradient(90px circle at var(--gx, 50%) var(--gy, 50%), var(--glow-touch), transparent 72%);
+  opacity: 0; transition: opacity .3s ease-out;
+}
+/* Only where there is a pointer to follow: on a phone the last tapped
+   button would keep its light (touch screens keep :hover). */
+@media (hover: hover) { .btn:hover:not(:disabled)::after, .seg button:hover::after { opacity: .6; } }
+.btn:active:not(:disabled)::after, .seg button:active::after { opacity: 1; transition-duration: .06s; }
+.btn.primary { --glow-touch: rgba(255, 255, 255, 0.42); }
+.btn.danger, .btn.danger-text { --glow-touch: color-mix(in srgb, var(--red) 20%, transparent); }
 
 /* Forms */
 .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
@@ -280,20 +317,20 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
 .input, select.input, textarea.input {
   height: 38px; padding: 0 12px; border-radius: var(--radius-sm);
   background: var(--field); border: 1px solid var(--border-2); outline: none; width: 100%;
-  transition: border-color .12s, box-shadow .12s;
+  box-shadow: var(--field-inset); transition: border-color .12s, box-shadow .12s;
 }
 .input::placeholder { color: var(--dim); opacity: .75; }
 .input:hover:not(:disabled):not(:focus) { border-color: var(--border-3); }
 textarea.input { height: auto; padding: 10px 12px; resize: vertical; min-height: 80px; }
-.input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.input:focus { border-color: var(--accent); box-shadow: var(--field-inset), 0 0 0 3px var(--accent-soft); }
 .input.invalid { border-color: var(--red); }
-.input.invalid:focus { border-color: var(--red); box-shadow: 0 0 0 3px var(--red-soft); }
+.input.invalid:focus { border-color: var(--red); box-shadow: var(--field-inset), 0 0 0 3px var(--red-soft); }
 .input:disabled { opacity: .6; }
 select.input { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23808a99' stroke-width='2.5'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 12px center; padding-right: 32px; }
 .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .form-actions { display: flex; gap: 10px; justify-content: flex-end; padding-top: 6px; }
-.seg { display: inline-flex; flex-wrap: wrap; align-self: flex-start; max-width: 100%; background: var(--field); border: 1px solid var(--border-2); border-radius: var(--radius-sm); padding: 3px; gap: 2px; }
+.seg { display: inline-flex; flex-wrap: wrap; align-self: flex-start; max-width: 100%; background: var(--field); border: 1px solid var(--border-2); border-radius: var(--radius-sm); padding: 3px; gap: 2px; box-shadow: var(--field-inset); }
 .seg button { border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 7px; cursor: pointer; font-weight: 500; font-size: 13px; white-space: nowrap; }
 .seg button.on { background: var(--seg-on-bg); color: var(--seg-on-text); box-shadow: var(--seg-on-ring); }
 .seg button:disabled { opacity: .5; cursor: default; }

@@ -10,6 +10,8 @@ export interface WAN {
   enabled: boolean
   mtu?: number
   mac?: string
+  /** 802.1Q tag of a DHCP or static line; PPPoE keeps its own in pppoe.vlan. */
+  vlan?: number
   pppoe?: { username: string; password: string; service?: string; vlan?: number }
   static?: { address: string; gateway: string; dns: string[] }
   ipv6: { enabled: boolean; prefix_hint: number }
@@ -22,6 +24,8 @@ export interface WAN {
 }
 
 export interface StaticLease { mac: string; ip: string; name: string }
+export type DHCPOptionType = 'ip' | 'text' | 'hex' | 'domains'
+export interface DHCPOption { code: number; type: DHCPOptionType; value: string }
 
 export type Role = 'trusted' | 'iot' | 'guest' | 'custom'
 export interface LAN {
@@ -33,7 +37,11 @@ export interface LAN {
   parent?: string
   address: string
   // dns: servers handed to devices; empty means the router itself.
-  dhcp: { enabled: boolean; start: string; end: string; lease_hours: number; static_leases: StaticLease[]; dns: string[] }
+  dhcp: {
+    enabled: boolean; start: string; end: string; lease_hours: number; static_leases: StaticLease[]; dns: string[]
+    /** Absent: GateNova hands out addresses. 'relay': requests go to the servers in relay. */
+    mode?: 'relay'; relay?: string[]; options?: DHCPOption[]
+  }
   ipv6: { enabled: boolean; subnet_id: number }
 }
 
@@ -51,7 +59,10 @@ export interface Rule {
   dest_port: string
   log: boolean
   description: string
+  /** Only at these times, in GateNova's time zone. End before start: into the next morning. */
+  schedule?: Schedule
 }
+export interface Schedule { days?: string[]; start: string; end: string }
 
 export interface Alias { name: string; type: 'hosts' | 'ports'; values: string[]; description: string }
 
@@ -119,12 +130,16 @@ export interface Config {
   policy_routes: PolicyRoute[]
   ddns: DDNS[]
   upnp: { enabled: boolean; wan: string; lans: string[] }
+  iptv?: IPTV
   notify: Notify
   syslog: { enabled: boolean; server: string; port: number; protocol: 'udp' | 'tcp' }
   /** offline: never contact an update server; url: a mirror, '' for GateNova's releases. */
   update: { offline: boolean; url: string }
   ha?: HAConfig
 }
+
+/** The provider's TV VLAN on a line's port, bridged to the set-top box's port. */
+export interface IPTV { enabled: boolean; wan?: string; vlan?: number; port?: string }
 
 export interface HAVirtualIP { interface: string; address: string }
 export interface HAConfig {
@@ -247,7 +262,17 @@ export interface WANStatus {
   /** Last probes, oldest first: latency in ms, -1 when lost. */
   history: number[]; jitter_ms: number
   rx_bps: number; tx_bps: number; priority: number; weight: number
+  /** Taken down by hand (state is "down"); Connect, or a restart, brings it back. */
+  disconnected?: boolean
 }
+
+/** One period of a WAN's probes. Latency and jitter average the answered
+ *  ones; loss counts probes sent while the line was up. */
+export interface QualityPoint {
+  t: number; latency_ms: number; max_ms: number; jitter_ms: number
+  loss_pct: number; down_sec: number; probes: number
+}
+export interface QualityHistory { step: number; points: QualityPoint[]; summary: QualityPoint }
 
 export interface Status {
   system: {
@@ -256,7 +281,7 @@ export interface Status {
     conntrack: number; conntrack_max: number; kernel: string; dry_run: boolean
   }
   wans: WANStatus[]
-  lans: { id: string; name: string; ifname: string; address: string; dhcp: boolean; ipv6: string[]; rx_bps: number; tx_bps: number }[]
+  lans: { id: string; name: string; ifname: string; address: string; dhcp: boolean; dhcp_relay?: boolean; ipv6: string[]; rx_bps: number; tx_bps: number }[]
   firewall: { rules: number; port_forwards: number; blocked: number; offload: boolean }
   qos: { enabled: boolean; lines: string[] }
   ipv6: { enabled: boolean; wan: string; prefix: string[] }
@@ -277,7 +302,11 @@ export interface TrafficPoint { t: number; rx: number; tx: number }
 export interface Usage { rx: number; tx: number }
 /** active: heard from in the last minutes; idle: connected but quiet; offline: not seen for 30 minutes. */
 export type DeviceState = 'active' | 'idle' | 'offline'
-export interface Device { mac: string; ip: string; ipv6: string[]; hostname: string; vendor?: string; lan: string; state: DeviceState; online: boolean; static: boolean; lease_end?: number; rx_bps: number; tx_bps: number; today: Usage; month: Usage }
+export interface Device { mac: string; ip: string; ipv6: string[]; hostname: string; vendor?: string; lan: string; state: DeviceState; online: boolean; static: boolean; lease_end?: number; paused?: boolean; paused_until?: number; first_seen?: number; rx_bps: number; tx_bps: number; today: Usage; week: Usage; month: Usage }
+/** One bar of a device's history: an hour, or a day (date, in GateNova's time zone). */
+export interface UsagePoint { t: number; date?: string; rx: number; tx: number }
+/** The last 24 hours and the last 30 days, oldest first. */
+export interface UsageHistory { hours: UsagePoint[]; days: UsagePoint[] }
 export interface EventItem { id: number; time: string; level: 'info' | 'success' | 'warn' | 'error'; text: string }
 export interface HistoryEntry { id: number; time: string; summary: Change[]; note?: string; user?: string }
 export interface NIC { name: string; mac: string; driver: string; carrier: boolean; speed_mbps: number }
@@ -290,6 +319,8 @@ export interface FirewallStats {
   system?: Record<string, RuleCounter>
   wan_guard: RuleCounter
   default_drop: RuleCounter
+  /** Whether each scheduled rule applies now. */
+  schedules?: Record<string, boolean>
 }
 
 export interface RuleMatchResult {

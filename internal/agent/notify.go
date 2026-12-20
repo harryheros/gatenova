@@ -108,6 +108,10 @@ func (n *notifier) observe(c *config.Config, wans []WANStatus, now time.Time) {
 	}
 	for _, w := range wans {
 		o := n.down[w.ID]
+		if w.Disconnected {
+			delete(n.down, w.ID) // down by hand: no outage
+			continue
+		}
 		switch w.State {
 		case "down", "connecting":
 			if o == nil {

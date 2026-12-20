@@ -12,7 +12,7 @@
 # uses a public-looking range because miniupnpd refuses to map ports on a
 # reserved address; nothing leaves the namespaces.
 #
-# Usage: sudo test/netns-e2e.sh [path/to/novad]      (needs root, nft, ip, ping, conntrack, curl, python3; miniupnpd and upnpc for the UPnP checks)
+# Usage: sudo test/netns-e2e.sh [path/to/novad]      (needs root, nft, ip, ping, conntrack, curl, python3; miniupnpd and upnpc for the UPnP checks; dnsmasq and busybox for the DHCP checks)
 set -euo pipefail
 
 NOVAD="${1:-./build/novad}"
@@ -35,6 +35,9 @@ cleanup() {
     pkill -f "novad dns-proxy" 2>/dev/null || true
     pkill -x miniupnpd 2>/dev/null || true
     pkill -f "files.py 192.168.1.50" 2>/dev/null || true
+    pkill -f "gn-e2e-dhcp" 2>/dev/null || true
+    pkill -f "gn-e2e-echo" 2>/dev/null || true
+    pkill -f "gn-e2e-hold" 2>/dev/null || true
     for ns in $R $I1 $I2 $C $G; do ip netns del "$ns" 2>/dev/null || true; done
     rm -rf "$WORK" /var/lib/gatenova /run/gatenova
 }
@@ -107,6 +110,9 @@ for _ in $(seq 100); do
 done
 
 mkdir -p /var/lib/gatenova
+# GateNova has met no device yet (a first start would remember the ones
+# already there without a word).
+echo '[]' > /var/lib/gatenova/known-devices.json
 cat > /var/lib/gatenova/config.json <<'EOF'
 {
   "schema": 1,
@@ -121,10 +127,12 @@ cat > /var/lib/gatenova/config.json <<'EOF'
   ],
   "multiwan": { "mode": "balance", "interval_sec": 1, "fail_count": 2 },
   "lans": [ { "id": "lan", "name": "LAN", "role": "trusted", "devices": ["eth2"], "address": "192.168.1.1/24",
-    "dhcp": { "enabled": true, "start": "192.168.1.100", "end": "192.168.1.200", "lease_hours": 12, "static_leases": [] },
+    "dhcp": { "enabled": true, "start": "192.168.1.100", "end": "192.168.1.200", "lease_hours": 12, "static_leases": [],
+      "options": [ { "code": 42, "type": "ip", "value": "192.168.1.50" }, { "code": 119, "type": "domains", "value": "lan, e2e.test" },
+        { "code": 43, "type": "hex", "value": "01:02:0a" } ] },
     "ipv6": { "enabled": false } },
     { "id": "guest", "name": "Guest", "role": "guest", "devices": [], "vlan": 30, "parent": "eth2", "address": "10.30.0.1/24",
-    "dhcp": { "enabled": true, "start": "10.30.0.100", "end": "10.30.0.200", "lease_hours": 4, "static_leases": [] },
+    "dhcp": { "enabled": true, "mode": "relay", "relay": ["192.168.1.50"], "start": "10.30.0.100", "end": "10.30.0.200", "lease_hours": 4, "static_leases": [] },
     "ipv6": { "enabled": false } } ],
   "dns": { "upstream": "auto", "servers": [], "hosts": [] },
   "firewall": { "aliases": [], "rules": [] },
@@ -149,6 +157,23 @@ done
 exec /usr/bin/systemctl "$@"
 EOF
 chmod +x "$WORK/bin/systemctl"
+cat > "$WORK/bin/networkctl" <<'EOF'
+#!/bin/sh
+# The namespace test has no systemd-networkd, and the real networkctl would
+# act on the host. Links go down and up here instead, and what networkd
+# would put back (each WAN's routing table) is put back.
+case "$1" in
+    down) ip link set "$2" down ;;
+    up)
+        ip link set "$2" up
+        case "$2" in
+            eth0) ip route replace default via 11.0.0.1 dev eth0 table 101 ;;
+            eth1) ip route replace default via 100.64.0.1 dev eth1 table 102 ;;
+        esac ;;
+esac
+exit 0
+EOF
+chmod +x "$WORK/bin/networkctl"
 
 echo "Starting agent..."
 ip netns exec $R env PATH="$WORK/bin:$PATH" "$NOVAD" agent --socket /run/gatenova/agent.sock > "$WORK/agent.log" 2>&1 &
@@ -245,6 +270,37 @@ check "guest cannot reach router services (dropped)" '[ "$(curl_code $G http://1
 check "guest cannot reach the web UI port" '[ "$(curl_code $G http://10.30.0.1:443/)" = 28 ]'
 check "LAN reaches router services (refused: allowed, nothing listening)" '[ "$(curl_code $C http://192.168.1.1:22/)" = 7 ]'
 
+if command -v dnsmasq >/dev/null && busybox udhcpc --help >/dev/null 2>&1; then
+    echo "DHCP relay and options"
+    # The guest network's DHCP server is a host on the LAN; GateNova relays
+    # to it. GateNova's own dnsmasq runs as the agent wrote it (DHCP only:
+    # systemd does not run here, and DNS is tested above).
+    printf '%s\n' "port=0" "interface=lan0" "bind-interfaces" "dhcp-range=10.30.0.150,10.30.0.160,255.255.255.0,1h" \
+        "dhcp-option=3,10.30.0.1" "dhcp-leasefile=$WORK/server.leases" > "$WORK/gn-e2e-dhcp-server.conf"
+    sed -e 's/^port=53$/port=0/' -e 's/^dhcp-script=.*//' -e "s#^dhcp-leasefile=.*#dhcp-leasefile=$WORK/router.leases#" \
+        /run/gatenova/dnsmasq.conf > "$WORK/gn-e2e-dhcp-router.conf"
+    nx $C dnsmasq -C "$WORK/gn-e2e-dhcp-server.conf"
+    nx $R dnsmasq -C "$WORK/gn-e2e-dhcp-router.conf"
+    printf '%s\n' '#!/bin/sh' \
+        '[ "$1" = bound ] && env | grep -E "^(ip|router|ntpsrv|search|opt43)=" | sort > "$OUT"' 'exit 0' > "$WORK/dhcp-env.sh"
+    chmod +x "$WORK/dhcp-env.sh"
+    lease() { # NS IFACE OUT [udhcpc options]: asks for a lease and writes what came with it; configures nothing
+        local ns="$1" ifc="$2" out="$3"; shift 3
+        OUT="$out" nx "$ns" busybox udhcpc -i "$ifc" -n -q -t 4 -T 2 -s "$WORK/dhcp-env.sh" "$@" >/dev/null 2>&1 || true
+        cat "$out" 2>/dev/null || true
+    }
+    got="$(lease $G g30 "$WORK/guest.env")"
+    check "guest device gets an address from the LAN's server through the relay" 'grep -Eq "^ip=10\.30\.0\.1(5[0-9]|60)$" <<<"$got" && grep -qx "router=10.30.0.1" <<<"$got"'
+    check "relay replies pass as answers: no rule opened for them" '! grep -q "sport 67 udp dport 67" <<<"$(nx $R nft list ruleset)"'
+    check "status reports the guest network relaying" '[ "$(api /v1/status | python3 -c "import json,sys; print(json.load(sys.stdin)[\"lans\"][1].get(\"dhcp_relay\"))")" = True ]'
+    got="$(lease $C lan0 "$WORK/lan.env" -O ntpsrv -O search -O 43)"
+    check "LAN device gets an address from GateNova" 'grep -Eq "^ip=192\.168\.1\.(1[0-9][0-9]|200)$" <<<"$got"'
+    check "LAN device gets the extra options" 'grep -qx "ntpsrv=192.168.1.50" <<<"$got" && grep -qx "search=lan e2e.test" <<<"$got" && grep -qx "opt43=01020a" <<<"$got"'
+    pkill -f "gn-e2e-dhcp" 2>/dev/null || true
+else
+    echo "  (dnsmasq or busybox missing: DHCP relay and options not tested)"
+fi
+
 echo "Encrypted DNS"
 # Each ISP hosts a DNS over TLS and HTTPS server at 198.51.100.53 whose
 # answer tells which ISP and which protocol carried the question. The
@@ -337,10 +393,23 @@ check "all new connections use WAN 2" '[ "$(grep -c isp2 <<<"$seen")" -eq 10 ]'
 dot2="$(ask 5053 who.e2e.test)" doh2="$(ask 5054 who.e2e.test)"
 check "encrypted DNS follows the router's traffic to WAN 2" '[ "$dot2" = 203.0.113.2 ] && [ "$doh2" = 203.0.113.12 ]'
 if [ "$dot2" != 203.0.113.2 ] || [ "$doh2" != 203.0.113.12 ]; then echo "    got: TLS $dot2, HTTPS $doh2"; tail -n 5 "$WORK"/proxy-*.log; fi
-check "balance map rewritten" 'nx $R nft list map inet gatenova wan_pick | grep -q "0x00000000-0x00000063 : 0x00000002"'
+check "balance map rewritten" 'grep -q "0x00000000-0x00000063 : 0x00000002" <<<"$(nx $R nft list map inet gatenova wan_pick)"'
 nx $I1 ip link set up0 up
 sleep 4
 check "WAN 1 comes back" '[ "$(wan_state 0)" = up ]'
+
+echo "Disconnecting a line by hand"
+wanctl() { curl -s --unix-socket /run/gatenova/agent.sock -X POST "http://agent/v1/wans/$1/$2"; }
+res="$(wanctl wan1 disconnect)"
+check "WAN 1 disconnects at once, without an apply" 'grep -q "\"ok\":true" <<<"$res" && [ "$(wan_state 0)" = down ] && [ "$(api /v1/status | python3 -c "import json,sys; print(json.load(sys.stdin)[\"wans\"][0].get(\"disconnected\"))")" = True ]'
+check "its interface is down" '! grep -q "state UP" <<<"$(nx $R ip link show eth0)"'
+seen=""
+for _ in $(seq 10); do seen+="$(fetch $C http://198.51.100.10/)"$'\n'; done
+check "new connections use WAN 2 right away" '[ "$(grep -c isp2 <<<"$seen")" -eq 10 ]'
+check "the event log says disconnected, not down" 'python3 -c "import json,sys; t = json.load(sys.stdin)[0][\"text\"]; sys.exit(0 if t.startswith(\"ISP one disconnected\") else 1)" <<<"$(api "/v1/events?limit=1")"'
+wanctl wan1 connect > /dev/null
+check "connected again, WAN 1 comes back" 'eventually "[ \"\$(wan_state 0)\" = up ]"'
+check "a line with a fixed address is not renewed" 'grep -q "nothing to renew" <<<"$(wanctl wan1 reconnect)"'
 
 echo "Apply through the agent"
 api /v1/state | python3 -c '
@@ -389,6 +458,93 @@ curl -s --unix-socket /run/gatenova/agent.sock -X PUT --data-binary @"$WORK/cand
 res="$(curl -s --unix-socket /run/gatenova/agent.sock -X POST http://agent/v1/apply)"
 grep -q confirm <<<"$res" && curl -s --unix-socket /run/gatenova/agent.sock -X POST http://agent/v1/confirm > /dev/null
 check "disabling SSH removes its firewall rule" '! nx $R nft list chain inet gatenova input | grep -F "comment \"SSH\"" >/dev/null'
+
+echo "Pausing a device's internet"
+# An echo service at the internet address, behind both lines (balance mode).
+cat > "$WORK/echo.py" <<'PY'
+# gn-e2e-echo: echoes what it gets on TCP 7
+import socket, threading
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("198.51.100.10", 7)); s.listen()
+def serve(c):
+    with c:
+        while (d := c.recv(256)):
+            c.sendall(d)
+while True:
+    c, _ = s.accept()
+    threading.Thread(target=serve, args=(c,), daemon=True).start()
+PY
+nx $I1 python3 -I "$WORK/echo.py" gn-e2e-echo &
+nx $I2 python3 -I "$WORK/echo.py" gn-e2e-echo &
+for _ in $(seq 50); do nx $I1 ss -ltnH 'sport = :7' | grep -q . && nx $I2 ss -ltnH 'sport = :7' | grep -q . && break; sleep 0.1; done
+# The client keeps one connection open and writes to it every second,
+# logging whether the echo came back.
+cat > "$WORK/hold.py" <<'PY'
+# gn-e2e-hold: one connection, a line a second, "ok" or "lost" each time
+import socket, sys, time
+s = socket.create_connection(("198.51.100.10", 7), 3); s.settimeout(0.8)
+log = open(sys.argv[1], "a", buffering=1)
+for _ in range(300):
+    try:
+        s.sendall(b"x\n"); s.recv(16); log.write("ok\n")
+    except OSError:
+        log.write("lost\n")
+    time.sleep(1)
+PY
+nx $C python3 -I "$WORK/hold.py" "$WORK/hold-pause.log" gn-e2e-hold &
+sleep 2
+mac="$(nx $C cat /sys/class/net/lan0/address)"
+pause() { curl -s --unix-socket /run/gatenova/agent.sock -X POST --data-binary "{\"mac\":\"$mac\"$1}" http://agent/v1/devices/pause; }
+resume() { curl -s --unix-socket /run/gatenova/agent.sock -X POST --data-binary "{\"mac\":\"$mac\"}" http://agent/v1/devices/resume; }
+check "before the pause the open connection works" '[ "$(tail -n 1 "$WORK/hold-pause.log")" = ok ]'
+res="$(pause "")"
+check "the pause takes effect at once, without an apply" 'grep -q "\"paused\":true" <<<"$res" && grep -q "$mac" <<<"$(nx $R nft list set inet gatenova paused_macs)"'
+# A silent line takes the client about two seconds: wait for two.
+check "the device's open internet connection is closed" 'sleep 5; [ "$(tail -n 2 "$WORK/hold-pause.log" | sort -u)" = lost ]'
+check "a new internet connection is blocked" '[ "$(curl_code $C http://198.51.100.10/)" = 28 ]'
+check "the device still reaches GateNova's services" '[ "$(curl_code $C http://192.168.1.1:22/)" = 7 ]'
+check "the device list shows the pause" '[ "$(api /v1/devices | python3 -c "import json,sys; print([d.get(\"paused\") for d in json.load(sys.stdin) if d[\"mac\"] == sys.argv[1]])" "$mac")" = "[True]" ]'
+resume > /dev/null
+check "resumed, the internet works again" 'grep -q isp <<<"$(fetch $C http://198.51.100.10/)"'
+pause ',"minutes":30' > /dev/null
+check "a timed pause goes to the kernel with its time" 'grep -q "$mac timeout 30m" <<<"$(nx $R nft list set inet gatenova paused_macs)"'
+resume > /dev/null
+check "the event log tells who paused and resumed" 'grep -q "Internet paused for" <<<"$(api "/v1/events?limit=50")" && grep -q "Internet resumed for" <<<"$(api "/v1/events?limit=50")"'
+pkill -f "gn-e2e-hold" 2>/dev/null || true
+
+echo "Scheduled rules"
+nx $C python3 -I "$WORK/hold.py" "$WORK/hold.log" gn-e2e-hold &
+sleep 2
+# A block rule for that service from the next full minute (GateNova's time
+# zone is UTC here) for ten minutes.
+read -r start end start_at < <(python3 -c 'import time; t = time.time(); s = (int(t // 60) + (2 if t % 60 > 45 else 1)) * 60; f = lambda x: time.strftime("%H:%M", time.gmtime(x)); print(f(s), f(s + 600), s)')
+api /v1/state | python3 -c '
+import json,sys
+c=json.load(sys.stdin)["candidate"]
+c["firewall"]["rules"].insert(0, {"id": "e2e-sched", "interface": "lan", "enabled": True, "action": "block", "family": "any", "protocol": "tcp",
+    "source": "192.168.1.50", "destination": "198.51.100.10", "dest_port": "7", "log": False, "description": "Echo off",
+    "schedule": {"start": sys.argv[2], "end": sys.argv[3]}})
+json.dump(c, open(sys.argv[1],"w"))' "$WORK/cand-sched.json" "$start" "$end"
+curl -s --unix-socket /run/gatenova/agent.sock -X PUT --data-binary @"$WORK/cand-sched.json" http://agent/v1/candidate > /dev/null
+res="$(curl -s --unix-socket /run/gatenova/agent.sock -X POST http://agent/v1/apply)"
+grep -q confirm <<<"$res" && curl -s --unix-socket /run/gatenova/agent.sock -X POST http://agent/v1/confirm > /dev/null
+# (Listings are read whole before grep: grep -q stopping early would break the pipe.)
+check "scheduled rule loaded behind its switch" 'grep -q "iifname @sched_0" <<<"$(nx $R nft list chain inet gatenova rules_lan)"'
+check "before its time the rule is off" '! grep -q elements <<<"$(nx $R nft list set inet gatenova sched_0)"'
+check "before its time the open connection works" 'sleep 2; [ "$(tail -n 1 "$WORK/hold.log")" = ok ]'
+echo "  (waiting for $start UTC)"
+sleep $(( start_at - $(date +%s) + 4 ))
+check "at its time the rule switches on" 'grep -q "\"eth2\"" <<<"$(nx $R nft list set inet gatenova sched_0)"'
+check "the open connection it now blocks is closed" 'sleep 3; [ "$(tail -n 3 "$WORK/hold.log" | sort -u)" = lost ]'
+check "a new connection to it is blocked" '! nx $C python3 -c "import socket; socket.create_connection((\"198.51.100.10\", 7), 2)" 2>/dev/null'
+check "the device's other traffic still flows" 'grep -q isp <<<"$(fetch $C http://198.51.100.10/)"'
+check "the event log tells the rule started and closed the connection" 'api "/v1/events?limit=50" | grep -q "Echo off started on schedule; closed"'
+pkill -f "gn-e2e-hold" 2>/dev/null || true
+
+echo "New devices"
+cmac="$(nx $C cat /sys/class/net/lan0/address)"
+check "the LAN client was announced as a new device, once" '[ "$(api "/v1/events?limit=200" | python3 -c "import json,sys; print(sum(1 for e in json.load(sys.stdin) if e[\"text\"].startswith(\"New device on LAN: \") and sys.argv[1] in e[\"text\"]))" "$cmac")" = 1 ]'
+check "the device list knows when it was first seen" '[ "$(api /v1/devices | python3 -c "import json,sys; print([bool(d.get(\"first_seen\")) for d in json.load(sys.stdin) if d[\"mac\"] == sys.argv[1]])" "$cmac")" = "[True]" ]'
 
 echo ""
 echo "$PASS passed, $FAIL failed"

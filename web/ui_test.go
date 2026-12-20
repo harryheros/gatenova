@@ -488,3 +488,34 @@ func TestUIPolishRegressions(t *testing.T) {
 		t.Error("Events.svelte must support clearing live events while marking audit log append-only")
 	}
 }
+
+// Frosted glass works in every browser. The CSS minifier (lightningcss)
+// writes the -webkit- copy Safari needs by itself, but where the source has
+// both, standard first, it keeps only the -webkit- one, which Chrome, Edge
+// and Firefox ignore: they drew no blur. So the source has the standard
+// property only, and the built CSS has both.
+func TestBackdropFilterInEveryBrowser(t *testing.T) {
+	found := 0
+	err := filepath.WalkDir("src", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !(strings.HasSuffix(path, ".svelte") || strings.HasSuffix(path, ".css")) {
+			return err
+		}
+		src := read(t, path)
+		found += strings.Count(src, "backdrop-filter:")
+		if strings.Contains(src, "-webkit-backdrop-filter") {
+			t.Errorf("%s writes -webkit-backdrop-filter; write backdrop-filter only", path)
+		}
+		return nil
+	})
+	if err != nil || found < 5 {
+		t.Fatalf("%v; %d backdrop filters found", err, found)
+	}
+	css, _ := filepath.Glob("dist/assets/*.css")
+	for _, f := range css {
+		built := read(t, f)
+		std := regexp.MustCompile(`(^|[;{])backdrop-filter:`).FindAllString(built, -1)
+		if pre := strings.Count(built, "-webkit-backdrop-filter:"); len(std) < pre {
+			t.Errorf("%s: %d -webkit-backdrop-filter but only %d backdrop-filter", f, pre, len(std))
+		}
+	}
+}

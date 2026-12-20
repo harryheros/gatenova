@@ -32,7 +32,8 @@
   const limit = $derived(top ? (width >= 1900 ? 2 : width >= 1720 ? 1 : 0) : fit)
   const modes: [ThemePref, string, string][] = [['light', 'sun', 'Light'], ['dark', 'moon', 'Dark'], ['system', 'monitor', 'System']]
   const layouts: [LayoutPref, string, string][] = [['side', 'layoutSide', 'Side menu'], ['top', 'layoutTop', 'Top menu']]
-  const rank = (w: { state: string; active: boolean }) => (w.state === 'down' || w.state === 'connecting' ? 0 : w.active ? 1 : 2)
+  // A line in trouble first; one disconnected by hand last, it is no news.
+  const rank = (w: { state: string; active: boolean; disconnected?: boolean }) => (w.disconnected ? 3 : w.state === 'down' || w.state === 'connecting' ? 0 : w.active ? 1 : 2)
   const allWans = $derived((app.status?.wans ?? []).filter(w => w.enabled).sort((a, b) => rank(a) - rank(b) || a.priority - b.priority))
   const wans = $derived(allWans.slice(0, limit))
   const more = $derived(allWans.slice(limit))
@@ -62,11 +63,11 @@
     <div class="wide sbox"><Search /></div>
   {/if}
   {#snippet chip(w: typeof allWans[number])}
-    <span class="dot" class:green={w.state === 'up'} class:amber={w.state === 'connecting'} class:red={w.state === 'down'}></span>
+    <span class="dot" class:green={w.state === 'up'} class:amber={w.state === 'connecting'} class:red={w.state === 'down' && !w.disconnected}></span>
     <b>{w.name}</b>
     {#if w.state === 'up'}
       <span class="rate"><Icon name="down" size={12} />{short(w.rx_bps)}</span><span class="rate"><Icon name="up" size={12} />{short(w.tx_bps)}</span>
-    {:else}<span class="st">{w.state === 'connecting' ? 'Connecting' : 'Down'}</span>{/if}
+    {:else}<span class="st" class:off={w.disconnected}>{w.state === 'connecting' ? 'Connecting' : w.disconnected ? 'Disconnected' : 'Down'}</span>{/if}
   {/snippet}
   {#if (limit || !top) && allWans.length}
     <div class="wans wide" class:fill={!top} bind:this={box} bind:clientWidth={boxW}>
@@ -177,7 +178,7 @@
 
 <style>
   .ro { height: 19px; font-size: 11px; }
-  .top { display: flex; align-items: center; gap: 12px; padding: 14px 32px; border-bottom: 1px solid var(--border); background: var(--topbar); backdrop-filter: saturate(180%) blur(18px); -webkit-backdrop-filter: saturate(180%) blur(18px); position: sticky; top: 0; z-index: 20; }
+  .top { display: flex; align-items: center; gap: 12px; padding: 14px 32px; border-bottom: 1px solid var(--border); background: var(--topbar); backdrop-filter: saturate(180%) blur(18px); position: sticky; top: 0; z-index: 20; }
   .burger { display: none; }
   .wans { display: flex; gap: 8px; min-width: 0; }
   .wans.fill { flex: 1 1 0; position: relative; overflow: hidden; }
@@ -189,6 +190,7 @@
   .rate { display: inline-flex; align-items: center; gap: 2px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 46px; }
   .rate :global(svg) { color: var(--dim); }
   .st { color: var(--red-text); font-weight: 500; }
+  .st.off { color: var(--muted); font-weight: 400; }
   .wan.more { color: var(--muted); font-weight: 600; padding: 0 11px; }
   .sbox { flex: 0 1 280px; min-width: 170px; }
   .mbrand { display: none; }

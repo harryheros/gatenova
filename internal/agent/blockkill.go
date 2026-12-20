@@ -3,6 +3,7 @@ package agent
 import (
 	"net/netip"
 	"strings"
+	"time"
 
 	"gatenova/internal/config"
 )
@@ -25,6 +26,8 @@ func (a *Agent) closeNewlyBlocked(prev, next *config.Config) {
 			had[key(r)] = true
 		}
 	}
+	// A scheduled rule closes connections when its time comes, not before.
+	local := time.Now().In(scheduleLocation(next))
 	seen := map[netip.Addr]bool{}
 	var addrs []netip.Addr
 	add := func(x netip.Addr) {
@@ -35,7 +38,7 @@ func (a *Agent) closeNewlyBlocked(prev, next *config.Config) {
 	}
 	for i := range next.Firewall.Rules {
 		r := &next.Firewall.Rules[i]
-		if !r.Enabled || (r.Action != config.ActBlock && r.Action != config.ActReject) || had[key(r)] {
+		if !r.Enabled || (r.Action != config.ActBlock && r.Action != config.ActReject) || had[key(r)] || !r.Active(local) {
 			continue
 		}
 		if x, err := netip.ParseAddr(r.Source); err == nil {

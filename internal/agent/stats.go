@@ -283,6 +283,8 @@ type FirewallStats struct {
 	System      map[string]RuleCounter `json:"system"`
 	WanGuard    RuleCounter            `json:"wan_guard"`
 	DefaultDrop RuleCounter            `json:"default_drop"`
+	// Schedules: whether each scheduled rule applies now.
+	Schedules map[string]bool `json:"schedules,omitempty"`
 }
 
 func parseFirewallStats(out string) FirewallStats {
@@ -465,10 +467,17 @@ type Device struct {
 	Online   bool   `json:"online"`
 	Static   bool   `json:"static"`
 	LeaseEnd int64  `json:"lease_end,omitempty"`
+	// Paused: the device's internet is paused, until PausedUntil (unix
+	// seconds) or, when that is 0, until resumed.
+	Paused      bool  `json:"paused,omitempty"`
+	PausedUntil int64 `json:"paused_until,omitempty"`
+	// FirstSeen: when GateNova first saw the device (unix seconds).
+	FirstSeen int64 `json:"first_seen,omitempty"`
 	// Internet traffic: bits per second now, bytes today and over 30 days.
 	RxBps float64      `json:"rx_bps"`
 	TxBps float64      `json:"tx_bps"`
 	Today UsageCounter `json:"today"`
+	Week  UsageCounter `json:"week"`
 	Month UsageCounter `json:"month"`
 }
 
@@ -523,6 +532,9 @@ func Devices(sys System, cfg *config.Config) []Device {
 		}
 	}
 	for i := range cfg.LANs {
+		if cfg.LANs[i].DHCP.Relays() {
+			continue // another server hands out its addresses; these leases are kept, not used
+		}
 		for _, sl := range cfg.LANs[i].DHCP.StaticLeases {
 			d := get(cfg.LANs[i].ID, sl.MAC)
 			d.IP, d.Static, d.LAN = sl.IP, true, cfg.LANs[i].ID

@@ -39,13 +39,14 @@ type Agent struct {
 	// by an earlier version passed ValidateSaved but not Validate.
 	configWarn string
 
-	events *Events
-	stats  *Stats
-	health *Health
-	ddns   *ddnsState
-	notify *notifier
-	syslog *syslogState
-	usage  *Usage
+	events  *Events
+	stats   *Stats
+	health  *Health
+	ddns    *ddnsState
+	notify  *notifier
+	syslog  *syslogState
+	usage   *Usage
+	quality *Quality
 
 	dnsProxy    *dnsProxyState
 	blocklists  *blocklistState
@@ -56,6 +57,11 @@ type Agent struct {
 	fwLogSince  time.Time
 	failed      failedUnits
 	upd         *updater
+	sched       *schedules
+	pause       *pauses
+	known       *knownDevices
+	// newDeviceKick asks the new device check to look now (a DHCP lease).
+	newDeviceKick chan struct{}
 }
 
 // Degraded explains why the running system may not match the saved settings.
@@ -75,7 +81,7 @@ type pendingConfirm struct {
 }
 
 func New(sys System, version string) *Agent {
-	a := &Agent{sys: sys, store: &store{sys: sys}, Version: version, bootTime: time.Now(), ddns: &ddnsState{last: map[string]DDNSStatus{}}, notify: newNotifier(), syslog: &syslogState{}, usage: newUsage(UsagePath), dnsProxy: &dnsProxyState{}, blocklists: &blocklistState{}, threatFeeds: &threatFeedState{}, ha: newHAState(), upd: newUpdater()}
+	a := &Agent{sys: sys, store: &store{sys: sys}, Version: version, bootTime: time.Now(), ddns: &ddnsState{last: map[string]DDNSStatus{}}, notify: newNotifier(), syslog: &syslogState{}, usage: newUsage(UsagePath), quality: newQuality(QualityPath), dnsProxy: &dnsProxyState{}, blocklists: &blocklistState{}, threatFeeds: &threatFeedState{}, ha: newHAState(), upd: newUpdater(), sched: newSchedules(), pause: newPauses(PausePath), known: newKnownDevices(KnownPath), newDeviceKick: make(chan struct{}, 1)}
 	if sys.DryRun() {
 		a.notify.deliver = func(_ config.Notify, _, ch string, m message) error {
 			slog.Info("dry-run notification", "channel", ch, "title", m.Title)
@@ -213,6 +219,8 @@ func (a *Agent) Boot() error {
 		return err
 	}
 	a.loadThreatSetsFromDisk(a.running)
+	a.schedulesApplied(a.running, true)
+	a.pausesLoaded()
 	a.applied = out
 	return nil
 }
@@ -236,6 +244,9 @@ func (a *Agent) Start() {
 	go a.threatFeedLoop()
 	go a.haLoop()
 	go a.updateLoop()
+	go a.scheduleLoop()
+	go a.newDeviceLoop()
+	a.loadPauses()
 	a.events.Add(LevelInfo, "GateNova %s started", a.Version)
 }
 
@@ -568,6 +579,7 @@ func (a *Agent) applyLocked(cfg *config.Config, force bool) ([]string, error) {
 	}
 
 	// 1. Firewall first: validate with nft -c so a bad ruleset never loads.
+	nftLoaded := false
 	if changed("nft") {
 		if err := a.sys.WriteFile(gen.NftPath, []byte(nft), 0o600); err != nil {
 			return nil, err
@@ -579,9 +591,14 @@ func (a *Agent) applyLocked(cfg *config.Config, force bool) ([]string, error) {
 			return nil, fmt.Errorf("firewall load failed: %w", err)
 		}
 		a.loadThreatSetsFromDisk(cfg)
+		a.pausesLoaded()
+		nftLoaded = true
 		markApplied("nft")
 		reloaded = append(reloaded, "firewall")
 	}
+	// Scheduled rules follow the new settings, also when only their times
+	// changed (which leaves the ruleset as it was).
+	a.schedulesApplied(cfg, nftLoaded)
 	a.applySysctl(out)
 
 	// 2. Interfaces.
@@ -753,6 +770,7 @@ func (a *Agent) applyLocked(cfg *config.Config, force bool) ([]string, error) {
 	a.applyDNSFilter(cfg)
 	a.applyThreatFeeds(cfg)
 	a.applyHA(cfg)
+	a.reassertDisconnected(cfg)
 	return reloaded, nil
 }
 

@@ -2,7 +2,7 @@
 
 > A modern firewall and network operating system for x86 machines and virtual machines, managed from the browser.
 
-[![Version](https://img.shields.io/badge/version-v1.2.1-blue.svg)](https://github.com/harryheros/gatenova/releases)
+[![Version](https://img.shields.io/badge/version-v1.3.0-blue.svg)](https://github.com/harryheros/gatenova/releases)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](#license)
 [![Platform](https://img.shields.io/badge/platform-x86--64%20UEFI-lightgrey.svg)](#install)
 [![CI](https://github.com/harryheros/gatenova/actions/workflows/ci.yml/badge.svg)](https://github.com/harryheros/gatenova/actions/workflows/ci.yml)
@@ -35,12 +35,13 @@ On first boot GateNova creates its settings partition from the free disk space, 
 
 | Area | What you get |
 |---|---|
-| WAN | DHCP, PPPoE (also tagged), static; IPv6 prefix delegation |
-| Multi-WAN | Failover or weighted balancing; latency, jitter and loss |
+| WAN | DHCP, PPPoE or static, tagged or not; IPv6 prefix delegation |
+| Multi-WAN | Failover or weighted balancing; 7 days of line quality |
 | Networks | LANs and VLANs with trusted, IoT, guest or custom access |
-| Firewall | Rules, hit counters, rule tester, threat feeds, quarantine |
+| IPTV | Provider's TV VLAN bridged to a port for the set-top box |
+| Firewall | Rules and schedules, rule tester, threat feeds, quarantine |
 | Port forwarding | Presets, NAT loopback; UPnP and NAT-PMP per network |
-| DHCP and DNS | Fixed IPs, encrypted DNS, DNSSEC, threat/ad filtering |
+| DHCP and DNS | Fixed IPs, relay, encrypted DNS, DNSSEC, threat/ad filtering |
 | WireGuard | Phones by QR code, site-to-site, VPN policy gateway |
 | Routing | Policy routes (WAN/VPN, kill switch), static routes, DDNS |
 | High Availability | Active/Standby VRRP virtual IPs, hand-over, config sync |
@@ -58,6 +59,7 @@ Encrypted DNS sends your devices' lookups to Cloudflare, Quad9, Google, your own
 - **One configuration file.** `config.json` holds the whole gateway. The stateful firewall engine, network interfaces, DHCP/DNS, PPPoE, WireGuard, UPnP, and High Availability VRRP are generated from it and reloaded only where their output changed.
 - **Changes you cannot lock yourself out with.** Edits stay pending until you apply them. A change that could cut off the web interface is undone after 60 seconds unless you confirm it, and the last 50 versions can be restored.
 - **Separated privileges.** The web interface runs as an unprivileged user and passes an allow-list of requests to the agent, the only process running as root. SSH is off unless you turn it on; it opens the console menu for admin accounts only, from the LANs you choose.
+- **Post-quantum key exchange.** The web interface and SSH agree on keys with ML-KEM-768 and X25519 together, as current browsers and OpenSSH 10 do by default, so a session recorded today stays private against a future quantum computer. Each WireGuard device also gets its own preshared key, WireGuard's post-quantum layer.
 - **Updates in a spare slot.** The system is a read-only image. An update, downloaded or uploaded as a file, is written to the spare slot and starts at the next reboot; if it fails to boot three times, the previous version starts again. Only updates signed with the GateNova release key are installed. Settings live on their own partition and are kept.
 - **A fast path for established connections.** Connections that pass the firewall move to kernel fast-path acceleration while still counting in per-device usage.
 
@@ -69,7 +71,8 @@ Processes, the apply sequence, multi-WAN routing, disk layout and security defau
 |---|---|
 | Configuration and apply | Go unit tests, including rollback and history |
 | Firewall ruleset | Loaded into the kernel in a network namespace |
-| Forwarding and isolation | `test/netns-e2e.sh`: 46 checks in namespaces |
+| Forwarding and isolation | `test/netns-e2e.sh`: 76 checks in namespaces |
+| Network interfaces | `test/networkd-check.sh`: 19 checks with systemd-networkd |
 | The disk image | `test/qemu/run.py`: 64 checks in QEMU |
 | The installation disc | `test/qemu/iso.py`: 12 checks of the ISO |
 | Web interface | Type-checked, and driven against a simulated system |
@@ -86,8 +89,9 @@ make novad            # build/novad with the UI embedded
 make dev              # dry-run agent and UI at http://127.0.0.1:8080
 make demo             # static UI with simulated data (web/dist-demo)
 sudo test/netns-e2e.sh build/novad
-sudo make image iso VERSION=1.2.1
-make vm-images release-assets VERSION=1.2.1
+sudo test/networkd-check.sh build/novad
+sudo make image iso VERSION=1.3.0
+make vm-images release-assets VERSION=1.3.0
 ```
 
 `make image` points updates at this repository's latest release; set `GN_UPDATE_URL` to use another server. [test/qemu/run.py](test/qemu/run.py) explains how to run the QEMU test.

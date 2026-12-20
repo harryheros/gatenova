@@ -191,6 +191,7 @@ func TestReadmeCheckCounts(t *testing.T) {
 	readme := readFile(t, "../README.md")
 	for _, c := range []struct{ script, re, phrase string }{
 		{"../test/netns-e2e.sh", `(?m)^\s*check "`, "%d checks in namespaces"},
+		{"../test/networkd-check.sh", `(?m)^\s*check "`, "%d checks with systemd-networkd"},
 		{"../test/qemu/run.py", `(?m)^\s*check\(`, "%d checks in QEMU"},
 		{"../test/qemu/iso.py", `(?m)^\s*check\(`, "%d checks of the ISO"},
 	} {

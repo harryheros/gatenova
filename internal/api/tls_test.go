@@ -4,6 +4,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -179,5 +180,46 @@ func TestSelfSignedFrom120IsKept(t *testing.T) {
 	cs.mu.RUnlock()
 	if !same {
 		t.Error("an unchanged router got a new certificate")
+	}
+}
+
+// The web interface agrees on keys with ML-KEM-768 and X25519 together
+// when the browser can, as current browsers do, and still with X25519
+// alone when it cannot.
+func TestAdminTLSIsPostQuantum(t *testing.T) {
+	cert, err := createSelfSigned(t.TempDir(), "gw", []string{"gw", "localhost"}, []net.IP{net.ParseIP("127.0.0.1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", adminTLS(func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() { _ = c.(*tls.Conn).Handshake(); c.Close() }()
+		}
+	}()
+	for _, tc := range []struct {
+		curves []tls.CurveID
+		want   tls.CurveID
+	}{
+		{nil, tls.X25519MLKEM768}, // a client with today's defaults
+		{[]tls.CurveID{tls.X25519MLKEM768}, tls.X25519MLKEM768},
+		{[]tls.CurveID{tls.X25519}, tls.X25519}, // an older client still connects
+	} {
+		c, err := tls.Dial("tcp", ln.Addr().String(), &tls.Config{InsecureSkipVerify: true, CurvePreferences: tc.curves})
+		if err != nil {
+			t.Fatalf("client %v: %v", tc.curves, err)
+		}
+		if got := c.ConnectionState().CurveID; got != tc.want {
+			t.Errorf("client %v agreed on %v, want %v", tc.curves, got, tc.want)
+		}
+		c.Close()
 	}
 }

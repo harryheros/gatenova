@@ -148,6 +148,16 @@ func RenderNft(c *config.Config, st *NftState) string {
 			setDecl(w, "p_"+a.Name, "inet_service", "interval", true, a.Values)
 		}
 	}
+	// Devices whose internet is paused; the agent fills it, the kernel
+	// drops each one when its time is up.
+	setDecl(w, "paused_macs", "ether_addr", "timeout", false, nil)
+	// Scheduled rules: each matches only while its set holds the rule's
+	// interface. The agent fills and empties the sets on schedule.
+	sched := map[string]string{}
+	for _, s := range ScheduleSets(c) {
+		setDecl(w, s.Set, "ifname", "", false, nil)
+		sched[s.RuleID] = s.Set
+	}
 
 	// Multi-WAN: new outbound connections pick a WAN through this map;
 	// the agent rewrites its elements when a line goes up or down.
@@ -312,6 +322,12 @@ func RenderNft(c *config.Config, st *NftState) string {
 	}
 	w(2, "ct state vmap { established : accept, related : accept, invalid : drop }")
 	w(2, "meta l4proto icmpv6 icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem } accept")
+	// A paused device starts nothing new on the internet, through a WAN
+	// or the VPN gateway; only new connections come this far.
+	w(2, "iifname @lan_ifs ether saddr @paused_macs oifname @wan_ifs counter drop comment \"paused\"")
+	if HasWGPolicyRoutes(c) {
+		w(2, "iifname @lan_ifs ether saddr @paused_macs oifname %s ct mark 0x%x counter drop comment \"paused\"", q(config.WGIfName), WGPolicyMark)
+	}
 	w(2, "iifname @wan_ifs jump wan_guard")
 	if c.Firewall.ThreatFeeds.Enabled {
 		ex4, ex6 := "", ""
@@ -428,6 +444,9 @@ func RenderNft(c *config.Config, st *NftState) string {
 				continue
 			}
 			for _, line := range renderRule(c, &r) {
+				if set := sched[r.ID]; set != "" {
+					line = "iifname @" + set + " " + line
+				}
 				w(2, "%s", line)
 			}
 		}
@@ -483,6 +502,20 @@ func RenderNft(c *config.Config, st *NftState) string {
 	w(1, "}")
 
 	w(0, "}")
+
+	// IPTV: the TV bridge hands GateNova a copy of every broadcast and
+	// multicast frame it carries, the TV streams included. Dropped on the
+	// way in, they cost GateNova nothing, and it stays off that network.
+	w(0, "table bridge gatenova")
+	w(0, "delete table bridge gatenova")
+	if tv := c.IPTVDevice(); tv != "" {
+		w(0, "table bridge gatenova {")
+		w(1, "chain input {")
+		w(2, "type filter hook input priority filter; policy accept;")
+		w(2, "iifname { %s, %s } counter drop comment \"IPTV: not on the TV network\"", q(tv), q(c.IPTV.Port))
+		w(1, "}")
+		w(0, "}")
+	}
 	return b.String()
 }
 
@@ -945,4 +978,25 @@ func contains(xs []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// ScheduleSet ties a scheduled rule to the set that switches it on: while
+// the set holds IfName, the interface the rule is on, the rule applies.
+type ScheduleSet struct {
+	RuleID, Set, IfName string
+}
+
+// ScheduleSets lists the sets of the enabled scheduled rules, in rule order.
+func ScheduleSets(c *config.Config) []ScheduleSet {
+	ifnames := map[string]string{}
+	for _, ifc := range ruleInterfaces(c) {
+		ifnames[ifc.id] = ifc.ifname
+	}
+	var out []ScheduleSet
+	for _, r := range c.Firewall.Rules {
+		if ifn := ifnames[r.Interface]; r.Enabled && r.Schedule != nil && ifn != "" {
+			out = append(out, ScheduleSet{RuleID: r.ID, Set: fmt.Sprintf("sched_%d", len(out)), IfName: ifn})
+		}
+	}
+	return out
 }

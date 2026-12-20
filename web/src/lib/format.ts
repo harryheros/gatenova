@@ -33,6 +33,18 @@ export function duration(sec: number): string {
   return `${sec}s`
 }
 
+/** Milliseconds: one decimal below 10 ms, whole numbers above. */
+export function ms(v: number): string {
+  return (v < 10 ? v.toFixed(1) : Math.round(v).toString()) + ' ms'
+}
+
+/** Packet loss: a little loss never shows as 0%. */
+export function lossPct(v: number): string {
+  if (v <= 0) return '0%'
+  if (v < 0.1) return '<0.1%'
+  return (v < 10 ? Math.round(v * 10) / 10 : Math.round(v)) + '%'
+}
+
 export function since(iso?: string): string {
   if (!iso) return ''
   return duration((Date.now() - new Date(iso).getTime()) / 1000)

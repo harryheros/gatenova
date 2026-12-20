@@ -32,6 +32,7 @@ type Config struct {
 	PolicyRoutes []PolicyRoute `json:"policy_routes"`
 	DDNS         []DDNS        `json:"ddns"`
 	UPnP         UPnP          `json:"upnp"`
+	IPTV         IPTV          `json:"iptv"`
 	Notify       Notify        `json:"notify"`
 	Syslog       Syslog        `json:"syslog"`
 	Update       Update        `json:"update"`
@@ -64,6 +65,10 @@ type WAN struct {
 	Enabled bool    `json:"enabled"`
 	MTU     int     `json:"mtu,omitempty"`
 	MAC     string  `json:"mac,omitempty"` // optional MAC clone
+	// VLAN is the 802.1Q tag the ISP expects on a DHCP or static line (0 =
+	// untagged). PPPoE keeps its tag in PPPoE.VLAN, where versions before
+	// 1.3.0 read it after a rollback from the boot menu.
+	VLAN int `json:"vlan,omitempty"`
 
 	PPPoE  *PPPoE  `json:"pppoe,omitempty"`
 	Static *Static `json:"static,omitempty"`
@@ -155,6 +160,12 @@ type DHCP struct {
 	// DNS servers handed to the LAN's devices, by DHCP (IPv4) and in router
 	// advertisements (IPv6). Empty: the router itself.
 	DNS []string `json:"dns"`
+	// Mode, when Enabled: "" hands out addresses from the range above,
+	// DHCPRelay forwards the LAN's requests to the servers in Relay.
+	Mode  string   `json:"mode,omitempty"`
+	Relay []string `json:"relay,omitempty"`
+	// Options are extra DHCP options handed out with every lease.
+	Options []DHCPOption `json:"options,omitempty"`
 }
 
 // MaxDHCPDNS is how many DNS servers a LAN may hand out.
@@ -268,6 +279,8 @@ type Rule struct {
 	DestPort    string `json:"dest_port"` // "" | 443 | 8000-8100 | alias:<name>
 	Log         bool   `json:"log"`
 	Description string `json:"description"`
+	// Schedule, when set, limits the rule to certain times.
+	Schedule *Schedule `json:"schedule,omitempty"`
 }
 
 // PortForward is the task-shaped way to expose a LAN service. A matching
@@ -433,6 +446,13 @@ func (c *Config) Normalize() {
 		}
 		if w.IPv6.PrefixHint == 0 {
 			w.IPv6.PrefixHint = 56
+		}
+		// A PPPoE line's tag lives in its PPPoE settings (see WAN.VLAN).
+		if w.Type == WANPPPoE && w.PPPoE != nil && w.VLAN != 0 {
+			if w.PPPoE.VLAN == 0 {
+				w.PPPoE.VLAN = w.VLAN
+			}
+			w.VLAN = 0
 		}
 	}
 	for i := range c.LANs {
@@ -636,14 +656,25 @@ func (w *WAN) IfName() string {
 	if w.Type == WANPPPoE {
 		return "ppp-" + w.ID
 	}
-	return w.Device
+	return w.LowerDevice()
 }
 
-// LowerDevice is the Ethernet device carrying the WAN (the VLAN sub-device
-// for tagged PPPoE).
+// Tag is the 802.1Q tag the line uses on its port (0 = untagged).
+func (w *WAN) Tag() int {
+	if w.Type == WANPPPoE {
+		if w.PPPoE != nil {
+			return w.PPPoE.VLAN
+		}
+		return 0
+	}
+	return w.VLAN
+}
+
+// LowerDevice is the Ethernet device carrying the WAN: the port itself, or
+// its VLAN sub-device when the ISP expects a tag.
 func (w *WAN) LowerDevice() string {
-	if w.Type == WANPPPoE && w.PPPoE != nil && w.PPPoE.VLAN > 0 {
-		return fmt.Sprintf("%s.%d", w.Device, w.PPPoE.VLAN)
+	if t := w.Tag(); t > 0 {
+		return fmt.Sprintf("%s.%d", w.Device, t)
 	}
 	return w.Device
 }
@@ -667,6 +698,16 @@ func (c *Config) WANIndex(id string) int {
 		}
 	}
 	return -1
+}
+
+// FindRule is the firewall rule with this ID, or nil.
+func (c *Config) FindRule(id string) *Rule {
+	for i := range c.Firewall.Rules {
+		if c.Firewall.Rules[i].ID == id {
+			return &c.Firewall.Rules[i]
+		}
+	}
+	return nil
 }
 
 func (c *Config) FindWAN(id string) *WAN {

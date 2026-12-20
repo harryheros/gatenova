@@ -72,7 +72,7 @@
   .ring.crit .arc { stroke: var(--red); }
   .ring.crit span { color: var(--red-text); }
   .backdrop {
-    position: fixed; inset: 0; z-index: 55; background: var(--overlay); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+    position: fixed; inset: 0; z-index: 55; background: var(--overlay); backdrop-filter: blur(6px);
     display: flex; align-items: center; justify-content: center; overflow: hidden; overscroll-behavior: contain;
     padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
   }

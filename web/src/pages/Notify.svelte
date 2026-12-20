@@ -23,7 +23,7 @@
   const events: { key: keyof typeof n.events; label: string; hint: string }[] = [
     { key: 'wan_down', label: 'WAN link down', hint: 'Only outages longer than the threshold below. If all WAN links drop, the alert is sent when connectivity returns.' },
     { key: 'login_failures', label: 'Repeated failed sign-ins', hint: 'Five failed attempts from one address within 10 minutes.' },
-    { key: 'new_device', label: 'New device joins', hint: 'Useful for offices; may be noisy on home networks.' },
+    { key: 'new_device', label: 'New device joins', hint: 'Only devices GateNova has never seen before.' },
     { key: 'config_change', label: 'Settings changed', hint: 'Lists the changes that were applied.' },
   ]
   function addHook() { n.webhooks.push({ id: uid('wh'), name: 'Phone', enabled: true, format: 'ntfy', url: '' }) }

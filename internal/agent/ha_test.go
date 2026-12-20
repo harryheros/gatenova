@@ -166,3 +166,26 @@ func TestHAFailoverPausesAndDHCPFollowsMaster(t *testing.T) {
 		t.Fatal("the MASTER does not serve DHCP")
 	}
 }
+
+// IPTV follows the Primary, but the set-top box plugs into a port of each
+// node: a Standby keeps its own, and takes the Primary's while it has none.
+func TestHASyncKeepsLocalIPTVPort(t *testing.T) {
+	primary := config.Default([]string{"eth0", "eth1", "eth2"})
+	primary.LANs[0].Devices = []string{"eth1"}
+	primary.IPTV = config.IPTV{Enabled: true, WAN: "wan1", VLAN: 600, Port: "eth2"}
+	standby := config.Default([]string{"enp1s0", "enp2s0", "enp3s0", "enp4s0"})
+	standby.LANs[0].Devices = []string{"enp2s0"}
+	standby.IPTV = config.IPTV{Port: "enp4s0"}
+
+	merged := mergeHASyncConfig(standby, primary)
+	if got := merged.IPTV; !got.Enabled || got.VLAN != 600 || got.WAN != "wan1" || got.Port != "enp4s0" {
+		t.Errorf("merged IPTV = %+v", got)
+	}
+	if haSyncHash(primary) != haSyncHash(merged) {
+		t.Error("the set-top box port should not count as a difference")
+	}
+	standby.IPTV.Port = ""
+	if got := mergeHASyncConfig(standby, primary).IPTV.Port; got != "eth2" {
+		t.Errorf("Standby without a port of its own got %q", got)
+	}
+}

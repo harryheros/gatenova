@@ -60,7 +60,7 @@
   <div class="modal card" class:wide bind:this={el} tabindex="-1" role="dialog" aria-modal="true" aria-labelledby={titleId}>
     <header>
       <h2 id={titleId}>{title}</h2>
-      <button type="button" class="btn ghost icon" onclick={onclose} aria-label="Close"><Icon name="x" /></button>
+      <button type="button" class="btn icon close" onclick={onclose} aria-label="Close"><Icon name="x" size={17} /></button>
     </header>
     <div class="body">{@render children()}</div>
     {#if footer}<footer>{@render footer()}</footer>{/if}
@@ -69,7 +69,7 @@
 
 <style>
   .backdrop {
-    position: fixed; inset: 0; background: var(--overlay); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+    position: fixed; inset: 0; background: var(--overlay); backdrop-filter: blur(6px);
     display: flex; align-items: center; justify-content: center; z-index: 50; overflow: hidden; overscroll-behavior: contain;
     padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
     animation: fade .12s ease-out;
@@ -78,6 +78,9 @@
   .modal.wide { width: min(780px, 100%); }
   header { flex: none; display: flex; align-items: center; padding: 18px 20px 6px 22px; }
   h2 { margin: 0; font-size: 17px; font-weight: 600; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  /* Closing is a control of its own: a small round button. */
+  .close { flex: none; border-radius: 50%; color: var(--muted); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 1px 2px rgba(15, 23, 42, 0.06); }
+  .close:hover:not(:disabled) { color: var(--text); }
   .body { flex: 1 1 auto; min-height: 0; padding: 12px 22px 18px; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y; }
   footer { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; padding: 14px 22px; border-top: 1px solid var(--border); }
   @media (max-width: 640px), (max-height: 520px) and (max-width: 1000px) {

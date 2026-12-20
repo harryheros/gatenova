@@ -103,12 +103,12 @@
         <a class="node wan {kind(w)}" href="#/interfaces/wan" style={at(wx[i], Y.wan, wanW)}>
           <span class="txt">
             <span class="hd">
-              <span class="dot" class:green={w.state === 'up'} class:amber={w.state === 'connecting'} class:red={w.state === 'down'}></span>
+              <span class="dot" class:green={w.state === 'up'} class:amber={w.state === 'connecting'} class:red={w.state === 'down' && !w.disconnected}></span>
               <b>{w.name}</b>
               {#if w.active}<span class="tag pri">{status.multiwan_mode === 'balance' ? 'Active' : 'Primary'}</span>{:else}<span class="tag">Backup</span>{/if}
             </span>
             <span class="mono">{w.ipv4 || '—'}</span>
-            <span class="sub">{w.state === 'up' ? `${w.latency_ms.toFixed(0)} ms · ↓ ${bps(w.rx_bps)}` : w.state === 'connecting' ? 'Connecting' : 'Down'}</span>
+            <span class="sub">{w.state === 'up' ? `${w.latency_ms.toFixed(0)} ms · ↓ ${bps(w.rx_bps)}` : w.state === 'connecting' ? 'Connecting' : w.disconnected ? 'Disconnected' : 'Down'}</span>
           </span>
         </a>
       {:else}
@@ -236,18 +236,22 @@
   .core .logo { display: grid; place-items: center; flex: none; filter: drop-shadow(0 0 10px rgba(34, 211, 238, 0.55)); }
   .core .txt b { font-size: 14.5px; font-weight: 750; letter-spacing: -0.01em; }
   .core small { font-size: 11px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  /* The heartbeat: two rings leave the router in turn while it carries traffic. */
+  /* The heartbeat: two rings leave the router in turn while it carries
+     traffic. They grow by the same distance on every side (an outline
+     drawn further out, not a stretched copy), so they stay rings and stop
+     short of the nodes around. */
   .beat {
+    --reach: 14px;
     position: absolute; inset: -1px; border-radius: inherit; pointer-events: none;
-    border: 1.5px solid rgba(103, 232, 249, 0.75); opacity: 0;
+    outline: 1.5px solid rgba(103, 232, 249, 0.75); outline-offset: 0; opacity: 0;
     animation: beat 2.6s cubic-bezier(.2, .6, .3, 1) infinite;
   }
   .beat.b2 { animation-delay: .45s; }
-  @keyframes beat { 0% { transform: scale(1); opacity: .85; } 70% { opacity: .12; } 100% { transform: scale(1.32, 1.6); opacity: 0; } }
-  :global(:root[data-theme='light']) .beat { border-color: rgba(2, 132, 199, 0.5); }
+  @keyframes beat { 0% { outline-offset: 0; opacity: .85; } 70% { opacity: .12; } 100% { outline-offset: var(--reach); opacity: 0; } }
+  :global(:root[data-theme='light']) .beat { outline-color: rgba(2, 132, 199, 0.5); }
   @media (prefers-reduced-motion: reduce) {
     .fl { animation: none; }
-    .beat { animation: none; opacity: .3; transform: scale(1.08, 1.18); }
+    .beat { animation: none; opacity: .3; outline-offset: calc(var(--reach) / 2); }
     .beat.b2 { display: none; }
   }
 
@@ -282,7 +286,10 @@
   .compact .group.lans { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .compact .node { position: relative; transform: none; width: 100%; }
   .compact .inet { align-self: center; width: auto; }
-  .compact .core { align-self: center; width: auto; min-width: 60%; }
+  /* The router is the hub of the list: a little more room above and below
+     it, and a shorter heartbeat. */
+  .compact .core { align-self: center; width: auto; min-width: 60%; margin: 10px 0; }
+  .compact .beat { --reach: 9px; }
   .compact .lan { align-items: flex-start; padding: 8px 9px; gap: 7px; }
   .compact .lan .sub { white-space: normal; }
   .compact .lan .mono { font-size: 10.5px; letter-spacing: -0.02em; }

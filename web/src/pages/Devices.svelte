@@ -1,10 +1,11 @@
 <script lang="ts">
   import { bps, bytes } from '../lib/format'
   import { app, ask, readOnly, saveCandidate, toast } from '../lib/store.svelte'
-  import { get } from '../lib/api'
-  import type { Device, FieldError } from '../lib/types'
+  import { get, post } from '../lib/api'
+  import type { Device, FieldError, UsageHistory } from '../lib/types'
   import Icon from '../components/Icon.svelte'
   import Modal from '../components/Modal.svelte'
+  import UsageBars from '../components/UsageBars.svelte'
   import { kind, ipNum, deviceName } from '../lib/devices'
 
   let devices = $state<Device[]>([])
@@ -15,6 +16,15 @@
   $effect(() => { if (app.deviceQuery) { q = app.deviceQuery; app.deviceQuery = '' } })
   let filter = $state<'all' | 'online' | 'offline'>('all')
   let order = $state<'address' | 'usage'>('address')
+  // The period the usage column shows and sorts by; with the list in
+  // address order it is today's.
+  let period = $state<'today' | 'week' | 'month'>('today')
+  const shownPeriod = $derived(order === 'usage' ? period : 'today')
+  const periodWords = { today: 'today', week: 'in 7 days', month: 'in 30 days' } as const
+  const used = (d: Device) => (d[shownPeriod]?.rx ?? 0) + (d[shownPeriod]?.tx ?? 0)
+  let hist = $state<UsageHistory | null>(null)
+  let histErr = $state(false)
+  let histSpan = $state<'hours' | 'days'>('hours')
   let edit = $state<{ d: Device; name: string; ip: string; pin: boolean } | null>(null)
   let errs = $state<FieldError[]>([])
 
@@ -32,9 +42,37 @@
     devices
       .filter(d => filter === 'all' || (filter === 'online') === d.online)
       .filter(d => !q || [d.hostname, d.vendor, d.ip, d.mac, ...(d.ipv6 ?? [])].some(v => v?.toLowerCase().includes(q.toLowerCase())))
-      .sort((a, b) => order === 'usage' ? (b.today?.rx ?? 0) + (b.today?.tx ?? 0) - (a.today?.rx ?? 0) - (a.today?.tx ?? 0) : rank[b.state] - rank[a.state] || safeIpNum(a.ip) - safeIpNum(b.ip))
+      .sort((a, b) => order === 'usage' ? used(b) - used(a) : rank[b.state] - rank[a.state] || safeIpNum(a.ip) - safeIpNum(b.ip))
   )
   const onlineCount = $derived(devices.filter(d => d.online).length)
+  // Pausing internet takes effect at once: no Apply.
+  async function pause(d: Device, opt: { minutes?: number; until?: string }) {
+    try {
+      const r = await post<{ paused_until: number }>('/v1/devices/pause', { mac: d.mac, ...opt })
+      d.paused = true; d.paused_until = r.paused_until || undefined
+      if (edit?.d.mac === d.mac) edit.d = { ...d }
+      toast('ok', `Internet paused for ${deviceName(d)}`)
+      load()
+    } catch (e: any) { toast('err', e?.message ?? 'Could not pause the device.') }
+  }
+  async function resume(d: Device) {
+    try {
+      await post('/v1/devices/resume', { mac: d.mac })
+      d.paused = false; d.paused_until = undefined
+      if (edit?.d.mac === d.mac) edit.d = { ...d }
+      toast('ok', `Internet resumed for ${deviceName(d)}`)
+      load()
+    } catch (e: any) { toast('err', e?.message ?? 'Could not resume the device.') }
+  }
+  // "9:30 PM" today, "Mon 7:00 AM" another day; "" until resumed.
+  function pausedUntil(d: Device) {
+    if (!d.paused_until) return ''
+    const t = new Date(d.paused_until * 1000), today = t.toDateString() === new Date().toDateString()
+    return t.toLocaleString([], today ? { hour: 'numeric', minute: '2-digit' } : { weekday: 'short', hour: 'numeric', minute: '2-digit' })
+  }
+  // Seen for the first time in the last day.
+  const isNew = (d: Device) => !!d.first_seen && Date.now() / 1000 - d.first_seen < 86400
+  const pauseOptions: [string, { minutes?: number; until?: string }][] = [['30 min', { minutes: 30 }], ['1 hour', { minutes: 60 }], ['Until morning', { until: 'morning' }], ['Until resumed', {}]]
   const quarantinedSet = $derived(new Set((app.rs?.candidate.firewall.quarantined ?? []).map(m => m.toLowerCase())))
   const isQuarantined = (d: Device) => quarantinedSet.has(d.mac.toLowerCase())
 
@@ -69,6 +107,16 @@
     if (readOnly()) return
     errs = []
     edit = { d, name: d.hostname || '', ip: d.ip, pin: true }
+    loadHistory(d)
+  }
+  async function loadHistory(d: Device) {
+    hist = null; histErr = false
+    const q = new URLSearchParams({ mac: d.mac })
+    if (d.ip) q.set('ip', d.ip)
+    try {
+      const h = await get<UsageHistory>('/v1/devices/usage?' + q)
+      if (edit?.d.mac === d.mac) hist = h // still the open device
+    } catch { if (edit?.d.mac === d.mac) histErr = true }
   }
   async function save() {
     if (!edit) return
@@ -99,6 +147,7 @@
     <div class="actions">
       <div class="search"><Icon name="search" size={16} /><input class="input" placeholder="Search devices" bind:value={q} /></div>
       <div class="seg" role="group" aria-label="Order">{#each [['address', 'By address'], ['usage', 'By usage']] as [o, l]}<button class:on={order === o} onclick={() => (order = o as typeof order)}>{l}</button>{/each}</div>
+      {#if order === 'usage'}<div class="seg" role="group" aria-label="Usage period">{#each [['today', 'Today'], ['week', '7 days'], ['month', '30 days']] as [p, l]}<button class:on={period === p} onclick={() => (period = p as typeof period)}>{l}</button>{/each}</div>{/if}
       <div class="seg" role="group" aria-label="Status filter">{#each ['all', 'online', 'offline'] as f}<button type="button" class:on={filter === f} onclick={() => (filter = f as typeof filter)}>{f[0].toUpperCase() + f.slice(1)}</button>{/each}</div>
     </div>
   </div>
@@ -108,10 +157,10 @@
       <button class="mrow" class:gone={!d.online} disabled={readOnly()} onclick={() => open(d)}>
         <span class="dic"><Icon name={kind(d)} size={18} /></span>
         <span class="mtxt">
-          <span class="dn">{deviceName(d)}{#if isQuarantined(d)} <span class="badge red">Quarantined</span>{/if}</span>
-          <span class="ms"><span class="dot {d.state}" title={stateHelp[d.state]}></span><span class="mono">{addr(d)}</span>{#if d.hostname && d.vendor}<span>· {d.vendor}</span>{/if}{#if d.static}<span class="fx"><Icon name="pin" size={11} />Fixed</span>{/if}</span>
+          <span class="dn">{deviceName(d)}{#if isQuarantined(d)} <span class="badge red">Quarantined</span>{:else if d.paused} <span class="badge amber">Paused</span>{:else if isNew(d)} <span class="badge blue">New</span>{/if}</span>
+          <span class="ms"><span class="dot {d.state}" title={stateHelp[d.state]}></span><span class="mono">{addr(d)}</span>{#if d.static}<span class="fx" title="Fixed address" aria-label="Fixed address"><Icon name="pin" size={11} /></span>{/if}{#if d.hostname && d.vendor}<span class="vd">· {d.vendor}</span>{/if}</span>
         </span>
-        <span class="mu">{#if d.rx_bps > 0}<span class="live">↓ {bps(d.rx_bps)}</span>{/if}<span class="muted">{bytes(d.today.rx + d.today.tx)} today</span></span>
+        <span class="mu">{#if d.rx_bps > 0}<span class="live">↓ {bps(d.rx_bps)}</span>{/if}<span class="muted">{bytes(used(d))}{order === 'address' ? ' today' : ''}</span></span>
         {#if !readOnly()}<Icon name="chevron" size={16} />{/if}
       </button>
     {:else}
@@ -121,7 +170,7 @@
 
   <div class="card table-wrap desk">
     <table class="t">
-      <thead><tr><th>Device</th><th>IP address</th><th class="mac">MAC address</th>{#if manyLANs}<th>Network</th>{/if}<th>Speed</th><th>Used today</th><th></th></tr></thead>
+      <thead><tr><th>Device</th><th>IP address</th><th class="mac">MAC address</th>{#if manyLANs}<th>Network</th>{/if}<th>Speed</th><th>Used {periodWords[shownPeriod]}</th><th></th></tr></thead>
       <tbody>
         {#each shown as d (d.mac)}
           <tr class:gone={!d.online}>
@@ -129,7 +178,7 @@
               <div class="dev">
                 <span class="dic"><Icon name={kind(d)} size={18} /></span>
                 <div>
-                  <div class="dn">{deviceName(d)}{#if isQuarantined(d)} <span class="badge red">Quarantined</span>{/if}</div>
+                  <div class="dn">{deviceName(d)}{#if isQuarantined(d)} <span class="badge red">Quarantined</span>{:else if d.paused} <span class="badge amber" title={d.paused_until ? `Until ${pausedUntil(d)}` : 'Until resumed'}>Paused</span>{:else if isNew(d)} <span class="badge blue" title={`First seen ${new Date(d.first_seen! * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`}>New</span>{/if}</div>
                   <div class="ds"><span class="dot {d.state}" title={stateHelp[d.state]}></span><span title={stateHelp[d.state]}>{stateName(d)}</span>{#if d.static}<span class="fx" title="Always gets this address"><Icon name="pin" size={11} />Fixed</span>{/if}</div>
                 </div>
               </div>
@@ -138,9 +187,10 @@
             <td class="mono mac"><button class="cp" title="Copy" onclick={() => copy(d.mac)}>{d.mac}</button>{#if d.vendor}<br /><span class="muted vend">{d.vendor}</span>{/if}</td>
             {#if manyLANs}<td>{lanName(d.lan)}</td>{/if}
             <td class="nowrap use">{#if d.rx_bps > 0 || d.tx_bps > 0}↓ {bps(d.rx_bps)}<br /><span class="muted">↑ {bps(d.tx_bps)}</span>{:else}<span class="muted">—</span>{/if}</td>
-            <td class="nowrap use" title={`Last 30 days: ↓ ${bytes(d.month.rx)} · ↑ ${bytes(d.month.tx)}`}>↓ {bytes(d.today.rx)}<br /><span class="muted">↑ {bytes(d.today.tx)}</span></td>
+            <td class="nowrap use">↓ {bytes(d[shownPeriod].rx)}<br /><span class="muted">↑ {bytes(d[shownPeriod].tx)}</span></td>
             <td class="actions">
               {#if !readOnly()}
+                {#if d.paused}<button class="btn sm" title={d.paused_until ? `Paused until ${pausedUntil(d)}` : 'Paused until resumed'} onclick={() => resume(d)}>Resume</button>{/if}
                 <button class="btn sm" class:q-btn={!isQuarantined(d)} title={isQuarantined(d) ? 'Restore network access' : 'Quarantine device'} onclick={() => toggleQuarantine(d)}>{isQuarantined(d) ? 'Restore' : 'Quarantine'}</button>
                 <button class="btn sm" title="Edit device" onclick={() => open(d)}><Icon name="edit" size={14} />Edit</button>
                 {#if d.static}<button class="btn ghost icon" title="Release fixed IP" onclick={() => unpin(d)}><Icon name="x" size={15} /></button>{/if}
@@ -158,27 +208,56 @@
 {#if edit}
   {@const ipErr = errs.find(e => e.path.endsWith('.ip'))?.message ?? ''}
   {@const nmErr = errs.find(e => e.path.endsWith('.name'))?.message ?? ''}
-  <Modal title="Edit device" onclose={() => (edit = null)}>
+  {@const relayed = app.rs!.candidate.lans.find(l => l.id === edit!.d.lan && l.dhcp.enabled && l.dhcp.mode === 'relay')}
+  <Modal title={relayed ? (edit.d.hostname || edit.d.ip || 'Device') : 'Edit device'} onclose={() => (edit = null)}>
     <div class="stack">
+      {#if relayed}
+        <p class="muted rl">Names and fixed addresses on {relayed.name} come from its DHCP server, <span class="mono">{(relayed.dhcp.relay ?? []).join(', ')}</span>.</p>
+      {:else}
       <div class="field"><label for="dn">Hostname</label><input id="dn" class="input" bind:value={edit.name} placeholder="living-room-tv" class:invalid={nmErr} />
         <span class="err">{nmErr}</span>
         <span class="hint">Reachable as <span class="mono">{cleanHost(edit.name) || 'name'}.{app.rs!.candidate.system.domain}</span></span></div>
       <div class="field"><label for="di">Fixed IPv4 address</label><input id="di" class="input mono" bind:value={edit.ip} placeholder="192.168.1.50" class:invalid={ipErr} />
         <span class="err">{ipErr}</span>
         <span class="hint">Assigns a static DHCP lease for port forwards and firewall rules.</span></div>
-      <div class="usage"><span class="muted">Internet usage</span><span>Today ↓ {bytes(edit.d.today.rx)} · ↑ {bytes(edit.d.today.tx)}</span><span>30 days ↓ {bytes(edit.d.month.rx)} · ↑ {bytes(edit.d.month.tx)}</span></div>
+      {/if}
+      <div class="usage">
+        <div class="uh"><span class="muted">Internet usage</span>
+          <div class="seg sm" role="group" aria-label="History">{#each [['hours', '24 hours'], ['days', '30 days']] as [k, l]}<button type="button" class:on={histSpan === k} onclick={() => (histSpan = k as typeof histSpan)}>{l}</button>{/each}</div>
+        </div>
+        {#if hist}<UsageBars points={histSpan === 'hours' ? hist.hours : hist.days} mode={histSpan} />
+        {:else}<div class="hph muted">{histErr ? 'Usage history is not available right now.' : 'Loading…'}</div>{/if}
+        <div class="tot">{#each [['Today', edit.d.today], ['7 days', edit.d.week], ['30 days', edit.d.month]] as [l, u]}{@const c = u as Device['today']}<div><span class="muted">{l}</span><span>↓ {bytes(c.rx)}</span><span>↑ {bytes(c.tx)}</span></div>{/each}</div>
+      </div>
+      <div class="pause">
+        {#if edit.d.paused}
+          <span class="pz"><Icon name="clock" size={15} />Internet paused {edit.d.paused_until ? `until ${pausedUntil(edit.d)}` : 'until resumed'}</span>
+          <button type="button" class="btn sm" onclick={() => resume(edit!.d)}>Resume</button>
+        {:else}
+          <span class="muted">Pause internet</span>
+          <div class="popts">{#each pauseOptions as [l, o]}<button type="button" class="btn sm" onclick={() => pause(edit!.d, o)}>{l}</button>{/each}</div>
+        {/if}
+      </div>
       <div class="muted mono">{edit.d.mac}</div>
       <div class="row gap">
         <button type="button" class="btn sm" class:q-btn={!isQuarantined(edit.d)} onclick={async () => { await toggleQuarantine(edit!.d); edit = null }}>{isQuarantined(edit.d) ? 'Restore access' : 'Quarantine device'}</button>
-        {#if edit.d.static}<button type="button" class="btn ghost sm rel" onclick={async () => { if (await unpin(edit!.d)) edit = null }}><Icon name="x" size={14} />Release fixed IP</button>{/if}
+        {#if edit.d.static && !relayed}<button type="button" class="btn ghost sm rel" onclick={async () => { if (await unpin(edit!.d)) edit = null }}><Icon name="x" size={14} />Release fixed IP</button>{/if}
       </div>
     </div>
-    {#snippet footer()}<button class="btn" onclick={() => (edit = null)}>Cancel</button><button class="btn primary" onclick={save}>Save</button>{/snippet}
+    {#snippet footer()}{#if relayed}<button class="btn" onclick={() => (edit = null)}>Close</button>{:else}<button class="btn" onclick={() => (edit = null)}>Cancel</button><button class="btn primary" onclick={save}>Save</button>{/if}{/snippet}
   </Modal>
 {/if}
 
 <style>
-  .usage { display: flex; flex-direction: column; gap: 2px; font-size: 13px; padding: 10px 12px; background: var(--card-2); border-radius: 8px; }
+  .rl { margin: 0; font-size: 13px; }
+  .usage { display: flex; flex-direction: column; gap: 8px; font-size: 13px; padding: 10px 12px; background: var(--card-2); border-radius: 8px; }
+  .uh { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .seg.sm { align-self: center; padding: 2px; }
+  .seg.sm button { padding: 3px 10px; font-size: 12px; }
+  .hph { height: 150px; display: grid; place-items: center; font-size: 12.5px; }
+  .tot { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; font-size: 12.5px; }
+  .tot div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .tot span { white-space: nowrap; }
   .use { font-size: 12.5px; line-height: 1.45; }
   .mu { display: flex; flex-direction: column; align-items: flex-end; font-size: 12px; text-align: right; white-space: nowrap; flex: none; }
   .mu .live { color: var(--accent-text); font-weight: 600; }
@@ -211,10 +290,18 @@
   .ms { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); min-width: 0; overflow: hidden; }
   .ms .dot { width: 6px; height: 6px; box-shadow: none; flex: none; }
   .ms .mono { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .ms > span:not(.mono) { white-space: nowrap; }
+  /* Short of room, the vendor gives way before the address does. */
+  .ms .mono { flex-shrink: 0; max-width: 100%; }
+  .ms .vd { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .fx { display: inline-flex; align-items: center; gap: 3px; color: var(--accent-text); flex: none; }
   .mrow.gone .dic { background: var(--card-2); color: var(--dim); }
   .mrow.gone .dn { color: var(--muted); }
   .rel { align-self: flex-start; }
+  .pause { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; font-size: 13px; }
+  .pause .pz { display: inline-flex; align-items: center; gap: 6px; color: var(--amber-text); font-weight: 500; }
+  .pause .pz + .btn { margin-left: auto; }
+  .popts { display: flex; flex-wrap: wrap; gap: 6px; }
   .q-btn { color: var(--red-text); }
   .q-btn:hover:not(:disabled) { background: var(--red-soft); border-color: var(--red); color: var(--red-text); }
   .gap { gap: 10px; flex-wrap: wrap; }

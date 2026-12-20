@@ -23,26 +23,31 @@
 <style>
   .mnav { display: none; }
   @media (max-width: 760px), (max-height: 520px) and (max-width: 1000px) {
+    /* A pane of glass floating above the page's bottom edge. */
     .mnav {
-      display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; left: 0; right: 0; bottom: 0; z-index: 22;
-      background: var(--topbar); backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px);
-      border-top: 1px solid var(--border);
-      padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
-    }
-    :global(:root[data-theme='dark']) .mnav { background: #0a1c3f; backdrop-filter: none; -webkit-backdrop-filter: none;
+      display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; z-index: 22;
+      left: max(10px, env(safe-area-inset-left)); right: max(10px, env(safe-area-inset-right));
+      bottom: calc(8px + env(safe-area-inset-bottom));
+      padding: 5px; border-radius: 26px; border: 1px solid var(--bar-rim);
+      background: var(--bar-glass); backdrop-filter: saturate(180%) blur(24px);
+      box-shadow: var(--bar-shadow);
     }
     a {
-      display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 5px 4px; margin: 0 2px;
-      border-radius: 10px; color: var(--dim); font-size: 10.5px; font-weight: 500; position: relative;
+      display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 4px;
+      border-radius: 21px; color: var(--dim); font-size: 10.5px; font-weight: 500; position: relative; isolation: isolate;
       transition: background .14s, color .14s;
     }
     a.on { color: var(--accent-text); background: var(--accent-soft); font-weight: 600; }
-    a.on::before { content: ''; position: absolute; top: 0; left: 25%; right: 25%; height: 2px; border-radius: 2px; background: var(--cyan); }
     a:hover { color: var(--text); }
+    a::after {
+      content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
+      background: radial-gradient(60px circle at var(--gx, 50%) var(--gy, 50%), var(--glow-touch), transparent 72%);
+      opacity: 0; transition: opacity .3s ease-out;
+    }
+    a:active::after { opacity: 1; transition-duration: .06s; }
   }
   @media (max-height: 520px) and (max-width: 1000px) {
-    .mnav { padding-top: 3px; padding-bottom: calc(3px + env(safe-area-inset-bottom)); padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
-    a { flex-direction: row; justify-content: center; gap: 7px; padding: 7px 0; font-size: 12px; }
-    a.on::before { display: none; }
+    .mnav { padding: 3px; bottom: calc(6px + env(safe-area-inset-bottom)); border-radius: 22px; }
+    a { flex-direction: row; justify-content: center; gap: 7px; padding: 6px 0; font-size: 12px; }
   }
 </style>

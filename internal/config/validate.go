@@ -179,6 +179,15 @@ func (c *Config) validate(saved bool) error {
 				v.add(p+".mac", "Invalid MAC address")
 			}
 		}
+		vlanPath := p + ".vlan"
+		if w.Type == WANPPPoE {
+			vlanPath = p + ".pppoe.vlan"
+		}
+		if t := w.Tag(); t < 0 || t > 4094 {
+			v.add(vlanPath, "VLAN must be between 1 and 4094")
+		} else if t > 0 && len(w.LowerDevice()) > 15 {
+			v.add(vlanPath, "Interface name with VLAN tag exceeds 15 characters")
+		}
 		switch w.Type {
 		case WANDHCP:
 		case WANPPPoE:
@@ -196,11 +205,6 @@ func (c *Config) validate(saved bool) error {
 				if !rePPPText.MatchString(s) || len(s) > 128 {
 					v.add(p+".pppoe."+f, "Contains characters that are not allowed")
 				}
-			}
-			if w.PPPoE.VLAN < 0 || w.PPPoE.VLAN > 4094 {
-				v.add(p+".pppoe.vlan", "VLAN must be between 1 and 4094")
-			} else if w.PPPoE.VLAN > 0 && len(w.LowerDevice()) > 15 {
-				v.add(p+".pppoe.vlan", "Interface name with VLAN tag exceeds 15 characters")
 			}
 		case WANStatic:
 			if w.Static == nil {
@@ -278,6 +282,17 @@ func (c *Config) validate(saved bool) error {
 	}
 	vlans := map[string]string{}
 	seenV6Sub := map[int]bool{}
+	own := map[netip.Addr]bool{} // GateNova's LAN addresses, which no relay may target
+	for _, l := range c.LANs {
+		if pfx, err := netip.ParsePrefix(l.Address); err == nil {
+			own[pfx.Addr()] = true
+		}
+	}
+	for _, vip := range c.HA.VirtualIPs {
+		if pfx, err := netip.ParsePrefix(vip.Address); err == nil {
+			own[pfx.Addr()] = true
+		}
+	}
 	for i := range c.LANs {
 		l := &c.LANs[i]
 		p := fmt.Sprintf("lans[%d]", i)
@@ -336,7 +351,8 @@ func (c *Config) validate(saved bool) error {
 			}
 		}
 		lanNets = append(lanNets, pfx.Masked())
-		if l.DHCP.Enabled {
+		v.validateDHCPExtras(p, l.DHCP, pfx, own)
+		if l.DHCP.Serves() {
 			s, e1 := parsePlainAddr(l.DHCP.Start)
 			e, e2 := parsePlainAddr(l.DHCP.End)
 			switch {
@@ -403,6 +419,7 @@ func (c *Config) validate(saved bool) error {
 			seenV6Sub[l.IPv6.SubnetID] = true
 		}
 	}
+	c.validateIPTV(v)
 
 	c.validateDNS(v)
 
@@ -477,6 +494,9 @@ func (c *Config) validate(saved bool) error {
 		}
 		if len(r.Description) > 200 {
 			v.add(p+".description", "Description is too long")
+		}
+		if r.Schedule != nil {
+			v.validateSchedule(p+".schedule", r.Schedule)
 		}
 	}
 	for i, mac := range c.Firewall.Quarantined {

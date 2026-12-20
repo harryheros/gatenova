@@ -241,13 +241,21 @@ func allowed(method, path string) bool {
 		return false
 	}
 	for _, pre := range []string{"/v1/state", "/v1/candidate", "/v1/discard", "/v1/apply", "/v1/confirm", "/v1/revert", "/v1/reapply",
-		"/v1/history", "/v1/status", "/v1/traffic", "/v1/devices", "/v1/events", "/v1/exposure", "/v1/nics",
+		"/v1/history", "/v1/status", "/v1/traffic", "/v1/devices", "/v1/events", "/v1/exposure", "/v1/nics", "/v1/wans/",
 		"/v1/diag/", "/v1/firewall/", "/v1/dns/", "/v1/ha/", "/v1/system/", "/v1/wireguard", "/v1/upnp", "/v1/ddns", "/v1/notify/"} {
 		if strings.HasPrefix(p, pre) {
 			return true
 		}
 	}
 	return false
+}
+
+// adminTLS is the web interface's TLS. Key exchange is left to Go's
+// defaults, which put the post-quantum hybrid X25519MLKEM768 first: a
+// recorded session stays private even against a future quantum computer.
+// TestAdminTLSIsPostQuantum keeps it so.
+func adminTLS(get func(*tls.ClientHelloInfo) (*tls.Certificate, error)) *tls.Config {
+	return &tls.Config{GetCertificate: get, MinVersion: tls.VersionTLS12}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -326,6 +334,16 @@ func (s *Server) Handler() http.Handler {
 				s.recordAudit(r, acct, "backup_restore", result, "")
 			case origPath == "/v1/events/clear":
 				s.recordAudit(r, acct, "events_cleared", result, "")
+			case strings.HasPrefix(origPath, "/v1/wans/"):
+				id, act, _ := strings.Cut(strings.TrimPrefix(origPath, "/v1/wans/"), "/")
+				switch act {
+				case "disconnect", "connect", "reconnect":
+					s.recordAudit(r, acct, "wan_"+act, result, id)
+				}
+			case origPath == "/v1/devices/pause":
+				s.recordAudit(r, acct, "internet_paused", result, "")
+			case origPath == "/v1/devices/resume":
+				s.recordAudit(r, acct, "internet_resumed", result, "")
 			case origPath == "/v1/firewall/log/clear":
 				s.recordAudit(r, acct, "firewall_log_cleared", result, "")
 			case origPath == "/v1/firewall/stats/reset":
@@ -969,7 +987,7 @@ func (s *Server) ListenAndServe() error {
 			return err
 		}
 	}
-	tlsCfg := &tls.Config{GetCertificate: s.certs.getCertificate, MinVersion: tls.VersionTLS12}
+	tlsCfg := adminTLS(s.certs.getCertificate)
 	if s.opt.HTTPListen != "" {
 		go func() {
 			redirect := s.checkHost(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

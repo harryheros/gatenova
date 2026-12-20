@@ -358,7 +358,7 @@
           <a class="svc" href="#/services/dhcp">
             <span class="sic"><Icon name="lan" size={18} /></span>
             <b>DHCP</b>
-            <small class={s.lans.some(l => l.dhcp) ? 'ok' : 'muted'}>{s.lans.some(l => l.dhcp) ? 'Running' : 'Off'}</small>
+            <small class={s.lans.some(l => l.dhcp || l.dhcp_relay) ? 'ok' : 'muted'}>{s.lans.some(l => l.dhcp) ? 'Running' : s.lans.some(l => l.dhcp_relay) ? 'Relay' : 'Off'}</small>
           </a>
           <a class="svc" href="#/system/update">
             <span class="sic"><Icon name="refresh" size={18} /></span>

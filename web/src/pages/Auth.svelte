@@ -114,7 +114,7 @@
     background: radial-gradient(ellipse at 50% 45%, rgba(34, 211, 238, 0.22) 0%, rgba(14, 165, 233, 0.10) 45%, transparent 72%);
     pointer-events: none;
   }
-  .box { width: min(430px, 100%); padding: 34px 32px; display: flex; flex-direction: column; gap: 16px; position: relative; z-index: 1; backdrop-filter: var(--material); -webkit-backdrop-filter: var(--material); }
+  .box { width: min(430px, 100%); padding: 34px 32px; display: flex; flex-direction: column; gap: 16px; position: relative; z-index: 1; backdrop-filter: var(--material); }
   .brand { display: flex; align-items: center; gap: 12px; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 6px; }
   .brand :global(.logo) { filter: var(--logo-glow); }
   h1 { margin: 0; font-size: 22px; }

@@ -194,6 +194,13 @@ func TestSecurityInjectionAndHardeningValidation(t *testing.T) {
 			c.WANs[0].Type = WANPPPoE
 			c.WANs[0].PPPoE = &PPPoE{Username: "u", Password: "p", VLAN: 2010}
 		}, "wans[0].pppoe.vlan"},
+		{"dhcp lower device exceeds 15 chars", func(c *Config) {
+			c.WANs[0].Device = "enp1s0f0np0"
+			c.WANs[0].VLAN = 2010
+		}, "wans[0].vlan"},
+		{"wan vlan out of range", func(c *Config) {
+			c.WANs[0].VLAN = 4095
+		}, "wans[0].vlan"},
 	}
 	for _, tc := range cases {
 		c := Default([]string{"eth0", "eth1"})

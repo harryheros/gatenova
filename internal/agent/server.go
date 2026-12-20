@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -99,11 +100,84 @@ func (a *Agent) Handler() http.Handler {
 	})
 
 	m.HandleFunc("GET /v1/status", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, a.Status()) })
+	// One WAN's line quality: range=24h (5-minute steps) or 7d (hours).
+	// Disconnect, connect or reconnect a WAN by hand; not a setting.
+	m.HandleFunc("POST /v1/wans/{id}/{action}", func(w http.ResponseWriter, r *http.Request) {
+		if err := a.WANAction(r.PathValue("id"), r.PathValue("action"), sanitize(r.Header.Get("X-GateNova-User"))); err != nil {
+			writeErr(w, 400, err)
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
+	// Pausing a device's internet takes effect at once; no apply.
+	m.HandleFunc("POST /v1/devices/pause", func(w http.ResponseWriter, r *http.Request) {
+		var req PauseRequest
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req) != nil {
+			writeErr(w, 400, errors.New("bad request"))
+			return
+		}
+		if err := a.PauseDevice(req, sanitize(r.Header.Get("X-GateNova-User"))); err != nil {
+			writeErr(w, 400, err)
+			return
+		}
+		until, _ := a.Paused(req.MAC)
+		writeJSON(w, 200, map[string]any{"paused": true, "paused_until": until})
+	})
+	m.HandleFunc("POST /v1/devices/resume", func(w http.ResponseWriter, r *http.Request) {
+		var req PauseRequest
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req) != nil {
+			writeErr(w, 400, errors.New("bad request"))
+			return
+		}
+		if err := a.ResumeDevice(req.MAC, sanitize(r.Header.Get("X-GateNova-User"))); err != nil {
+			writeErr(w, 400, err)
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"paused": false})
+	})
+	m.HandleFunc("GET /v1/status/wan-quality", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		rng := q.Get("range")
+		if rng != "" && rng != "24h" && rng != "7d" {
+			writeErr(w, 400, fmt.Errorf("range is 24h or 7d, not %q", rng))
+			return
+		}
+		a.mu.Lock()
+		cfg := a.running
+		a.mu.Unlock()
+		id := q.Get("wan")
+		if cfg.FindWAN(id) == nil {
+			writeErr(w, 404, fmt.Errorf("no WAN %q", id))
+			return
+		}
+		loc, err := time.LoadLocation(cfg.System.Timezone)
+		if err != nil {
+			loc = time.UTC
+		}
+		writeJSON(w, 200, a.quality.History(id, rng == "7d", time.Now(), loc))
+	})
 	m.HandleFunc("GET /v1/traffic", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, nonNil(a.stats.Traffic(r.URL.Query().Get("window"))))
 	})
 	m.HandleFunc("GET /v1/devices", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, nonNil(a.DevicesWithUsage()))
+	})
+	// One device's traffic by hour and by day; mac, ip or both.
+	m.HandleFunc("GET /v1/devices/usage", func(w http.ResponseWriter, r *http.Request) {
+		mac, ip := strings.ToLower(r.URL.Query().Get("mac")), r.URL.Query().Get("ip")
+		if _, err := net.ParseMAC(mac); mac != "" && err != nil {
+			writeErr(w, 400, fmt.Errorf("invalid MAC address %q", mac))
+			return
+		}
+		if _, err := netip.ParseAddr(ip); ip != "" && err != nil {
+			writeErr(w, 400, fmt.Errorf("invalid IP address %q", ip))
+			return
+		}
+		if mac == "" && ip == "" {
+			writeErr(w, 400, errors.New("give the device's mac or ip"))
+			return
+		}
+		writeJSON(w, 200, a.DeviceUsage(mac, ip))
 	})
 	m.HandleFunc("GET /v1/events", func(w http.ResponseWriter, r *http.Request) {
 		n, _ := strconv.Atoi(r.URL.Query().Get("limit"))
@@ -254,7 +328,9 @@ func (a *Agent) Handler() http.Handler {
 		a.mu.Lock()
 		cfg := a.running
 		a.mu.Unlock()
-		writeJSON(w, 200, a.stats.FirewallStats(a.sys, cfg))
+		st := a.stats.FirewallStats(a.sys, cfg)
+		st.Schedules = a.ScheduledRules()
+		writeJSON(w, 200, st)
 	})
 	m.HandleFunc("POST /v1/firewall/stats/reset", func(w http.ResponseWriter, r *http.Request) {
 		err := a.stats.ResetFirewallStats(a.sys)
@@ -276,7 +352,10 @@ func (a *Agent) Handler() http.Handler {
 		a.mu.Lock()
 		cfg := a.running
 		a.mu.Unlock()
-		res, err := gen.TestRuleMatchLive(cfg, a.matchLive(cfg), q)
+		live := a.matchLive(cfg)
+		// Scheduled rules count as the firewall holds them right now.
+		live.Now, live.Scheduled = time.Now().In(scheduleLocation(cfg)), a.ScheduledRules()
+		res, err := gen.TestRuleMatchLive(cfg, live, q)
 		respond(w, err, res)
 	})
 	m.HandleFunc("GET /v1/firewall/feeds", func(w http.ResponseWriter, r *http.Request) {
@@ -316,7 +395,7 @@ func (a *Agent) Handler() http.Handler {
 		} else {
 			a.events.Add(LevelWarn, "Reboot requested")
 		}
-		_ = a.usage.save()
+		a.SaveState()
 		writeJSON(w, 200, map[string]bool{"ok": true})
 		go func() { time.Sleep(time.Second); _, _ = a.sys.Run("systemctl", "reboot") }()
 	})
@@ -476,17 +555,13 @@ func (a *Agent) Handler() http.Handler {
 			writeErr(w, 400, errors.New("bad request"))
 			return
 		}
+		// A new lease may be a new device (or one back after its lease
+		// ran out): the new device check decides, by what it has seen.
 		if q.Action == "add" && net.ParseIP(q.IP) != nil {
-			name := q.Host
-			if name == "" {
-				name = q.MAC
+			select {
+			case a.newDeviceKick <- struct{}{}:
+			default:
 			}
-			a.events.Add(LevelInfo, "New device: %s (%s)", sanitize(name), q.IP)
-			a.mu.Lock()
-			cfg := a.running
-			a.mu.Unlock()
-			a.notify.event(cfg, "new_device", "New device", fmt.Sprintf("%s joined the network as %s.", sanitize(name), q.IP), time.Now())
-			go a.flushNotify()
 		}
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
@@ -528,7 +603,8 @@ type LANStatus struct {
 	Name    string   `json:"name"`
 	IfName  string   `json:"ifname"`
 	Address string   `json:"address"`
-	DHCP    bool     `json:"dhcp"`
+	DHCP    bool     `json:"dhcp"`                 // GateNova hands out addresses
+	Relay   bool     `json:"dhcp_relay,omitempty"` // or forwards requests to another server
 	IPv6    []string `json:"ipv6"`
 	RxBps   float64  `json:"rx_bps"`
 	TxBps   float64  `json:"tx_bps"`
@@ -586,7 +662,7 @@ func (a *Agent) Status() Status {
 	}
 	for i := range cfg.LANs {
 		l := &cfg.LANs[i]
-		ls := LANStatus{ID: l.ID, Name: l.Name, IfName: l.IfName(), Address: l.Address, DHCP: l.DHCP.Enabled, IPv6: ifaceIPv6Global(l.IfName())}
+		ls := LANStatus{ID: l.ID, Name: l.Name, IfName: l.IfName(), Address: l.Address, DHCP: l.DHCP.Serves(), Relay: l.DHCP.Relays(), IPv6: ifaceIPv6Global(l.IfName())}
 		if r, ok := rates[l.IfName()]; ok {
 			ls.RxBps, ls.TxBps = r[0], r[1]
 		}

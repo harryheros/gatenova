@@ -217,7 +217,7 @@ func TestNftKernelAccepts(t *testing.T) {
 	for _, variant := range []struct {
 		offload bool
 		load    func(*testing.T) *config.Config
-	}{{true, loadFull}, {false, loadFull}, {true, wgFull}, {true, extrasFull}, {true, allFeatures}, {false, allFeatures}} {
+	}{{true, loadFull}, {false, loadFull}, {true, wgFull}, {true, extrasFull}, {true, allFeatures}, {false, allFeatures}, {true, iptvFull}, {false, iptvFull}} {
 		offload := variant.offload
 		c := variant.load(t)
 		c.System.FlowOffload = offload
@@ -228,7 +228,7 @@ func TestNftKernelAccepts(t *testing.T) {
 		ns := fmt.Sprintf("gntest%d", os.Getpid())
 		run(t, "ip", "netns", "add", ns)
 		defer exec.Command("ip", "netns", "del", ns).Run()
-		for i, d := range []string{"eth0", "eth1", "eth2", "eth3", "eth4", "eth5"} {
+		for i, d := range []string{"eth0", "eth1", "eth2", "eth3", "eth4", "eth5", "eth6"} {
 			run(t, "ip", "-n", ns, "link", "add", d, "type", "veth", "peer", "name", fmt.Sprintf("peer%d", i))
 		}
 		f := filepath.Join(t.TempDir(), "ruleset.nft")
@@ -438,6 +438,18 @@ func TestDNSFilterRendersProxyWithPlainUpstream(t *testing.T) {
 // allFeatures turns on everything that adds to the ruleset: WireGuard with
 // a gateway policy route, threat feeds with allowlists, a quarantined
 // device, and High Availability.
+// iptvFull: the full config with IPTV on WAN 2's port (eth1), the set-top
+// box on eth6.
+func iptvFull(t *testing.T) *config.Config {
+	t.Helper()
+	c := loadFull(t)
+	c.IPTV = config.IPTV{Enabled: true, WAN: "wan2", VLAN: 600, Port: "eth6"}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
 func allFeatures(t *testing.T) *config.Config {
 	t.Helper()
 	c := wgFull(t)

@@ -215,6 +215,7 @@ func haSyncHash(c *config.Config) string {
 		}
 		n.LANs[i].Devices = nil
 	}
+	n.IPTV.Port = "" // a port of this node
 	for i := range n.WANs {
 		n.WANs[i].Device = ""
 		if n.WANs[i].Static != nil {
@@ -272,6 +273,11 @@ func mergeHASyncConfig(local, remote *config.Config) *config.Config {
 				}
 			}
 		}
+	}
+
+	// The set-top box plugs into a port of this node.
+	if local.IPTV.Port != "" {
+		merged.IPTV.Port = local.IPTV.Port
 	}
 
 	merged.Normalize()

@@ -12,8 +12,12 @@
   let devices = $state<Device[]>([])
   get<Device[]>('/v1/devices').then(d => (devices = d)).catch(() => {})
   const lans = $derived(app.rs!.candidate.lans)
-  const wanDevs = $derived(new Set(app.rs!.candidate.wans.map(w => w.device)))
-  const lanPorts = $derived(nics.filter(n => !wanDevs.has(n.name)))
+  // Ports a WAN or the set-top box (IPTV) has.
+  const taken = $derived.by(() => {
+    const tv = app.rs!.candidate.iptv
+    return new Set([...app.rs!.candidate.wans.map(w => w.device), ...(tv?.enabled && tv.port ? [tv.port] : [])])
+  })
+  const lanPorts = $derived(nics.filter(n => !taken.has(n.name)))
   let edit = $state<{ l: LAN; index: number; origName: string; tagged: boolean } | null>(null)
   let errs = $state<FieldError[]>([])
 
@@ -105,7 +109,7 @@
           <dt>Address</dt><dd class="mono">{l.address}</dd>
           <dt>{l.vlan ? 'VLAN' : 'Ports'}</dt>
           <dd>{#if l.vlan}<span class="badge">ID {l.vlan}</span><span class="muted">on</span>{/if}{#each portsOf(l) as d}{@const n = nics.find(x => x.name === d)}<span class="badge port" title={n?.mac}><span class="dot" class:green={n?.carrier}></span>{d}</span>{/each}</dd>
-          <dt>DHCP</dt><dd>{l.dhcp.enabled ? `${l.dhcp.start} – ${l.dhcp.end}` : 'Off'}</dd>
+          <dt>DHCP</dt><dd>{!l.dhcp.enabled ? 'Off' : l.dhcp.mode === 'relay' ? `Relay to ${(l.dhcp.relay ?? []).join(', ')}` : `${l.dhcp.start} – ${l.dhcp.end}`}</dd>
           <dt>IPv6</dt><dd class="mono">{l.ipv6.enabled ? (st?.ipv6[0] ?? 'Waiting for prefix') : 'Off'}</dd>
           <dt>Devices</dt><dd><a href="#/status/devices">{devices.filter(d => d.lan === l.id && d.online).length} online</a><span class="muted">· {l.dhcp.static_leases.length} fixed</span></dd>
           <dt>Web interface</dt><dd>{webUI(l, i) ? 'Allowed' : 'Blocked'}</dd>

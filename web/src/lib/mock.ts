@@ -1,7 +1,7 @@
 // In-browser stand-in for the router, used by the demo build only.
 // It mimics the agent's API closely enough to click through every page.
-import { ifName } from './net'
-import type { Config, Change, RouterState, Status, TrafficPoint, HistoryEntry, EventItem, Device, EncryptedServer } from './types'
+import { ifName, wanIfName, wanTag } from './net'
+import type { Config, Change, RouterState, Status, TrafficPoint, HistoryEntry, EventItem, Device, EncryptedServer, UsageHistory, QualityHistory, QualityPoint } from './types'
 import { presetServers } from './dns'
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v))
@@ -27,7 +27,7 @@ const initial: Config = {
     dhcp: { enabled: true, start: '192.168.1.20', end: '192.168.1.250', lease_hours: 12, static_leases: [
       { mac: '3c:22:fb:14:4a:3c', ip: '192.168.1.10', name: 'nas' },
       { mac: '3c:22:fb:15:4a:43', ip: '192.168.1.11', name: 'printer' },
-    ], dns: [] },
+    ], dns: [], options: [{ code: 42, type: 'ip', value: '192.168.1.10' }] },
     ipv6: { enabled: true, subnet_id: 0 },
   }, {
     id: 'guest', name: 'Visitors', role: 'guest', devices: [], vlan: 30, parent: 'enp3s0', address: '192.168.30.1/24',
@@ -42,6 +42,8 @@ const initial: Config = {
     ],
     rules: [
       { id: 'r-block-telnet', interface: 'lan', enabled: true, action: 'block', family: 'any', protocol: 'tcp', source: 'any', destination: 'any', dest_port: '23', log: true, description: 'Block outbound Telnet' },
+      { id: 'r-ipad-night', interface: 'lan', enabled: true, action: 'block', family: 'any', protocol: 'any', source: '192.168.1.106', destination: 'any', dest_port: '', log: false, description: 'iPad off on school nights',
+        schedule: { days: ['sun', 'mon', 'tue', 'wed', 'thu'], start: '21:30', end: '07:00' } },
       { id: 'r-wan-ping', interface: 'wan1', enabled: false, action: 'pass', family: 'ipv4', protocol: 'icmp', source: 'any', destination: 'self', dest_port: '', log: false, description: 'Allow ping from internet' },
     ],
     log_default_drop: true,
@@ -62,6 +64,7 @@ const initial: Config = {
   ],
   ddns: [{ id: 'd-home', enabled: true, provider: 'cloudflare', hostname: 'home.example.com', wan: 'wan1', username: '', token: 'demo-token', url: '' }],
   upnp: { enabled: false, wan: 'wan1', lans: ['lan'] },
+  iptv: { enabled: false },
   notify: { email: { enabled: false, server: '', port: 587, security: 'starttls', username: '', password: '', from: '', to: [] }, webhooks: [],
     events: { wan_down: true, login_failures: true, new_device: false, config_change: false }, min_outage_minutes: 5 },
   syslog: { enabled: false, server: '', port: 514, protocol: 'udp' },
@@ -148,6 +151,7 @@ function diff(a: Config, b: Config): Change[] {
     out.push({ section: 'policy_route', text: 'Reordered policy routes' })
   byId(a.ddns, b.ddns, d => d.id, d => d.hostname, 'dynamic DNS', 'ddns', out)
   if (!eq(a.upnp, b.upnp)) out.push({ section: 'upnp', text: 'UPnP settings' })
+  if (!eq(a.iptv, b.iptv)) out.push({ section: 'iptv', text: 'IPTV settings' })
   if (!eq(a.notify, b.notify)) out.push({ section: 'notify', text: 'Notification settings' })
   if (!eq(a.syslog, b.syslog)) out.push({ section: 'syslog', text: 'Remote syslog settings' })
   if (!eq(a.update, b.update)) out.push({ section: 'update', text: 'Update settings' })
@@ -162,7 +166,7 @@ const needsConfirm = (c: Change[]) => c.some(x => ['wan', 'lan', 'rule', 'alias'
 function state(): RouterState {
   const changes = diff(running, candidate)
   return {
-    running: clone(running), candidate: clone(candidate), changes, needs_confirm: needsConfirm(changes), version: '1.2.1',
+    running: clone(running), candidate: clone(candidate), changes, needs_confirm: needsConfirm(changes), version: '1.3.0',
     confirm_seconds: confirmWindow(running, candidate),
     confirm: confirm ? { deadline: new Date(confirm.deadline).toISOString(), seconds: confirm.seconds, changes: confirm.changes } : undefined,
   }
@@ -217,7 +221,9 @@ const devices: Device[] = ['macbook-pro', 'iphone', 'ipad', 'living-room-tv', 'n
     online: ![5, 13].includes(i), static: n === 'nas' || n === 'printer',
     ipv6: i % 3 === 0 ? [`2001:db8:4a1:0:${(0x3e00 + i * 17).toString(16)}::${i + 2}`] : [],
     lease_end: Math.floor(Date.now() / 1000) + 3600 * (2 + i % 9),
-    rx_bps: 0, tx_bps: 0, today: { rx: 0, tx: 0 }, month: { rx: 0, tx: 0 },
+    // The garage camera joined this morning; the rest have been around for weeks.
+    first_seen: Math.floor(Date.now() / 1000) - (n === 'garage-cam' ? 3 * 3600 : (40 + i * 3) * 86400),
+    rx_bps: 0, tx_bps: 0, today: { rx: 0, tx: 0 }, week: { rx: 0, tx: 0 }, month: { rx: 0, tx: 0 },
   }))
 // Demo usage: a few heavy users, stable per device; live rates wobble.
 // Heavy: TVs, consoles, computers; light: sensors and cameras' small uploads.
@@ -225,13 +231,88 @@ const weight = (h: string) => /tv|xbox|macbook|office|pixel|iphone|ipad/.test(h)
 devices.forEach((d, i) => {
   const n = Math.max(1, Math.round(((d.hostname.length * 7 + i * 13) % 23) * weight(d.hostname)))
   d.today = { rx: n * n * 37 * 2 ** 20, tx: n * 9 * 2 ** 20 }
+  d.week = { rx: d.today.rx * 6, tx: d.today.tx * 5 }
   d.month = { rx: d.today.rx * 24, tx: d.today.tx * 21 }
 })
+// A device's history that adds up to its totals: evenings busy, nights
+// quiet, weekends a little busier.
+// A WAN's line quality, the same on every refresh: noise comes from a hash
+// of the WAN and time. Fiber is steady, cable slows down in the evening and
+// had two short outages, LTE is slow and drops a probe now and then.
+function mockQuality(id: string, week: boolean): QualityHistory {
+  const step = week ? 3600 : 300, n = week ? 168 : 288, now = Date.now() / 1000
+  const top = new Date(now * 1000)
+  if (week) top.setMinutes(0, 0, 0); else top.setMinutes(Math.floor(top.getMinutes() / 5) * 5, 0, 0)
+  const cur = top.getTime() / 1000
+  const rnd = (t: number, k: number) => { let x = Math.imul(t ^ (id.charCodeAt(3) * 2654435761), 2246822519) ^ k * 3266489917; x ^= x >>> 15; x = Math.imul(x, 668265263); x ^= x >>> 13; return ((x >>> 0) % 10000) / 10000 }
+  const at = (daysAgo: number, hh: number, mm: number) => { const d = new Date(now * 1000); d.setDate(d.getDate() - daysAgo); d.setHours(hh, mm, 0, 0); return d.getTime() / 1000 }
+  const before = (t: number) => (t > now ? t - 86400 : t)
+  const outages: [number, number][] = id === 'wan2' ? [[before(at(0, 4, 15)), before(at(0, 4, 15)) + 240], [at(3, 19, 40), at(3, 19, 40) + 660]] : []
+  const base = id === 'wan1' ? 3.8 : id === 'wan2' ? 11 : 38
+  const points: QualityPoint[] = []
+  const sum = { sent: 0, lost: 0, lat: 0, jit: 0, max: 0, down: 0 }
+  for (let i = n - 1; i >= 0; i--) {
+    const t = cur - i * step, end = Math.min(t + step, now)
+    const hr = new Date(t * 1000).getHours() + new Date(t * 1000).getMinutes() / 60
+    const evening = Math.max(0, 1 - Math.abs(hr - 21) / 3.5) // busiest around 9 PM
+    const down = outages.reduce((a, [s, e]) => a + Math.max(0, Math.min(e, end) - Math.max(s, t)), 0)
+    const sent = Math.max(0, Math.round((end - t - down) / 5))
+    const load = id === 'wan1' ? 0.25 * evening : id === 'wan2' ? 0.55 * evening : 0.2 * evening
+    const lat = sent ? Math.round(base * (1 + load + (rnd(t, 1) - 0.5) * (id === 'wan3' ? 0.3 : 0.12)) * 10) / 10 : 0
+    const lossRate = id === 'wan1' ? (rnd(t, 2) > 0.985 ? 0.02 : 0) : id === 'wan2' ? (evening > 0.6 && rnd(t, 2) > 0.55 ? 0.012 * evening : 0) : (rnd(t, 2) > 0.92 ? 0.025 : 0)
+    const lost = Math.round(sent * lossRate)
+    const jit = sent ? Math.round(base * (id === 'wan3' ? 0.22 : 0.08) * (1 + 2 * load) * (0.7 + rnd(t, 3) * 0.6) * 10) / 10 : 0
+    const max = sent ? Math.round((lat + jit * (2.5 + rnd(t, 4) * (week ? 4 : 2))) * 10) / 10 : 0
+    points.push({ t, latency_ms: lat, max_ms: max, jitter_ms: jit, loss_pct: sent ? Math.round(lost * 10000 / sent) / 100 : 0, down_sec: Math.round(down), probes: sent })
+    const ok = sent - lost
+    sum.sent += sent; sum.lost += lost; sum.lat += lat * ok; sum.jit += jit * ok; sum.max = Math.max(sum.max, max); sum.down += Math.round(down)
+  }
+  const ok = sum.sent - sum.lost
+  return { step, points, summary: { t: points[0].t, latency_ms: ok ? Math.round(sum.lat / ok * 10) / 10 : 0, max_ms: sum.max, jitter_ms: ok ? Math.round(sum.jit / ok * 10) / 10 : 0, loss_pct: sum.sent ? Math.round(sum.lost * 10000 / sum.sent) / 100 : 0, down_sec: sum.down, probes: sum.sent } }
+}
+
+function mockUsage(d: Device): UsageHistory {
+  const hw = (h: number) => h < 7 ? 0.15 : h < 17 ? 1 : 2.2
+  const dayW = (t: Date) => [0, 6].includes(t.getDay()) ? 1.4 : 1
+  const split = (total: number, ws: number[]) => { const s = ws.reduce((a, b) => a + b, 0) || 1; return ws.map(w => Math.round(total * w / s)) }
+  const now = new Date(), today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const days = Array.from({ length: 30 }, (_, i) => new Date(today.getFullYear(), today.getMonth(), today.getDate() - 29 + i))
+  const iso = (t: Date) => `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`
+  const val = (k: 'rx' | 'tx') => [...split(d.month[k] - d.week[k], days.slice(0, 23).map(dayW)), ...split(d.week[k] - d.today[k], days.slice(23, 29).map(dayW)), d.today[k]]
+  const rx = val('rx'), tx = val('tx')
+  const hour0 = new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours()).getTime() / 1000
+  const hours = Array.from({ length: 24 }, (_, i) => hour0 - (23 - i) * 3600)
+  // Today's hours share today's total; the hours before midnight share
+  // their part of yesterday's.
+  const hrs = hours.map(t => new Date(t * 1000))
+  const isToday = hrs.map(t => t.getDate() === now.getDate() && t.getMonth() === now.getMonth())
+  const w = hrs.map((t, i) => hw(t.getHours()) * (isToday[i] && t.getHours() === now.getHours() ? Math.max(0.05, now.getMinutes() / 60) : 1))
+  const fullDay = Array.from({ length: 24 }, (_, h) => hw(h)).reduce((a, b) => a + b, 0)
+  const hourVals = (k: 'rx' | 'tx', dv: number[]) => {
+    const yw = w.map((x, i) => isToday[i] ? 0 : x)
+    const t = split(d.today[k], w.map((x, i) => isToday[i] ? x : 0))
+    const y = split(dv[28] * yw.reduce((a, b) => a + b, 0) / fullDay, yw)
+    return t.map((v, i) => v + y[i])
+  }
+  const hrx = hourVals('rx', rx), htx = hourVals('tx', tx)
+  return {
+    hours: hours.map((t, i) => ({ t, rx: hrx[i], tx: htx[i] })),
+    days: days.map((t, i) => ({ t: t.getTime() / 1000, date: iso(t), rx: rx[i], tx: tx[i] })),
+  }
+}
+// WANs disconnected by hand, and ones coming back (until when).
+const heldWANs = new Set<string>()
+const connectingWANs = new Map<string, number>()
+// Paused devices: MAC -> end in unix seconds, 0 until resumed.
+const paused = new Map<string, number>()
 function liveDevices(): Device[] {
+  const now = Date.now() / 1000
+  for (const [m, until] of paused) if (until && until <= now) paused.delete(m)
   return devices.map((d, i) => {
     const n = Math.max(1, Math.round(((d.hostname.length * 7 + i * 13) % 23) * weight(d.hostname)))
-    const on = d.online && n > 1
-    return { ...d, rx_bps: on ? n * n * 41e3 * (0.6 + Math.random() * 0.8) : 0, tx_bps: on ? n * 9e3 * (0.6 + Math.random() * 0.8) : 0 }
+    const on = d.online && n > 1 && !paused.has(d.mac)
+    const p = paused.has(d.mac) ? { paused: true, paused_until: paused.get(d.mac) || undefined } : {}
+    return { ...d, ...p, rx_bps: on ? n * n * 41e3 * (0.6 + Math.random() * 0.8) : 0, tx_bps: on ? n * 9e3 * (0.6 + Math.random() * 0.8) : 0 }
   })
 }
 
@@ -244,23 +325,25 @@ function status(): Status {
   const ips: Record<string, string> = { wan1: '203.0.113.45', wan2: '100.64.12.34', wan3: '192.0.2.10' }
   const balance = running.multiwan.mode === 'balance'
   return {
-    system: { hostname: running.system.hostname, version: '1.2.1', uptime_sec: Math.floor((Date.now() - started) / 1000), cpu_pct: Math.round(30 + Math.random() * 60) / 10, cpus: 4, mem_total: 8 * 1024 ** 3, mem_used: 612 * 1024 ** 2, load1: 0.12, temp_c: 41 + Math.random() * 2, conntrack: 1834 + Math.floor(Math.random() * 40), conntrack_max: 262144, kernel: '6.12.48-amd64', dry_run: true },
+    system: { hostname: running.system.hostname, version: '1.3.0', uptime_sec: Math.floor((Date.now() - started) / 1000), cpu_pct: Math.round(30 + Math.random() * 60) / 10, cpus: 4, mem_total: 8 * 1024 ** 3, mem_used: 612 * 1024 ** 2, load1: 0.12, temp_c: 41 + Math.random() * 2, conntrack: 1834 + Math.floor(Math.random() * 40), conntrack_max: 262144, kernel: '6.12.48-amd64', dry_run: true },
     wans: running.wans.map(w => {
-      const down = false
+      const down = heldWANs.has(w.id), connecting = (connectingWANs.get(w.id) ?? 0) > Date.now()
+      const live = running.wans.filter(x => x.enabled && !heldWANs.has(x.id))
+      const active = w.enabled && !down && (balance || w.priority === Math.min(...live.map(x => x.priority)))
       return {
-        id: w.id, name: w.name, type: w.type, ifname: w.type === 'pppoe' ? `ppp-${w.id}` : w.device, enabled: w.enabled,
-        state: !w.enabled ? 'disabled' : down ? 'down' : 'up',
-        active: w.enabled && !down && (balance || w.priority === Math.min(...running.wans.filter(x => x.enabled).map(x => x.priority))),
+        id: w.id, name: w.name, type: w.type, ifname: wanIfName(w), enabled: w.enabled,
+        state: !w.enabled ? 'disabled' : down ? 'down' : connecting ? 'connecting' : 'up', disconnected: w.enabled && down ? true : undefined,
+        active,
         ipv4: down ? '' : ips[w.id] ?? '', ipv6: w.ipv6.enabled ? ['2001:db8:4a1::2/64'] : [],
         latency_ms: down ? 0 : Math.round((w.id === 'wan1' ? 3.8 + Math.random() : w.id === 'wan2' ? 11 + Math.random() * 3 : 38 + Math.random() * 9) * 10) / 10, loss_pct: down ? 100 : 0,
         ...(() => { const h = w.id === 'wan1' ? probe(w.id, 3.8, 1.2) : w.id === 'wan2' ? probe(w.id, 11, 4) : probe(w.id, 38, 10); return { history: h, jitter_ms: jitterOf(h) } })(),
         since: new Date(Date.now() - 18 * 3600e3).toISOString(),
-        rx_bps: balance ? wanRates[w.id]?.[0] ?? 0 : w.id === 'wan1' ? last.rx : w.id === 'wan2' ? 1.2e5 : 2.1e3,
-        tx_bps: balance ? wanRates[w.id]?.[1] ?? 0 : w.id === 'wan1' ? last.tx : w.id === 'wan2' ? 4e4 : 0,
+        rx_bps: down ? 0 : balance ? wanRates[w.id]?.[0] ?? 0 : active ? last.rx : w.id === 'wan2' ? 1.2e5 : 2.1e3,
+        tx_bps: down ? 0 : balance ? wanRates[w.id]?.[1] ?? 0 : active ? last.tx : w.id === 'wan2' ? 4e4 : 0,
         priority: w.priority, weight: w.weight,
       }
     }),
-    lans: running.lans.map(l => ({ id: l.id, name: l.name, ifname: ifName(l), address: l.address, dhcp: l.dhcp.enabled, ipv6: l.ipv6.enabled ? ['2001:db8:4a1::1/64'] : [], rx_bps: last.tx, tx_bps: last.rx })),
+    lans: running.lans.map(l => ({ id: l.id, name: l.name, ifname: ifName(l), address: l.address, dhcp: l.dhcp.enabled && l.dhcp.mode !== 'relay', dhcp_relay: l.dhcp.enabled && l.dhcp.mode === 'relay', ipv6: l.ipv6.enabled ? ['2001:db8:4a1::1/64'] : [], rx_bps: last.tx, tx_bps: last.rx })),
     firewall: { rules: running.firewall.rules.filter(r => r.enabled).length, port_forwards: running.port_forwards.filter(p => p.enabled).length, blocked, offload: running.system.flow_offload },
     qos: { enabled: running.wans.some(w => w.enabled && w.qos.enabled), lines: running.wans.filter(w => w.enabled && w.qos.enabled).map(w => `${w.name} ${w.qos.download_mbps}/${w.qos.upload_mbps} Mbps`) },
     ipv6: { enabled: running.wans.some(w => w.enabled && w.ipv6.enabled), wan: running.wans.find(w => w.ipv6.enabled)?.name ?? '', prefix: ['2001:db8:4a1::/56'] },
@@ -485,7 +568,20 @@ export async function mockFetch(method: string, path: string, body: any): Promis
         if (!l.vlan && !l.devices.length) errs.push({ path: `lans[${i}].devices`, message: 'Select at least one interface' })
         if (i === 0 && (l.role === 'guest' || l.role === 'iot')) errs.push({ path: `lans[${i}].role`, message: 'The first LAN always reaches the web UI, so it cannot be a guest or IoT network' })
       }
-      for (const [i, w] of c.wans.entries()) if (!w.name.trim()) errs.push({ path: `wans[${i}].name`, message: 'Name is required' })
+      for (const [i, w] of c.wans.entries()) {
+        if (!w.name.trim()) errs.push({ path: `wans[${i}].name`, message: 'Name is required' })
+        const t = wanTag(w)
+        if (t < 0 || t > 4094) errs.push({ path: `wans[${i}].${w.type === 'pppoe' ? 'pppoe.vlan' : 'vlan'}`, message: 'VLAN must be between 1 and 4094' })
+      }
+      if (c.iptv?.enabled) {
+        const tv = c.iptv, line = c.wans.find(w => w.id === tv.wan)
+        if (!line) errs.push({ path: 'iptv.wan', message: 'Choose the line that carries IPTV' })
+        if (!tv.vlan || tv.vlan < 1 || tv.vlan > 4094) errs.push({ path: 'iptv.vlan', message: "Enter the provider's TV VLAN (1–4094)" })
+        else if (line && wanTag(line) === tv.vlan) errs.push({ path: 'iptv.vlan', message: `${line.name} already uses VLAN ${tv.vlan}` })
+        const owner = c.wans.find(w => w.device === tv.port)?.name ?? c.lans.find(l => l.devices.includes(tv.port ?? ''))?.name
+        if (!tv.port) errs.push({ path: 'iptv.port', message: 'Choose the port for the set-top box' })
+        else if (owner) errs.push({ path: 'iptv.port', message: `This port is used by ${owner}` })
+      }
       for (const [i, f] of c.port_forwards.entries()) if (!/^\d+(-\d+)?$/.test(f.external_port)) errs.push({ path: `port_forwards[${i}].external_port`, message: 'Invalid external port' })
       if (errs.length) return json(422, { error: 'Some settings need attention.', fields: errs })
       candidate = clone(c); return json(200, state())
@@ -527,7 +623,45 @@ export async function mockFetch(method: string, path: string, body: any): Promis
       const w = q.get('window') ?? '5m'
       return json(200, w === '1m' ? sec.slice(-60) : w === '1h' ? min.slice(-60) : w === '24h' ? min : sec)
     }
+    case 'GET /v1/status/wan-quality': {
+      const id = q.get('wan') ?? ''
+      if (!running.wans.some(w => w.id === id)) return json(404, { error: `no WAN "${id}"` })
+      return json(200, mockQuality(id, q.get('range') === '7d'))
+    }
     case 'GET /v1/devices': return json(200, liveDevices())
+    case 'POST /v1/devices/pause': {
+      const b = (body ?? {}) as { mac: string; minutes?: number; until?: string }
+      const d = devices.find(x => x.mac === b.mac?.toLowerCase())
+      if (!d) return json(400, { error: 'enter the device\'s MAC address' })
+      let until = 0
+      if (b.until === 'morning') { const m = new Date(); m.setHours(7, 0, 0, 0); if (m.getTime() <= Date.now()) m.setDate(m.getDate() + 1); until = Math.floor(m.getTime() / 1000) }
+      else if (b.minutes) until = Math.floor(Date.now() / 1000) + b.minutes * 60
+      paused.set(d.mac, until)
+      addEvent('info', `Internet paused for ${d.hostname || d.ip} ${until ? 'until ' + new Date(until * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : 'until resumed'} by admin`)
+      return json(200, { paused: true, paused_until: until })
+    }
+    case 'POST /v1/wans/wan1/disconnect': case 'POST /v1/wans/wan2/disconnect': case 'POST /v1/wans/wan3/disconnect':
+    case 'POST /v1/wans/wan1/connect': case 'POST /v1/wans/wan2/connect': case 'POST /v1/wans/wan3/connect':
+    case 'POST /v1/wans/wan1/reconnect': case 'POST /v1/wans/wan2/reconnect': case 'POST /v1/wans/wan3/reconnect': {
+      const [, , , id, action] = path.split('/')
+      const w = running.wans.find(x => x.id === id)
+      if (!w || !w.enabled) return json(400, { error: `no WAN "${id}"` })
+      if (action === 'disconnect') { heldWANs.add(id); addEvent('info', `${w.name} disconnected by admin${running.wans.filter(x => x.enabled).length > 1 ? '; traffic moved to the remaining lines' : ''}`) }
+      else if (action === 'reconnect' && !heldWANs.has(id) && w.type === 'static') return json(400, { error: 'a line with a fixed address has nothing to renew; disconnect and connect it instead' })
+      else { heldWANs.delete(id); connectingWANs.set(id, Date.now() + 4000); addEvent('info', `${w.name} ${action === 'connect' ? 'connecting' : 'reconnecting'} by admin`) }
+      return json(200, { ok: true })
+    }
+    case 'POST /v1/devices/resume': {
+      const b = (body ?? {}) as { mac: string }
+      const d = devices.find(x => x.mac === b.mac?.toLowerCase())
+      if (d && paused.delete(d.mac)) addEvent('info', `Internet resumed for ${d.hostname || d.ip} by admin`)
+      return json(200, { paused: false })
+    }
+    case 'GET /v1/devices/usage': {
+      const d = devices.find(x => x.mac === (q.get('mac') ?? '').toLowerCase()) ?? devices.find(x => x.ip === q.get('ip'))
+      if (!d) return json(200, { hours: [], days: [] })
+      return json(200, mockUsage(d))
+    }
     case 'GET /v1/events': return json(200, events.slice(0, Number(q.get('limit') ?? 50)))
     case 'POST /v1/events/clear': events = []; return json(200, { ok: true })
     case 'GET /v1/nics': return json(200, [
@@ -626,10 +760,21 @@ export async function mockFetch(method: string, path: string, body: any): Promis
         running.firewall.rules.forEach((r, i) => { if (r.enabled) rules[r.id] = { packets: (i + 1) * 42, bytes: (i + 1) * 18400 } })
         running.port_forwards.forEach((pf, i) => { if (pf.enabled) forwards[pf.id] = { packets: (i + 1) * 310, bytes: (i + 1) * 392000 } })
       }
+      // The demo's time zone is the browser's, so local time is GateNova time.
+      const now = new Date(), day = now.getDay(), m = now.getHours() * 60 + now.getMinutes()
+      const days = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'], hm = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3))
+      const schedules: Record<string, boolean> = {}
+      running.firewall.rules.forEach(r => {
+        if (!r.enabled || !r.schedule) return
+        const s = r.schedule, on = (d: number) => !s.days?.length || s.days.includes(days[(d + 7) % 7])
+        const a = hm(s.start), b = hm(s.end)
+        schedules[r.id] = a < b ? on(day) && m >= a && m < b : (on(day) && m >= a) || (on(day - 1) && m < b)
+      })
       return json(200, {
         rules,
         forwards,
         system,
+        schedules,
         wan_guard: fwStatsReset ? { packets: 0, bytes: 0 } : { packets: 482, bytes: 35600 },
         default_drop: fwStatsReset ? { packets: 0, bytes: 0 } : { packets: 1420, bytes: 108400 },
       })
@@ -686,8 +831,8 @@ export async function mockFetch(method: string, path: string, body: any): Promis
         virtual_ips: ha.virtual_ips,
       })
     }
-    case 'GET /v1/system/update': return json(200, { current: '1.2.1', available: running.update.offline || mockInstalled ? '' : '1.2.2', installed: mockInstalled || undefined, output: '', supported: true, offline: running.update.offline, source: running.update.url, staged: staged ?? undefined })
-    case 'POST /v1/system/update': mockInstalled = '1.2.2'; addEvent('success', 'GateNova 1.2.2 installed; reboot to switch to it'); return json(200, { output: 'Installed 1.2.1.' })
+    case 'GET /v1/system/update': return json(200, { current: '1.3.0', available: running.update.offline || mockInstalled ? '' : '1.3.1', installed: mockInstalled || undefined, output: '', supported: true, offline: running.update.offline, source: running.update.url, staged: staged ?? undefined })
+    case 'POST /v1/system/update': mockInstalled = '1.3.1'; addEvent('success', 'GateNova 1.3.1 installed; reboot to switch to it'); return json(200, { output: 'Installed 1.3.1.' })
     case 'POST /v1/system/update/upload': {
       const m = /^gatenova-(\d[\w.+~-]*)\.update$/.exec(body?.name ?? '')
       if (!m) return json(422, { error: 'this is not a GateNova update file (gatenova-<version>.update)' })

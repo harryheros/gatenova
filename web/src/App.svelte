@@ -35,12 +35,13 @@
   import Routes from './pages/Routes.svelte'
   import Ddns from './pages/Ddns.svelte'
   import Upnp from './pages/Upnp.svelte'
+  import Iptv from './pages/Iptv.svelte'
   import Notify from './pages/Notify.svelte'
   import ThreatFeeds from './pages/ThreatFeeds.svelte'
 
   const routes: Record<string, any> = {
     '/': Dashboard,
-    '/interfaces/wan': Wan, '/interfaces/lan': Lan,
+    '/interfaces/wan': Wan, '/interfaces/lan': Lan, '/interfaces/iptv': Iptv,
     '/firewall/rules': Rules, '/firewall/forward': Forwards, '/firewall/aliases': Aliases, '/firewall/threats': ThreatFeeds, '/firewall/exposure': Exposure,
     '/services/dhcp': Dhcp, '/services/dns': Dns, '/services/qos': Qos,
     '/vpn/wireguard': WireGuard,
@@ -105,6 +106,6 @@
   @media (prefers-reduced-motion: reduce) { .spin { animation: spin-show .2s .25s forwards; } }
   @media (max-width: 1000px) { .main { margin-left: 0; } }
   @media (min-width: 1001px) { :global(html[data-layout='top']) .main { margin-left: 0; } }
-  @media (max-width: 760px), (max-height: 520px) and (max-width: 1000px) { .main { padding-bottom: calc(64px + env(safe-area-inset-bottom)); } }
-  @media (max-height: 520px) and (max-width: 1000px) { .main { padding-bottom: calc(46px + env(safe-area-inset-bottom)); } .main :global(.page) { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); } }
+  @media (max-width: 760px), (max-height: 520px) and (max-width: 1000px) { .main { padding-bottom: calc(84px + env(safe-area-inset-bottom)); } }
+  @media (max-height: 520px) and (max-width: 1000px) { .main { padding-bottom: calc(60px + env(safe-area-inset-bottom)); } .main :global(.page) { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); } }
 </style>

@@ -1,4 +1,27 @@
-import type { LAN, Role } from './types'
+import type { LAN, Role, WAN } from './types'
+
+/** The line's 802.1Q tag; PPPoE keeps its own (see config.WAN.VLAN). */
+export function wanTag(w: WAN): number {
+  return (w.type === 'pppoe' ? w.pppoe?.vlan : w.vlan) || 0
+}
+
+/** Sets the line's tag where the router reads it for its type. */
+export function setWanTag(w: WAN, tag: number) {
+  delete w.vlan
+  if (w.type === 'pppoe') { if (w.pppoe) w.pppoe.vlan = tag }
+  else if (tag) w.vlan = tag
+}
+
+/** The Ethernet device under the line: the port, or its VLAN device. */
+export function wanLower(w: WAN): string {
+  const t = wanTag(w)
+  return t ? `${w.device}.${t}` : w.device
+}
+
+/** Same naming as config.WAN.IfName on the router. */
+export function wanIfName(w: WAN): string {
+  return w.type === 'pppoe' ? 'ppp-' + w.id : wanLower(w)
+}
 
 // Same naming as config.LAN.IfName on the router.
 export function ifName(l: LAN): string {

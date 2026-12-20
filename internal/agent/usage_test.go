@@ -1,7 +1,10 @@
 package agent
 
 import (
+	"encoding/json"
+	"net/http/httptest"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -114,5 +117,157 @@ func TestDevicesCarryUsage(t *testing.T) {
 	}
 	if busy == 0 {
 		t.Errorf("demo devices show no usage: %+v", devs[0])
+	}
+}
+
+// Each hour closes into the history keyed by MAC, like days; the last 24
+// hours are kept, and downtime leaves a gap rather than empty hours.
+func TestUsageHours(t *testing.T) {
+	u := newUsage(filepath.Join(t.TempDir(), "usage.json"))
+	macs := map[string]string{"192.168.1.50": "aa:bb:cc:00:00:50"}
+	t0 := time.Date(2026, 12, 12, 9, 15, 0, 0, time.UTC)
+	e, _ := parseConntrack(ctOut)
+	u.rollover(t0, time.UTC, macs)
+	u.poll([]ctEntry{e}, lanOnly, t0, time.UTC)
+	if got := u.hour["192.168.1.50"]; got.RX != 90000 || got.TX != 1200 {
+		t.Fatalf("open hour %+v", got)
+	}
+	u.rollover(t0.Add(time.Hour), time.UTC, macs)
+	if len(u.hours) != 1 || u.hours[0].T != time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC).Unix() || u.hours[0].By["aa:bb:cc:00:00:50"].RX != 90000 || len(u.hour) != 0 {
+		t.Fatalf("after the hour: %+v open %v", u.hours, u.hour)
+	}
+	// Twenty hours later (the agent was off): the 9:00 hour is still in
+	// the last 24 hours; thirty hours later it is not.
+	u.hour["192.168.1.50"] = UsageCounter{RX: 5}
+	u.rollover(t0.Add(21*time.Hour), time.UTC, macs)
+	if len(u.hours) != 2 {
+		t.Fatalf("after downtime: %+v", u.hours)
+	}
+	u.rollover(t0.Add(34*time.Hour), time.UTC, macs)
+	for _, h := range u.hours {
+		if h.T <= t0.Add(34*time.Hour).Unix()-historyHours*3600 {
+			t.Errorf("kept an hour older than %d hours: %d", historyHours, h.T)
+		}
+	}
+}
+
+// Week and Month count whole days back from today, today included.
+func TestUsageWeekAndMonth(t *testing.T) {
+	u := newUsage("")
+	u.day = "2026-12-31"
+	u.today = map[string]UsageCounter{"192.168.1.50": {RX: 1}}
+	for _, d := range []string{"2026-12-01", "2026-12-02", "2026-12-24", "2026-12-25", "2026-12-30"} {
+		u.days = append(u.days, usageDay{Date: d, By: map[string]UsageCounter{"aa:bb:cc:00:00:50": {RX: 10}}})
+	}
+	if w := u.Week("aa:bb:cc:00:00:50", "192.168.1.50"); w.RX != 21 { // 12-25, 12-30 and today
+		t.Errorf("week RX %d, want 21", w.RX)
+	}
+	if m := u.Month("aa:bb:cc:00:00:50", "192.168.1.50"); m.RX != 41 { // 12-02 on, and today; not 12-01
+		t.Errorf("month RX %d, want 41", m.RX)
+	}
+}
+
+// The history has 24 hours and 30 days, oldest first, each in its place;
+// missing ones are zero, and the open hour and day come last.
+func TestUsageHistory(t *testing.T) {
+	ist, err := time.LoadLocation("Asia/Kolkata") // UTC+5:30
+	if err != nil {
+		t.Skip("no time zone data")
+	}
+	now := time.Date(2026, 12, 12, 9, 40, 0, 0, ist)
+	u := newUsage("")
+	macs := map[string]string{"192.168.1.50": "aa:bb:cc:00:00:50"}
+	u.rollover(now.Add(-2*time.Hour), ist, macs)
+	u.hour["192.168.1.50"] = UsageCounter{RX: 7}
+	u.today["192.168.1.50"] = UsageCounter{RX: 7}
+	u.rollover(now.Add(-time.Hour), ist, macs) // closes 7:00
+	u.rollover(now, ist, macs)                 // 8:00 had nothing
+	u.hour["192.168.1.50"] = UsageCounter{RX: 3}
+	u.today["192.168.1.50"] = UsageCounter{RX: 10}
+	u.days = append(u.days, usageDay{Date: "2026-12-10", By: map[string]UsageCounter{"aa:bb:cc:00:00:50": {RX: 4}}})
+
+	h := u.History("aa:bb:cc:00:00:50", "192.168.1.50", now, ist)
+	if len(h.Hours) != historyHours || len(h.Days) != historyDays {
+		t.Fatalf("%d hours, %d days", len(h.Hours), len(h.Days))
+	}
+	last := h.Hours[len(h.Hours)-1]
+	if last.T != time.Date(2026, 12, 12, 9, 0, 0, 0, ist).Unix() || last.RX != 3 {
+		t.Errorf("current hour %+v", last)
+	}
+	if p := h.Hours[len(h.Hours)-3]; p.RX != 7 || time.Unix(p.T, 0).In(ist).Hour() != 7 {
+		t.Errorf("7:00 %+v", p)
+	}
+	if p := h.Hours[len(h.Hours)-2]; p.RX != 0 {
+		t.Errorf("8:00 should be empty: %+v", p)
+	}
+	for i := 1; i < len(h.Hours); i++ {
+		if h.Hours[i].T-h.Hours[i-1].T != 3600 {
+			t.Fatalf("hours not consecutive at %d", i)
+		}
+	}
+	if d := h.Days[len(h.Days)-1]; d.Date != "2026-12-12" || d.RX != 10 {
+		t.Errorf("today %+v", d)
+	}
+	if d := h.Days[len(h.Days)-3]; d.Date != "2026-12-10" || d.RX != 4 {
+		t.Errorf("12-10 %+v", d)
+	}
+	if h.Days[0].Date != "2026-11-13" {
+		t.Errorf("30 days start on %s", h.Days[0].Date)
+	}
+}
+
+// Hours survive a restart; a file written by 1.2 (no hours) still loads.
+func TestUsageHoursSaved(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.json")
+	u := newUsage(path)
+	t0 := time.Date(2026, 12, 12, 9, 15, 0, 0, time.UTC)
+	u.rollover(t0, time.UTC, nil)
+	u.hour["192.168.1.50"] = UsageCounter{RX: 5}
+	u.rollover(t0.Add(time.Hour), time.UTC, nil)
+	u.hour["192.168.1.50"] = UsageCounter{RX: 6}
+	if err := u.save(); err != nil {
+		t.Fatal(err)
+	}
+	v := newUsage(path)
+	if err := v.load(); err != nil || len(v.hours) != 1 || v.hour["192.168.1.50"].RX != 6 || v.hourStart != u.hourStart {
+		t.Fatalf("reload: %v hours %+v open %v", err, v.hours, v.hour)
+	}
+	old := filepath.Join(t.TempDir(), "usage.json")
+	if err := os.WriteFile(old, []byte(`{"day":"2026-12-12","today":{"192.168.1.50":{"rx":1,"tx":2}},"days":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w := newUsage(old)
+	if err := w.load(); err != nil || w.hour == nil || w.today["192.168.1.50"].TX != 2 {
+		t.Fatalf("1.2 file: %v %+v", err, w)
+	}
+	w.addLocked("192.168.1.50", false, 1, 1) // must not write to a nil map
+}
+
+// The history endpoint takes a MAC, an IP or both, and refuses anything
+// else before looking.
+func TestDeviceUsageAPI(t *testing.T) {
+	a, _ := newDry(t)
+	h := a.Handler()
+	for q, want := range map[string]int{
+		"mac=AA:BB:CC:00:00:50":            200,
+		"ip=192.168.1.50":                  200,
+		"mac=aa:bb:cc:00:00:50&ip=fe80::1": 200,
+		"":                                 400,
+		"mac=nope":                         400,
+		"ip=192.168.1.999":                 400,
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", "/v1/devices/usage?"+q, nil))
+		if rec.Code != want {
+			t.Errorf("%q: %d, want %d: %s", q, rec.Code, want, rec.Body)
+			continue
+		}
+		if want != 200 {
+			continue
+		}
+		var u UsageHistory
+		if err := json.Unmarshal(rec.Body.Bytes(), &u); err != nil || len(u.Hours) != historyHours || len(u.Days) != historyDays {
+			t.Errorf("%q: %v %d hours %d days", q, err, len(u.Hours), len(u.Days))
+		}
 	}
 }

@@ -1,0 +1,177 @@
+#!/bin/bash
+# Applies the interface units GateNova generates with the real
+# systemd-networkd, in network namespaces, and checks what networkd builds
+# from them and what GateNova's firewall then lets through:
+#
+#   isp ══up0══ wan0 ─ router ─ lan0 ── client
+#    ║  VLAN 10: the internet line, DHCP from the ISP
+#    ║  VLAN 600: IPTV, bridged (iptv0) to the set-top box's port
+#    ╚═══════════════ router ─ stb0 ── set-top box, DHCP from the ISP
+#
+# networkd runs with only GateNova's units, without udev (none runs in a
+# namespace) and without D-Bus. On a kernel without 802.1Q (some
+# sandboxes) plain links named like the VLAN devices stand in for them:
+# networkd then builds everything else.
+#
+# Usage: sudo test/networkd-check.sh [path/to/novad]   (needs root, systemd-networkd, ip, nft, conntrack, dnsmasq, busybox, python3)
+set -euo pipefail
+
+NOVAD="$(readlink -f "${1:-./build/novad}")"
+NETWORKD=""
+for p in /lib/systemd/systemd-networkd /usr/lib/systemd/systemd-networkd; do [ -x "$p" ] && NETWORKD="$p" && break; done
+R="gn-ndr" ISP="gn-ndisp" STB="gn-ndstb" CL="gn-ndcl"
+PASS=0 FAIL=0
+ND_PID="" DHCP_PID=""
+WORK="$(mktemp -d)"
+
+ok()   { echo "  ✓ $*"; PASS=$((PASS + 1)); }
+bad()  { echo "  ✗ $*"; FAIL=$((FAIL + 1)); }
+nx()   { ip netns exec "$@"; }
+check() { local name="$1"; shift; if eval "$1"; then ok "$name"; else bad "$name"; fi; }
+eventually() { for _ in $(seq 40); do eval "$1" && return 0; sleep 0.5; done; return 1; }
+
+cleanup() {
+    [ -n "$ND_PID" ] && kill "$ND_PID" 2>/dev/null || true
+    [ -n "$DHCP_PID" ] && kill "$DHCP_PID" 2>/dev/null || true
+    for ns in $R $ISP $STB $CL; do ip netns del "$ns" 2>/dev/null || true; done
+    rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+[ "$(id -u)" = 0 ] || { echo "needs root"; exit 1; }
+[ -x "$NOVAD" ] || { echo "novad not found at $NOVAD (run make novad)"; exit 1; }
+[ -n "$NETWORKD" ] || { echo "systemd-networkd not installed"; exit 1; }
+for tool in nft conntrack dnsmasq busybox python3; do command -v "$tool" >/dev/null || { echo "$tool not installed"; exit 1; }; done
+for ns in $R $ISP $STB $CL; do ip netns del "$ns" 2>/dev/null || true; done
+
+cat > "$WORK/config.json" <<'EOF'
+{
+  "schema": 1,
+  "system": { "hostname": "nd", "domain": "lan", "timezone": "UTC", "flow_offload": false },
+  "wans": [
+    { "id": "wan1", "name": "Fiber", "device": "wan0", "type": "dhcp", "vlan": 10, "enabled": true,
+      "ipv6": { "enabled": false }, "priority": 1, "weight": 1, "monitor": ["203.0.113.1"], "qos": { "enabled": false } } ],
+  "multiwan": { "mode": "failover", "interval_sec": 5, "fail_count": 3 },
+  "lans": [ { "id": "lan", "name": "LAN", "role": "trusted", "devices": ["lan0"], "address": "192.168.1.1/24",
+    "dhcp": { "enabled": false, "start": "192.168.1.100", "end": "192.168.1.200", "lease_hours": 12, "static_leases": [] },
+    "ipv6": { "enabled": false } } ],
+  "dns": { "upstream": "auto", "servers": [], "hosts": [] },
+  "firewall": { "aliases": [], "rules": [] },
+  "port_forwards": [],
+  "management": { "https_port": 443, "allow_lans": ["lan"], "confirm_seconds": 60 },
+  "iptv": { "enabled": true, "wan": "wan1", "vlan": 600, "port": "stb0" }
+}
+EOF
+"$NOVAD" render -c "$WORK/config.json" -o "$WORK/out" >/dev/null
+UNITS="$WORK/out/run/systemd/network"
+RULESET="$WORK/out/run/gatenova/ruleset.nft"
+
+echo "Setting up namespaces..."
+for ns in $R $ISP $STB $CL; do ip netns add "$ns"; nx "$ns" ip link set lo up; done
+ip link add wan0 netns $R type veth peer name up0 netns $ISP
+ip link add stb0 netns $R type veth peer name eth0 netns $STB
+ip link add lan0 netns $R type veth peer name eth0 netns $CL
+nx $ISP ip link set up0 up
+TAGGED=1
+if nx $ISP ip link add link up0 name up0.10 type vlan id 10 2>/dev/null; then
+    nx $ISP ip link add link up0 name up0.600 type vlan id 600
+    ISP10=up0.10 ISP600=up0.600
+else
+    TAGGED=0
+    echo "  (no 802.1Q in this kernel: plain links named wan0.10 and wan0.600 stand in for the VLANs)"
+    ip link add wan0.10 netns $R type veth peer name i10 netns $ISP
+    ip link add wan0.600 netns $R type veth peer name i600 netns $ISP
+    ISP10=i10 ISP600=i600
+    rm "$UNITS/10-gn-wan0.10.netdev" "$UNITS/10-gn-wan0.600.netdev"
+    sed -i '/^VLAN=/d' "$UNITS/10-gn-wan0.network"
+fi
+nx $ISP ip addr add 203.0.113.1/24 dev $ISP10
+nx $ISP ip addr add 10.60.0.1/24 dev $ISP600
+nx $ISP ip link set $ISP10 up
+nx $ISP ip link set $ISP600 up
+nx $ISP dnsmasq --keep-in-foreground --conf-file=/dev/null --port=0 --bind-interfaces \
+    --interface=$ISP10 --interface=$ISP600 --dhcp-leasefile="$WORK/isp.leases" \
+    --dhcp-range=203.0.113.100,203.0.113.150,1h --dhcp-range=10.60.0.100,10.60.0.150,1h >/dev/null 2>&1 &
+DHCP_PID=$!
+nx $CL ip addr add 192.168.1.50/24 dev eth0
+nx $CL ip link set eth0 up
+nx $STB ip link set eth0 up
+
+# GateNova's settings that bear on what follows (the agent sets them on
+# the router): loose reverse-path filtering, and the line's table as the
+# way out. GateNova never loads br_netfilter; a host with Docker has it,
+# and it would hand bridged frames to the firewall.
+nx $R sysctl -qw net.ipv4.ip_forward=1 net.ipv4.conf.all.rp_filter=2 net.ipv4.conf.default.rp_filter=2
+for k in iptables ip6tables arptables; do
+    [ -e /proc/sys/net/bridge/bridge-nf-call-$k ] && nx $R sysctl -qw net.bridge.bridge-nf-call-$k=0
+done
+nx $R ip rule add from all lookup 101 priority 40000
+
+cat > "$WORK/run-networkd.sh" <<'EOF'
+#!/bin/bash
+# networkd sees only GateNova's units; no udev to wait for, no D-Bus.
+set -e
+for d in /run/systemd/network /etc/systemd/network /run/udev /run/dbus /run/systemd/netif; do
+    mkdir -p "$d"
+    mount -t tmpfs -o mode=0755 tmpfs "$d"
+done
+cp "$1"/* /run/systemd/network/
+chown systemd-network:systemd-network /run/systemd/netif
+exec "$2"
+EOF
+nx $R unshare --mount --propagation private bash "$WORK/run-networkd.sh" "$UNITS" "$NETWORKD" > "$WORK/networkd.log" 2>&1 &
+ND_PID=$!
+
+echo "Internet line on VLAN 10"
+if [ "$TAGGED" = 1 ]; then
+    check "networkd builds the line's VLAN on its port" 'eventually "nx \$R ip -d link show wan0.10 2>/dev/null | grep -q \"vlan protocol 802.1Q id 10\""'
+fi
+check "the line gets its address from the ISP (DHCP)" 'eventually "nx \$R ip -4 addr show dev wan0.10 | grep -Eq \"inet 203\.0\.113\.1[0-9]{2}/24\""'
+check "its default route goes into the line's own table" 'eventually "nx \$R ip route show table 101 | grep -q \"default via 203.0.113.1 dev wan0.10\""'
+check "the line works" 'nx $R ping -c 1 -W 2 -I wan0.10 203.0.113.1 >/dev/null'
+check "the port itself has no address" '! nx $R ip addr show dev wan0 | grep -q inet'
+check "LAN address on its port" 'eventually "nx \$R ip -4 addr show dev lan0 | grep -q 192.168.1.1/24"'
+
+echo "IPTV on VLAN 600"
+if [ "$TAGGED" = 1 ]; then
+    check "networkd builds the TV VLAN on the same port" 'eventually "nx \$R ip -d link show wan0.600 2>/dev/null | grep -q \"vlan protocol 802.1Q id 600\""'
+fi
+check "the TV VLAN and the set-top box's port join the bridge" 'eventually "[ \"\$(nx \$R ip -o link show master iptv0 | grep -Eo \"(wan0\.600|stb0)@\" | sort | tr -d \"\n\")\" = \"stb0@wan0.600@\" ]"'
+check "the bridge has no address" '! nx $R ip addr show dev iptv0 | grep -q inet'
+check "the bridge does no IGMP snooping" 'nx $R ip -d link show iptv0 | grep -q "mcast_snooping 0"'
+printf '%s\n' '#!/bin/sh' 'case "$1" in bound|renew) ip addr add "$ip/${mask:-24}" dev "$interface";; esac' 'exit 0' > "$WORK/udhcpc.sh"
+chmod +x "$WORK/udhcpc.sh"
+# A TV stream: 200 multicast packets from the provider on VLAN 600.
+stream() {
+    nx $ISP python3 -I -c 'import socket
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton("10.60.0.1"))
+for _ in range(200): s.sendto(b"x" * 1316, ("239.1.1.1", 5000))'
+    sleep 0.5
+}
+ip_in() { nx $R awk '/^Ip: [0-9]/ { print $4 }' /proc/net/snmp; }   # packets GateNova's IP stack received
+stb_rx() { nx $STB cat /sys/class/net/eth0/statistics/rx_packets; }
+# The bridge hands GateNova a copy of every multicast frame: without the
+# firewall's bridge rule, its IP stack would take in the TV streams.
+a="$(ip_in)"; stream; b="$(ip_in)"
+check "without its firewall, GateNova would take in the TV streams" '[ $((b - a)) -ge 200 ]'
+nx $R nft -f "$RULESET"
+check "GateNova's firewall loads" 'nx $R nft list table bridge gatenova >/dev/null'
+nx $R conntrack -F >/dev/null 2>&1 || true
+nx $STB busybox udhcpc -i eth0 -n -q -t 5 -T 2 -s "$WORK/udhcpc.sh" >/dev/null 2>&1 || true
+check "the set-top box gets its address from the provider, through GateNova" 'nx $STB ip -4 addr show dev eth0 | grep -Eq "inet 10\.60\.0\.1[0-9]{2}/24"'
+check "the set-top box reaches the provider's TV network" 'nx $STB ping -c 1 -W 2 10.60.0.1 >/dev/null'
+a="$(ip_in)"; s="$(stb_rx)"; stream; b="$(ip_in)"; t="$(stb_rx)"
+check "TV streams reach the set-top box" '[ $((t - s)) -ge 200 ]'
+check "GateNova's IP stack does not see them" '[ $((b - a)) -lt 20 ]'
+check "the bridge rule dropped GateNova's copies" 'nx $R nft list table bridge gatenova | grep -Eq "packets [0-9]{3,}"'
+check "the TV traffic never reaches GateNova's connection tracking" '! nx $R conntrack -L 2>/dev/null | grep -q "10\.60\.0\."'
+check "the line still works with the firewall loaded" 'nx $R ping -c 1 -W 2 -I wan0.10 203.0.113.1 >/dev/null'
+
+if [ "$FAIL" -gt 0 ]; then
+    echo "--- networkd log (last 40 lines)"
+    tail -40 "$WORK/networkd.log"
+fi
+echo
+echo "$PASS passed, $FAIL failed"
+[ "$FAIL" = 0 ]

@@ -2,6 +2,7 @@
   import { app, saveCandidate, clone, fieldErr, ask, refreshStatus, readOnly } from '../lib/store.svelte'
   import { get } from '../lib/api'
   import { typeLabel, since, bps } from '../lib/format'
+  import { wanTag, setWanTag, wanLower } from '../lib/net'
   import type { WAN, NIC, FieldError } from '../lib/types'
   import Icon from '../components/Icon.svelte'
   import Modal from '../components/Modal.svelte'
@@ -12,11 +13,12 @@
   get<NIC[]>('/v1/nics').then(n => (nics = n)).catch(() => {})
 
   const wans = $derived(app.rs!.candidate.wans)
-  const used = $derived(new Set([...app.rs!.candidate.wans.map(w => w.device), ...app.rs!.candidate.lans.flatMap(l => l.devices)]))
+  const tv = $derived(app.rs!.candidate.iptv)
+  const used = $derived(new Set([...app.rs!.candidate.wans.map(w => w.device), ...app.rs!.candidate.lans.flatMap(l => l.devices), ...(tv?.enabled && tv.port ? [tv.port] : [])]))
   let edit = $state<{ w: WAN; index: number; title: string } | null>(null)
   let errs = $state<FieldError[]>([])
   let dnsText = $state('')
-  let vlanText = $state('')
+  let tag = $state<number | undefined>()
 
   function status(id: string) { return app.status?.wans.find(w => w.id === id) }
   function linkSpeed(n: NIC) { return n.carrier ? (n.speed_mbps >= 1000 ? `${n.speed_mbps / 1000} Gb/s` : `${n.speed_mbps} Mb/s`) : 'No link' }
@@ -34,14 +36,14 @@
     c.pppoe ??= { username: '', password: '', service: '', vlan: 0 }
     c.static ??= { address: '', gateway: '', dns: [] }
     dnsText = c.static.dns.join(', ')
-    vlanText = c.pppoe.vlan ? String(c.pppoe.vlan) : ''
+    tag = wanTag(c) || undefined
     edit = { w: c, index, title: index < 0 ? 'Add WAN' : `Edit ${c.name}` }
   }
   async function save() {
     if (!edit) return
     const w = clone(edit.w)
+    setWanTag(w, Number(tag) || 0) // a number input: a number, or undefined when empty
     if (w.type !== 'pppoe') delete w.pppoe
-    else w.pppoe!.vlan = vlanText.trim() ? Number(vlanText) : 0
     if (w.type !== 'static') delete w.static
     else w.static!.dns = dnsText.split(/[\s,]+/).filter(Boolean)
     if (!w.mtu) delete w.mtu
@@ -52,8 +54,9 @@
     if (!errs.length) edit = null
   }
   async function remove(i: number) {
-    if (!(await ask('Delete WAN', `Delete ${wans[i].name}? Its firewall rules are removed too.`, 'Delete'))) return
     const id = wans[i].id
+    const tvOff = tv?.enabled && tv.wan === id ? ' IPTV, which uses its port, is turned off.' : ''
+    if (!(await ask('Delete WAN', `Delete ${wans[i].name}? Its firewall rules are removed too.${tvOff}`, 'Delete'))) return
     await saveCandidate(c => {
       c.wans.splice(i, 1)
       c.firewall.rules = c.firewall.rules.filter(r => r.interface !== id)
@@ -62,10 +65,12 @@
       c.ddns = (c.ddns ?? []).filter(d => d.wan !== id)
       if (c.upnp && c.upnp.wan === id) c.upnp.wan = c.wans[0]?.id ?? ''
       if (c.ha?.virtual_ips) c.ha.virtual_ips = c.ha.virtual_ips.filter(v => v.interface !== id)
+      if (c.iptv?.wan === id) c.iptv.enabled = false
     })
   }
   async function toggle(i: number, v: boolean) { await saveCandidate(c => { c.wans[i].enabled = v }) }
   const p = (f: string) => fieldErr(errs, `wans[${edit!.index < 0 ? wans.length : edit!.index}].${f}`)
+  const vlanPath = () => (edit!.w.type === 'pppoe' ? 'pppoe.vlan' : 'vlan')
   const dnsErr = () => {
     const base = `wans[${edit!.index < 0 ? wans.length : edit!.index}].static.dns`
     return fieldErr(errs, base) || errs.find(x => x.path.startsWith(base + '['))?.message || ''
@@ -85,7 +90,7 @@
       <div class="card wcard" class:off={!w.enabled}>
         <div class="wtop">
           <span class="ic"><Icon name="globe" size={22} /></span>
-          <div class="grow"><div class="nm">{w.name}</div><div class="muted small">{typeLabel[w.type]} · {w.type === 'pppoe' ? `ppp-${w.id} over ${w.device}${w.pppoe?.vlan ? '.' + w.pppoe.vlan : ''}` : w.device}</div></div>
+          <div class="grow"><div class="nm">{w.name}</div><div class="muted small">{typeLabel[w.type]} · {w.type === 'pppoe' ? `ppp-${w.id} over ${wanLower(w)}` : wanLower(w)}</div></div>
           <Toggle checked={w.enabled} ariaLabel={`${w.name} enabled`} disabled={readOnly()} onchange={(v) => toggle(i, v)} />
         </div>
         <dl>
@@ -113,22 +118,22 @@
 {#if edit}
   <Modal title={edit.title} onclose={() => (edit = null)} wide>
     <div class="stack">
-      <div class="grid2">
+      <div class="grid3">
         <div class="field"><label for="n">Name</label><input id="n" class="input" bind:value={edit.w.name} class:invalid={p('name')} /><span class="err">{p('name')}</span></div>
         <div class="field"><label for="d">Port</label>
           <select id="d" class="input" bind:value={edit.w.device} class:invalid={p('device')}>
             {#each nics as n}<option value={n.name} disabled={used.has(n.name) && n.name !== (edit.index >= 0 ? wans[edit.index].device : '')}>{n.name} · {n.mac} · {linkSpeed(n)}</option>{/each}
             {#if !nics.some(n => n.name === edit!.w.device)}<option value={edit.w.device}>{edit.w.device || 'Select a port'}</option>{/if}
           </select><span class="err">{p('device')}</span></div>
+        <div class="field"><label for="v">VLAN tag</label><input id="v" class="input" type="number" min="1" max="4094" bind:value={tag} placeholder="None" class:invalid={p(vlanPath())} /><span class="hint">Only if your ISP requires one.</span><span class="err">{p(vlanPath())}</span></div>
       </div>
       <div class="field"><span class="label">Connection type</span>
         <div class="seg" role="radiogroup" aria-label="Connection type">{#each ['dhcp', 'pppoe', 'static'] as t}<button role="radio" aria-checked={edit.w.type === t} class:on={edit.w.type === t} onclick={() => (edit!.w.type = t as WAN['type'])}>{typeLabel[t]}</button>{/each}</div>
       </div>
       {#if edit.w.type === 'pppoe' && edit.w.pppoe}
-        <div class="grid2">
+        <div class="grid3">
           <div class="field"><label for="pu">Username</label><input id="pu" class="input" autocomplete="off" bind:value={edit.w.pppoe.username} class:invalid={p('pppoe.username')} /><span class="err">{p('pppoe.username')}</span></div>
           <div class="field"><label for="pp">Password</label><input id="pp" class="input" type="password" autocomplete="off" bind:value={edit.w.pppoe.password} class:invalid={p('pppoe.password')} /><span class="err">{p('pppoe.password')}</span></div>
-          <div class="field"><label for="pv">VLAN tag</label><input id="pv" class="input" type="number" min="1" max="4094" bind:value={vlanText} placeholder="None" class:invalid={p('pppoe.vlan')} /><span class="hint">Only if your ISP requires it (e.g. 201).</span><span class="err">{p('pppoe.vlan')}</span></div>
           <div class="field"><label for="ps">Service name</label><input id="ps" class="input" bind:value={edit.w.pppoe.service} placeholder="Optional" /></div>
         </div>
       {/if}

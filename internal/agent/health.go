@@ -44,6 +44,9 @@ type WANStatus struct {
 	TxBps    float64    `json:"tx_bps"`
 	Priority int        `json:"priority"`
 	Weight   int        `json:"weight"`
+	// Disconnected: taken down by hand (State is "down"); Connect brings
+	// it back, as does a reboot.
+	Disconnected bool `json:"disconnected,omitempty"`
 }
 
 type wanState struct {
@@ -109,15 +112,63 @@ type Health struct {
 	order    []string
 	rules    map[int]string // installed ip rules by priority
 	ruleMu   sync.Mutex     // one reconcileRules at a time
+	pickMu   sync.Mutex     // one updatePick at a time: the last to run saw the latest state
 	lastMap  string
 	lastNets string // what the wan_nets sets hold
 	wgUp     bool
 	wgKnown  bool
 	kick     chan struct{}
+	loc      *time.Location // the router's time zone, for hourly quality buckets
+	locName  string
+	held     map[string]bool // WANs disconnected by hand: down, not probed, not an outage
 }
 
 func NewHealth(a *Agent) *Health {
-	return &Health{a: a, wans: map[string]*wanState{}, rules: map[int]string{}, kick: make(chan struct{}, 1)}
+	return &Health{a: a, wans: map[string]*wanState{}, rules: map[int]string{}, kick: make(chan struct{}, 1), held: map[string]bool{}}
+}
+
+// Hold marks a WAN disconnected by hand (on) or lets it be judged by its
+// probes again (off). Traffic moves off a held line at once.
+func (h *Health) Hold(id string, on bool) {
+	h.mu.Lock()
+	st := h.wans[id]
+	if on {
+		h.held[id] = true
+		if st != nil && (st.up || !st.known) {
+			st.up, st.known, st.since = false, true, time.Now()
+		}
+	} else {
+		delete(h.held, id)
+		if st != nil {
+			st.known, st.fails, st.oks = false, 0, 0 // "connecting" until a probe says
+		}
+	}
+	h.lastMap = ""
+	configured := h.cfg != nil
+	h.mu.Unlock()
+	// New connections leave by the remaining lines from now on, not from
+	// the health loop's next round.
+	if configured {
+		h.updatePick()
+		h.reconcileRules()
+	}
+	select {
+	case h.kick <- struct{}{}:
+	default:
+	}
+}
+
+// Held lists the WANs disconnected by hand.
+func (h *Health) Held() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []string
+	for _, id := range h.order {
+		if h.held[id] {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 func (h *Health) Reconfigure(cfg *config.Config, out *gen.Output) {
@@ -140,12 +191,34 @@ func (h *Health) Reconfigure(cfg *config.Config, out *gen.Output) {
 	h.wans = next
 	h.lastMap = "" // force map refresh
 	h.lastNets = ""
+	ids := map[string]bool{}
+	for id := range next {
+		ids[id] = true
+	}
+	for id := range h.held {
+		if st := next[id]; st == nil || !st.plan.Enabled {
+			delete(h.held, id) // removed or switched off: nothing to hold
+		}
+	}
 	h.mu.Unlock()
+	h.a.quality.keep(ids)
 	h.reconcileRules()
 	select {
 	case h.kick <- struct{}{}:
 	default:
 	}
+}
+
+// location is the router's time zone, loaded once per change; h.mu is held.
+func (h *Health) location(name string) *time.Location {
+	if h.loc == nil || h.locName != name {
+		loc, err := time.LoadLocation(name)
+		if err != nil {
+			loc = time.UTC
+		}
+		h.loc, h.locName = loc, name
+	}
+	return h.loc
 }
 
 // HealthySet returns WAN ids currently considered up (nil before the
@@ -169,7 +242,24 @@ func (h *Health) HealthySet() map[string]bool {
 }
 
 func (h *Health) Run() {
+	lastSave := time.Now()
+	if !h.a.sys.DryRun() {
+		_ = h.a.quality.load()
+		h.mu.Lock()
+		ids := map[string]bool{}
+		for id := range h.wans {
+			ids[id] = true
+		}
+		h.mu.Unlock()
+		if len(ids) > 0 {
+			h.a.quality.keep(ids)
+		}
+	}
 	for {
+		if !h.a.sys.DryRun() && time.Since(lastSave) >= 5*time.Minute {
+			_ = h.a.quality.save()
+			lastSave = time.Now()
+		}
 		h.mu.Lock()
 		interval := 5 * time.Second
 		if h.cfg != nil {
@@ -190,6 +280,7 @@ func (h *Health) tick() {
 	type job struct {
 		st   *wanState
 		plan gen.WANPlan
+		held bool
 	}
 	h.mu.Lock()
 	if h.cfg == nil {
@@ -197,10 +288,12 @@ func (h *Health) tick() {
 		return
 	}
 	failCount := h.cfg.MultiWAN.FailCount
+	interval := time.Duration(h.cfg.MultiWAN.IntervalSec) * time.Second
+	loc := h.location(h.cfg.System.Timezone)
 	var jobs []job
 	for _, id := range h.order {
 		st := h.wans[id]
-		jobs = append(jobs, job{st, st.plan})
+		jobs = append(jobs, job{st, st.plan, h.held[id]})
 	}
 	h.mu.Unlock()
 
@@ -212,7 +305,7 @@ func (h *Health) tick() {
 	}
 	results := make([]result, len(jobs))
 	for i, j := range jobs {
-		if !j.plan.Enabled {
+		if !j.plan.Enabled || j.held {
 			continue
 		}
 		wg.Add(1)
@@ -241,6 +334,15 @@ func (h *Health) tick() {
 		if !j.plan.Enabled || h.wans[j.plan.ID] != st {
 			continue // disabled, or removed by a Reconfigure meanwhile
 		}
+		if j.held || h.held[j.plan.ID] {
+			// Down by hand: no probes, no outage in the line quality,
+			// no warning.
+			if st.up {
+				st.up, st.since, changed = false, time.Now(), true
+			}
+			st.known = true
+			continue
+		}
 		r := results[i]
 		st.window = append(st.window, r.ok)
 		if len(st.window) > 20 {
@@ -261,6 +363,9 @@ func (h *Health) tick() {
 			st.oks, st.fails = 0, st.fails+1
 		}
 		wasUp := st.up
+		if st.known { // the first probe only finds out whether the line is up
+			h.a.quality.record(j.plan.ID, wasUp, r.ok, r.latency, interval, time.Now(), loc)
+		}
 		switch {
 		case !r.hasIP:
 			st.up = false
@@ -471,6 +576,8 @@ func (h *Health) PPPUp(wanID string, dns []string) {
 // updatePick rewrites the nft balance map in place, without touching the
 // rest of the ruleset or existing connections.
 func (h *Health) updatePick() {
+	h.pickMu.Lock()
+	defer h.pickMu.Unlock()
 	h.mu.Lock()
 	cfg := h.cfg
 	h.mu.Unlock()
@@ -649,6 +756,8 @@ func (h *Health) Status(rates map[string][2]float64) []WANStatus {
 		switch {
 		case !st.plan.Enabled:
 			ws.State = "disabled"
+		case h.held[id]:
+			ws.State = "down"
 		case !st.known:
 			ws.State = "connecting"
 		case st.up:
@@ -661,6 +770,7 @@ func (h *Health) Status(rates map[string][2]float64) []WANStatus {
 			ws.Since = &t
 		}
 		ws.Active = st.plan.Enabled && st.up && (balance || id == activeID)
+		ws.Disconnected = st.plan.Enabled && h.held[id]
 		ws.IPv4 = ifaceIPv4(st.plan.IfName)
 		ws.IPv6 = ifaceIPv6Global(st.plan.IfName)
 		if h.a.sys.DryRun() && st.plan.Enabled {

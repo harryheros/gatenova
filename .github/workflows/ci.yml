@@ -49,8 +49,11 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: |
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y nftables iproute2 conntrack iputils-ping curl miniupnpd-nftables miniupnpc
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y nftables iproute2 conntrack iputils-ping curl miniupnpd-nftables miniupnpc dnsmasq-base busybox
           # The package starts its own miniupnpd; the test runs its own.
           sudo systemctl disable --now miniupnpd 2>/dev/null || true
       - run: make novad
       - run: sudo test/netns-e2e.sh build/novad
+      # The interface units, applied by the real systemd-networkd: tagged
+      # lines and the IPTV bridge (test/networkd-check.sh).
+      - run: sudo test/networkd-check.sh build/novad

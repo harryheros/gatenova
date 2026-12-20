@@ -20,7 +20,7 @@
     <Logo size={32} />
     <span class="btxt">
       <b>GateNova</b>
-      <small>Firewall OS v{app.rs?.version ?? app.status?.system.version ?? '1.2.1'}</small>
+      <small>Firewall OS v{app.rs?.version ?? app.status?.system.version ?? '1.3.0'}</small>
     </span>
   </a>
 
@@ -70,7 +70,7 @@
   aside {
     position: fixed; inset: 0 auto 0 0; width: var(--side-w);
     background: var(--bg-side);
-    backdrop-filter: var(--material); -webkit-backdrop-filter: var(--material);
+    backdrop-filter: var(--material);
     border-right: 1px solid var(--border);
     display: flex; flex-direction: column; z-index: 30;
     overflow: hidden;

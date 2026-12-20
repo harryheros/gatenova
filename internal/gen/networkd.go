@@ -18,38 +18,58 @@ func renderNetworkd(c *config.Config) []File {
 	}
 	v6wan := c.IPv6WAN()
 
+	// IPTV: the TV VLAN rides on its line's port (see config.IPTV).
+	tvDev, tvPort, tvCarried := c.IPTVDevice(), "", false
+	if tvDev != "" {
+		tvPort = c.FindWAN(c.IPTV.WAN).Device
+	}
+	withTV := func(u *unit, dev string) {
+		if tvDev != "" && dev == tvPort {
+			u.kv("VLAN", tvDev)
+			tvCarried = true
+		}
+	}
+
 	for i := range c.WANs {
 		w := &c.WANs[i]
 		if !w.Enabled {
 			continue
 		}
 		table := TableBase + i + 1
+		lower := w.LowerDevice()
+		if tag := w.Tag(); tag > 0 {
+			// A tagged line: the port only carries the tag, and the line
+			// runs on its VLAN device, which takes the port's MAC address.
+			port := &unit{}
+			port.sec("Match").kv("Name", w.Device)
+			port.sec("Link").kv("RequiredForOnline", "no")
+			if w.MAC != "" {
+				port.kv("MACAddress", w.MAC)
+			}
+			if w.MTU > 1500 && w.Type != config.WANPPPoE {
+				port.kv("MTUBytes", fmt.Sprint(w.MTU)) // room for the line's larger packets
+			}
+			port.sec("Network").kv("LinkLocalAddressing", "no").kv("IPv6AcceptRA", "no").kv("DHCP", "no").
+				kv("VLAN", lower)
+			withTV(port, w.Device)
+			add(fmt.Sprintf("10-gn-%s.network", w.Device), port.String())
+			nd := &unit{}
+			nd.sec("NetDev").kv("Name", lower).kv("Kind", "vlan")
+			nd.sec("VLAN").kv("Id", fmt.Sprint(tag))
+			add(fmt.Sprintf("10-gn-%s.netdev", lower), nd.String())
+		}
 		s := &unit{}
+		s.sec("Match").kv("Name", lower)
+		s.sec("Link").kv("RequiredForOnline", "no")
 		switch w.Type {
 		case config.WANPPPoE:
 			// The Ethernet side only needs to be up; pppd does the rest.
-			vlan := w.PPPoE != nil && w.PPPoE.VLAN > 0
-			s.sec("Match").kv("Name", w.Device)
-			s.sec("Link").kv("RequiredForOnline", "no")
-			if w.MAC != "" {
+			if w.MAC != "" && lower == w.Device {
 				s.kv("MACAddress", w.MAC)
 			}
 			s.sec("Network").kv("LinkLocalAddressing", "no").kv("IPv6AcceptRA", "no").kv("DHCP", "no")
-			if vlan {
-				s.kv("VLAN", w.LowerDevice())
-			}
-			add(fmt.Sprintf("10-gn-%s.network", w.Device), s.String())
-			if vlan {
-				nd := &unit{}
-				nd.sec("NetDev").kv("Name", w.LowerDevice()).kv("Kind", "vlan")
-				nd.sec("VLAN").kv("Id", fmt.Sprint(w.PPPoE.VLAN))
-				add(fmt.Sprintf("10-gn-%s.netdev", w.LowerDevice()), nd.String())
-				vn := &unit{}
-				vn.sec("Match").kv("Name", w.LowerDevice())
-				vn.sec("Link").kv("RequiredForOnline", "no")
-				vn.sec("Network").kv("LinkLocalAddressing", "no").kv("IPv6AcceptRA", "no").kv("DHCP", "no")
-				add(fmt.Sprintf("10-gn-%s.network", w.LowerDevice()), vn.String())
-			}
+			withTV(s, lower)
+			add(fmt.Sprintf("10-gn-%s.network", lower), s.String())
 			// IPv6 over PPP: networkd runs DHCPv6-PD on the ppp link while
 			// keeping the IPv4 address pppd configured.
 			if v6wan == w {
@@ -65,12 +85,10 @@ func renderNetworkd(c *config.Config) []File {
 			}
 
 		case config.WANDHCP, config.WANStatic:
-			s.sec("Match").kv("Name", w.Device)
-			s.sec("Link").kv("RequiredForOnline", "no")
 			if w.MTU > 0 {
 				s.kv("MTUBytes", fmt.Sprint(w.MTU))
 			}
-			if w.MAC != "" {
+			if w.MAC != "" && lower == w.Device {
 				s.kv("MACAddress", w.MAC)
 			}
 			s.sec("Network")
@@ -95,6 +113,7 @@ func renderNetworkd(c *config.Config) []File {
 			} else {
 				s.kv("LinkLocalAddressing", "no").kv("IPv6AcceptRA", "no")
 			}
+			withTV(s, lower)
 			if w.Type == config.WANDHCP {
 				s.sec("DHCPv4").kv("RouteTable", fmt.Sprint(table)).kv("UseDNS", "yes").kv("SendRelease", "no")
 			} else {
@@ -105,8 +124,43 @@ func renderNetworkd(c *config.Config) []File {
 					kv("WithoutRA", "solicit").kv("UseDNS", "yes")
 				s.sec("IPv6AcceptRA").kv("UseDNS", "yes")
 			}
-			add(fmt.Sprintf("10-gn-%s.network", w.Device), s.String())
+			add(fmt.Sprintf("10-gn-%s.network", lower), s.String())
 		}
+	}
+
+	if tvDev != "" {
+		if !tvCarried {
+			// The line is disabled: its port carries only the TV VLAN.
+			t := &unit{}
+			t.sec("Match").kv("Name", tvPort)
+			t.sec("Link").kv("RequiredForOnline", "no")
+			t.sec("Network").kv("LinkLocalAddressing", "no").kv("IPv6AcceptRA", "no").kv("DHCP", "no").
+				kv("ConfigureWithoutCarrier", "yes").kv("VLAN", tvDev)
+			add(fmt.Sprintf("10-gn-%s.network", tvPort), t.String())
+		}
+		nd := &unit{}
+		nd.sec("NetDev").kv("Name", tvDev).kv("Kind", "vlan")
+		nd.sec("VLAN").kv("Id", fmt.Sprint(c.IPTV.VLAN))
+		add(fmt.Sprintf("10-gn-%s.netdev", tvDev), nd.String())
+		// A plain two-port bridge: no address, no snooping, so the set-top
+		// box and the provider see each other as if on one cable.
+		br := &unit{}
+		br.sec("NetDev").kv("Name", config.IPTVBridge).kv("Kind", "bridge")
+		br.sec("Bridge").kv("STP", "no").kv("MulticastSnooping", "no")
+		add(fmt.Sprintf("10-gn-%s.netdev", config.IPTVBridge), br.String())
+		for _, d := range []string{tvDev, c.IPTV.Port} {
+			m := &unit{}
+			m.sec("Match").kv("Name", d)
+			m.sec("Link").kv("RequiredForOnline", "no")
+			m.sec("Network").kv("Bridge", config.IPTVBridge)
+			add(fmt.Sprintf("10-gn-%s.network", d), m.String())
+		}
+		b := &unit{}
+		b.sec("Match").kv("Name", config.IPTVBridge)
+		b.sec("Link").kv("RequiredForOnline", "no")
+		b.sec("Network").kv("LinkLocalAddressing", "no").kv("IPv6AcceptRA", "no").kv("DHCP", "no").
+			kv("ConfigureWithoutCarrier", "yes")
+		add(fmt.Sprintf("30-gn-%s.network", config.IPTVBridge), b.String())
 	}
 
 	// VLANs ride on the interface that already carries their port: the

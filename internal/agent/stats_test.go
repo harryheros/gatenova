@@ -195,3 +195,22 @@ table inet gatenova {
 		t.Errorf("expected 0 firewall log entries after clear, got %d", len(got))
 	}
 }
+
+// A LAN whose addresses come from another server through a relay keeps its
+// old fixed addresses in the settings, but they are not what its devices
+// have: the device list goes by what is seen on the network.
+func TestDevicesIgnoreLeasesOfRelayedLAN(t *testing.T) {
+	cfg := config.Default([]string{"eth0", "eth1"})
+	l := &cfg.LANs[0]
+	l.DHCP.StaticLeases = []config.StaticLease{{MAC: "42:ea:c4:87:7c:fc", IP: "192.168.1.10", Name: "nas"}}
+	neigh := `[{"dst":"192.168.1.77","dev":"` + l.IfName() + `","lladdr":"42:ea:c4:87:7c:fc","confirmed":2,"state":["REACHABLE"]}]`
+	sys := neighSys{&Dry{Root: t.TempDir()}, neigh, ""}
+	if d := Devices(sys, cfg); len(d) != 1 || !d[0].Static || d[0].Hostname != "nas" {
+		t.Fatalf("served LAN: %+v", d)
+	}
+	l.DHCP.Mode, l.DHCP.Relay = config.DHCPRelay, []string{"10.0.0.5"}
+	d := Devices(sys, cfg)
+	if len(d) != 1 || d[0].Static || d[0].Hostname == "nas" || d[0].IP != "192.168.1.77" {
+		t.Fatalf("relayed LAN: %+v", d)
+	}
+}

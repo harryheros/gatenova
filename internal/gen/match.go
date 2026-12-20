@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"time"
 
 	"gatenova/internal/config"
 )
@@ -60,6 +61,22 @@ type MatchLive struct {
 	WANNets   []netip.Prefix
 	LANNets6  map[string][]netip.Prefix
 	Threat    func(netip.Addr) bool
+	// Scheduled rules are on or off as at Now (GateNova's local time),
+	// unless Scheduled says otherwise for a rule: what the firewall holds.
+	Now       time.Time
+	Scheduled map[string]bool
+}
+
+// ruleOn says whether a rule takes part: a scheduled one only while its
+// schedule is on. Without a time, schedules are not looked at.
+func (m *matchCtx) ruleOn(r *config.Rule) bool {
+	if r.Schedule == nil || m.live == nil {
+		return true
+	}
+	if on, ok := m.live.Scheduled[r.ID]; ok {
+		return on
+	}
+	return m.live.Now.IsZero() || r.Schedule.ActiveAt(m.live.Now)
 }
 
 // TestRuleMatch evaluates a simulated packet against c using the same
@@ -233,7 +250,7 @@ func TestRuleMatchLive(c *config.Config, live *MatchLive, req MatchRequest) (Mat
 	// 3. Ordered user rules for this interface
 	evaluated := 0
 	for _, r := range c.Firewall.Rules {
-		if !r.Enabled || r.Interface != req.Interface {
+		if !r.Enabled || r.Interface != req.Interface || !m.ruleOn(&r) {
 			continue
 		}
 		evaluated++

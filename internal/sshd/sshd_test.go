@@ -236,3 +236,19 @@ type impostor struct {
 }
 
 func (i impostor) PublicKey() ssh.PublicKey { return i.pub }
+
+// SSH offers the post-quantum hybrid key exchange first, and a client
+// that asks for it alone gets it (OpenSSH 10 does by default).
+func TestSSHPostQuantumKeyExchange(t *testing.T) {
+	if kex[0] != ssh.KeyExchangeMLKEM768X25519 {
+		t.Errorf("first key exchange is %s, want %s", kex[0], ssh.KeyExchangeMLKEM768X25519)
+	}
+	key := signer(t)
+	addr := serve(t, true, key)
+	c, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{User: "alex", Auth: []ssh.AuthMethod{ssh.PublicKeys(key)}, HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 5 * time.Second,
+		Config: ssh.Config{KeyExchanges: []string{ssh.KeyExchangeMLKEM768X25519}}})
+	if err != nil {
+		t.Fatalf("a client that asks for %s only: %v", ssh.KeyExchangeMLKEM768X25519, err)
+	}
+	c.Close()
+}
