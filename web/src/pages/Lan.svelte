@@ -8,7 +8,8 @@
   import Toggle from '../components/Toggle.svelte'
 
   let nics = $state<NIC[]>([])
-  get<NIC[]>('/v1/nics').then(n => (nics = n)).catch(() => {})
+  let nicsFailed = $state(false)
+  get<NIC[]>('/v1/nics').then(n => (nics = n)).catch(() => (nicsFailed = true))
   let devices = $state<Device[]>([])
   get<Device[]>('/v1/devices').then(d => (devices = d)).catch(() => {})
   const lans = $derived(app.rs!.candidate.lans)
@@ -32,10 +33,10 @@
   function newLAN(role: Role): LAN {
     const base = role === 'trusted' ? 'lan' : role
     let id = base, k = 2
-    while (lans.some(l => l.id === id)) id = base + k++
+    while ([...lans, ...app.rs!.candidate.wans].some(x => x.id === id)) id = base + k++
     const third = freeThird()
     const name = { trusted: 'LAN', iot: 'IoT', guest: 'Guest', custom: 'Network' }[role] + (id === base ? '' : ' ' + (k - 1))
-    const busy = new Set(lans.flatMap(l => l.devices))
+    const busy = new Set(lans.flatMap(l => (l.vlan && l.parent ? [...l.devices, l.parent] : l.devices)))
     const free = lanPorts.find(n => !busy.has(n.name))
     return { id, name, role, devices: free ? [free.name] : [], vlan: free ? undefined : third, parent: free ? undefined : lans[0]?.devices[0],
       address: `192.168.${third}.1/24`,
@@ -95,6 +96,7 @@
     <div><h1>LAN</h1><p>Local networks, bridged switch ports, and VLANs.</p></div>
     {#if !readOnly()}<div class="actions"><button class="btn primary" onclick={() => (picking = true)}><Icon name="plus" size={16} />Add network</button></div>{/if}
   </div>
+  {#if nicsFailed}<div class="callout warn"><Icon name="alert" /><div>GateNova's network ports could not be read. Reload the page to try again.</div></div>{/if}
   <div class="cards">
     {#each lans as l, i}
       {@const st = lanStatus(l.id)}

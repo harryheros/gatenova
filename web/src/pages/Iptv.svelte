@@ -4,6 +4,7 @@
   import { get } from '../lib/api'
   import type { FieldError, IPTV, NIC } from '../lib/types'
   import Toggle from '../components/Toggle.svelte'
+  import Icon from '../components/Icon.svelte'
 
   const c = $derived(app.rs!.candidate)
   const fresh = (): IPTV => clone(app.rs!.candidate.iptv ?? { enabled: false })
@@ -12,7 +13,8 @@
   $effect(() => { app.rev; untrack(() => { form = fresh(); tag = form.vlan || undefined }) })
   let errs = $state<FieldError[]>([])
   let nics = $state<NIC[]>([])
-  get<NIC[]>('/v1/nics').then(n => (nics = n)).catch(() => {})
+  let nicsFailed = $state(false)
+  get<NIC[]>('/v1/nics').then(n => (nics = n)).catch(() => (nicsFailed = true))
 
   // Ports a WAN or LAN already uses (the set-top box needs one of its own).
   const usedBy = $derived.by(() => {
@@ -26,7 +28,8 @@
   })
   const free = $derived(nics.filter(n => !usedBy.has(n.name)))
   const running = $derived(app.rs!.running.iptv)
-  const port = $derived(running?.enabled ? nics.find(n => n.name === running.port) : undefined)
+  // The link of the port that runs now, while the form still shows it.
+  const port = $derived(running?.enabled && running.port === form.port ? nics.find(n => n.name === running.port) : undefined)
   const linkSpeed = (n: NIC) => (n.speed_mbps >= 1000 ? `${n.speed_mbps / 1000} Gb/s` : `${n.speed_mbps} Mb/s`)
 
   function enable(on: boolean) {
@@ -47,6 +50,7 @@
   <div class="page-head">
     <div><h1>IPTV</h1><p>Your provider's TV service on a port of its own, for the set-top box.</p></div>
   </div>
+{#if nicsFailed}<div class="callout warn"><Icon name="alert" /><div>GateNova's network ports could not be read. Reload the page to try again.</div></div>{/if}
   <section class="card card-pad stack">
     <Toggle checked={form.enabled} disabled={readOnly()} label="Pass the TV service to a port" onchange={enable} />
     {#if form.enabled}
@@ -63,12 +67,12 @@
             {#each nics as n}<option value={n.name} disabled={usedBy.has(n.name)}>{n.name}{usedBy.has(n.name) ? ` · ${usedBy.get(n.name)}` : ''}</option>{/each}
             {#if form.port && !nics.some(n => n.name === form.port)}<option value={form.port}>{form.port}</option>{/if}
           </select>
-          {#if nics.length && !free.length}<span class="hint">Every port is in use. Free one under Interfaces › LAN.</span>{/if}
+          {#if nics.length && !free.length}<span class="hint">Every port is in use. Free one under WAN or LAN.</span>{/if}
           <span class="err">{e('port')}</span></div>
       </div>
       {#if port}
         <div class="row link"><span class="muted">Set-top box</span>
-          {#if port.carrier}<span class="badge green"><span class="dot green"></span>Linked · {linkSpeed(port)}</span>{:else}<span class="badge">No link</span>{/if}
+          {#if port.carrier}<span class="badge green"><span class="dot green"></span>Linked{port.speed_mbps > 0 ? ` · ${linkSpeed(port)}` : ''}</span>{:else}<span class="badge">No link</span>{/if}
         </div>
       {/if}
       <p class="muted small">The set-top box talks to your provider directly: it is not on your network, and GateNova's firewall does not filter its traffic.</p>

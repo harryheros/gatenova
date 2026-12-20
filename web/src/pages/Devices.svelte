@@ -306,6 +306,11 @@
   .q-btn:hover:not(:disabled) { background: var(--red-soft); border-color: var(--red); color: var(--red-text); }
   .gap { gap: 10px; flex-wrap: wrap; }
   .page-head .actions { flex-wrap: wrap; }
+  @media (max-width: 380px) {
+    .mrow { gap: 9px; padding: 11px 10px; }
+    .dic { width: 32px; height: 32px; }
+    .ms .vd, .ms .fx { display: none; }
+  }
   @media (max-width: 900px) { .search { flex: 1 1 200px; } .search .input { width: 100%; } .actions { width: 100%; } .mac { display: none; } }
   @media (max-width: 640px), (max-height: 520px) and (max-width: 1000px) {
     .desk { display: none; }

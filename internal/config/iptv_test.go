@@ -122,3 +122,41 @@ func TestDiffCoversEverySection(t *testing.T) {
 		}
 	}
 }
+
+// The set-top box's port is a network port, not an interface GateNova
+// itself creates: its bridge, a VLAN, a PPP link, the TV bridge, WireGuard.
+func TestIPTVPortIsAPort(t *testing.T) {
+	for _, port := range []string{"iptv0", "eth0.600", "eth0.10", "br-lan", "wg0", "ppp-wan1"} {
+		c := iptvConfig()
+		if port == "ppp-wan1" {
+			c.WANs[0].Type, c.WANs[0].PPPoE = WANPPPoE, &PPPoE{Username: "u", Password: "p", VLAN: 10}
+		} else {
+			c.WANs[0].VLAN = 10
+		}
+		c.IPTV.Port = port
+		c.Normalize()
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "iptv.port") {
+			t.Errorf("port %s accepted (%v)", port, err)
+		}
+	}
+}
+
+// Swapping two WANs (or LANs) is a pending change: a WAN's routing table
+// and mark follow its place, and the first LAN always reaches the web UI.
+func TestDiffSeesReordering(t *testing.T) {
+	a := Default([]string{"eth0", "eth1", "eth2"})
+	a.LANs[0].Devices = []string{"eth1"}
+	a.WANs = append(a.WANs, WAN{ID: "wan2", Name: "Backup", Device: "eth2", Type: WANDHCP, Enabled: true})
+	a.LANs = append(a.LANs, LAN{ID: "iot", Name: "IoT", Role: RoleIoT, VLAN: 20, Parent: "eth1", Address: "10.20.0.1/24"})
+	a.Normalize()
+	b := a.Clone()
+	b.WANs[0], b.WANs[1] = b.WANs[1], b.WANs[0]
+	if d := Diff(a, b); len(d) != 1 || d[0].Text != "Reordered WANs" || !NeedsConfirm(d) {
+		t.Errorf("WANs swapped: %v", d)
+	}
+	b = a.Clone()
+	b.LANs[0], b.LANs[1] = b.LANs[1], b.LANs[0]
+	if d := Diff(a, b); len(d) != 1 || d[0].Text != "Reordered LANs" {
+		t.Errorf("LANs swapped: %v", d)
+	}
+}

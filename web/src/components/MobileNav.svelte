@@ -28,13 +28,15 @@
       display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; z-index: 22;
       left: max(10px, env(safe-area-inset-left)); right: max(10px, env(safe-area-inset-right));
       bottom: calc(8px + env(safe-area-inset-bottom));
-      padding: 5px; border-radius: 26px; border: 1px solid var(--bar-rim);
+      /* The page's own corners: the card radius outside, and inside it
+         the same curve less the padding (concentric). */
+      padding: 5px; border-radius: var(--radius); border: 1px solid var(--bar-rim);
       background: var(--bar-glass); backdrop-filter: saturate(180%) blur(24px);
       box-shadow: var(--bar-shadow);
     }
     a {
-      display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 4px;
-      border-radius: 21px; color: var(--dim); font-size: 10.5px; font-weight: 500; position: relative; isolation: isolate;
+      display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px;
+      border-radius: calc(var(--radius) - 5px); color: var(--dim); font-size: 10.5px; font-weight: 500; position: relative; isolation: isolate;
       transition: background .14s, color .14s;
     }
     a.on { color: var(--accent-text); background: var(--accent-soft); font-weight: 600; }
@@ -47,7 +49,7 @@
     a:active::after { opacity: 1; transition-duration: .06s; }
   }
   @media (max-height: 520px) and (max-width: 1000px) {
-    .mnav { padding: 3px; bottom: calc(6px + env(safe-area-inset-bottom)); border-radius: 22px; }
-    a { flex-direction: row; justify-content: center; gap: 7px; padding: 6px 0; font-size: 12px; }
+    .mnav { padding: 3px; bottom: calc(6px + env(safe-area-inset-bottom)); }
+    a { flex-direction: row; justify-content: center; gap: 7px; padding: 5px 0; font-size: 12px; border-radius: calc(var(--radius) - 3px); }
   }
 </style>

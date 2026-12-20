@@ -254,6 +254,7 @@
     .top, .pending, .standby { padding-left: 14px; padding-right: 14px; }
     .pill { display: none; }
   }
+  @media (max-width: 380px) { .mbrand span { display: none; } }
   @media (max-width: 760px), (max-height: 520px) and (max-width: 1000px) {
     .top { padding-top: 12px; padding-bottom: 12px; padding-top: calc(12px + env(safe-area-inset-top)); padding-left: max(14px, env(safe-area-inset-left)); padding-right: max(14px, env(safe-area-inset-right)); }
     .user { display: none; }

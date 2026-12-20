@@ -265,3 +265,28 @@ func TestPolicyRouteValidationAndDiff(t *testing.T) {
 		}
 	}
 }
+
+// A VLAN rides on the interface that carries its port: two networks with
+// one tag on two ports of the same bridge would be the same VLAN on that
+// bridge, which the second could never get.
+func TestVLANTagOncePerBridge(t *testing.T) {
+	c := Default([]string{"eth0", "eth1", "eth2"}) // LAN: br-lan of eth1 and eth2
+	for i, port := range []string{"eth1", "eth2"} {
+		id := []string{"cams", "iot"}[i]
+		c.LANs = append(c.LANs, LAN{ID: id, Name: id, Role: RoleIoT, VLAN: 20, Parent: port,
+			Address: []string{"10.20.0.1/24", "10.21.0.1/24"}[i]})
+	}
+	c.Normalize()
+	var ve *ValidationError
+	if err := c.Validate(); !errors.As(err, &ve) || !strings.Contains(err.Error(), "VLAN 20 on br-lan is already used by cams") {
+		t.Fatalf("got %v", err)
+	}
+	// A router that already ran such settings still starts with them.
+	if err := c.ValidateSaved(); err != nil {
+		t.Errorf("saved settings refused: %v", err)
+	}
+	c.LANs[2].VLAN = 21
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -27,11 +27,19 @@ func Diff(a, b *Config) []Change {
 
 	diffByID(a.WANs, b.WANs, func(w WAN) string { return w.ID }, func(w WAN) string { return w.Name },
 		func(kind, name string) { add("wan", "%s WAN \"%s\"", kind, name) })
+	// A WAN's routing table and mark follow its place in the list.
+	if wanID := func(w WAN) string { return w.ID }; sameSetByID(a.WANs, b.WANs, wanID) && !sameOrderByID(a.WANs, b.WANs, wanID) {
+		add("wan", "Reordered WANs")
+	}
 	if !reflect.DeepEqual(a.MultiWAN, b.MultiWAN) {
 		add("multiwan", "Multi-WAN settings")
 	}
 	diffByID(a.LANs, b.LANs, func(l LAN) string { return l.ID }, func(l LAN) string { return l.Name },
 		func(kind, name string) { add("lan", "%s LAN \"%s\"", kind, name) })
+	// The first LAN always reaches the web interface.
+	if lanID := func(l LAN) string { return l.ID }; sameSetByID(a.LANs, b.LANs, lanID) && !sameOrderByID(a.LANs, b.LANs, lanID) {
+		add("lan", "Reordered LANs")
+	}
 	if !reflect.DeepEqual(a.DNS, b.DNS) {
 		add("dns", "DNS settings")
 	}

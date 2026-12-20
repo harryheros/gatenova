@@ -267,8 +267,11 @@ func (u *Usage) hourRolloverLocked(h int64, macs map[string]string) {
 // hourStart is the unix time the local hour began: hours follow the
 // router's clock also where it is offset by half an hour from UTC.
 func hourStart(now time.Time, loc *time.Location) int64 {
+	// From the instant, not rebuilt from the local date and hour: when
+	// daylight saving time ends, the repeated hour happens twice and is two
+	// hours here, not one.
 	t := now.In(loc)
-	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), 0, 0, 0, loc).Unix()
+	return t.Unix() - int64(t.Minute()*60+t.Second())
 }
 
 // byMAC re-keys counters by IP to the device's MAC where known.

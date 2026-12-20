@@ -281,6 +281,16 @@ func (c *Config) validate(saved bool) error {
 		wanDevs[c.WANs[i].Device] = true
 	}
 	vlans := map[string]string{}
+	// A VLAN rides on the interface that carries its port: the bridge the
+	// port is in (gen/networkd.go), so two ports of one bridge are one.
+	carrierOf := map[string]string{}
+	for i := range c.LANs {
+		if c.LANs[i].VLAN == 0 {
+			for _, d := range c.LANs[i].Devices {
+				carrierOf[d] = c.LANs[i].IfName()
+			}
+		}
+	}
 	seenV6Sub := map[int]bool{}
 	own := map[netip.Addr]bool{} // GateNova's LAN addresses, which no relay may target
 	for _, l := range c.LANs {
@@ -323,9 +333,13 @@ func (c *Config) validate(saved bool) error {
 			if len(l.Devices) > 0 {
 				v.add(p+".devices", "A VLAN network rides on its port; don't add untagged ports")
 			}
-			key := fmt.Sprintf("%s.%d", l.Parent, l.VLAN)
+			carrier := l.Parent
+			if cr, ok := carrierOf[l.Parent]; ok && !v.saved { // since 1.3.0
+				carrier = cr
+			}
+			key := fmt.Sprintf("%s.%d", carrier, l.VLAN)
 			if prev, dup := vlans[key]; dup && l.VLAN > 0 {
-				v.add(p+".vlan", "VLAN %d on %s is already used by %s", l.VLAN, l.Parent, prev)
+				v.add(p+".vlan", "VLAN %d on %s is already used by %s", l.VLAN, carrier, prev)
 			}
 			vlans[key] = l.Name
 		} else {

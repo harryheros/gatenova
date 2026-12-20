@@ -4,8 +4,10 @@ import "fmt"
 
 // IPTV hands the provider's TV service to a port of its own. The TV VLAN on
 // the line's port and the set-top box's port are bridged: GateNova gives
-// the bridge no address and its firewall and NAT never see that traffic,
-// so the set-top box talks to the provider as if it were on the modem.
+// the bridge no address, and its firewall and NAT never handle the traffic
+// between the two (a bridge rule only drops the copies a Linux bridge hands
+// its host), so the set-top box talks to the provider as if it were on the
+// modem.
 type IPTV struct {
 	Enabled bool   `json:"enabled"`
 	WAN     string `json:"wan,omitempty"`  // the line whose port carries the TV VLAN
@@ -57,14 +59,23 @@ func (c *Config) validateIPTV(v *validator) {
 		v.add("iptv.port", "Invalid interface name")
 		return
 	}
+	if t.Port == IPTVBridge || t.Port == c.IPTVDevice() || t.Port == WGIfName {
+		v.add("iptv.port", "Choose a network port, not an interface GateNova creates")
+		return
+	}
 	for i := range c.WANs {
-		if c.WANs[i].Device == t.Port {
-			v.add("iptv.port", "This port is used by %s", c.WANs[i].Name)
+		w := &c.WANs[i]
+		if w.Device == t.Port || w.LowerDevice() == t.Port || w.IfName() == t.Port {
+			v.add("iptv.port", "This port is used by %s", w.Name)
 			return
 		}
 	}
 	for i := range c.LANs {
 		l := &c.LANs[i]
+		if l.IfName() == t.Port {
+			v.add("iptv.port", "This port is used by %s", l.Name)
+			return
+		}
 		for _, d := range l.Devices {
 			if d == t.Port {
 				v.add("iptv.port", "This port is used by %s", l.Name)

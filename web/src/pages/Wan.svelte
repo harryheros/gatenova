@@ -10,11 +10,12 @@
 
   let nics = $state<NIC[]>([])
   $effect(() => { const t = setInterval(() => { if (!document.hidden) refreshStatus() }, 3000); return () => clearInterval(t) })
-  get<NIC[]>('/v1/nics').then(n => (nics = n)).catch(() => {})
+  let nicsFailed = $state(false)
+  get<NIC[]>('/v1/nics').then(n => (nics = n)).catch(() => (nicsFailed = true))
 
   const wans = $derived(app.rs!.candidate.wans)
   const tv = $derived(app.rs!.candidate.iptv)
-  const used = $derived(new Set([...app.rs!.candidate.wans.map(w => w.device), ...app.rs!.candidate.lans.flatMap(l => l.devices), ...(tv?.enabled && tv.port ? [tv.port] : [])]))
+  const used = $derived(new Set([...app.rs!.candidate.wans.map(w => w.device), ...app.rs!.candidate.lans.flatMap(l => (l.vlan && l.parent ? [...l.devices, l.parent] : l.devices)), ...(tv?.enabled && tv.port ? [tv.port] : [])]))
   let edit = $state<{ w: WAN; index: number; title: string } | null>(null)
   let errs = $state<FieldError[]>([])
   let dnsText = $state('')
@@ -25,7 +26,7 @@
 
   function newWAN(): WAN {
     let n = 1
-    while (wans.some(w => w.id === 'wan' + n)) n++
+    while ([...wans, ...app.rs!.candidate.lans].some(x => x.id === 'wan' + n)) n++
     const free = nics.find(x => !used.has(x.name))?.name ?? ''
     return { id: 'wan' + n, name: 'WAN ' + n, device: free, type: 'dhcp', enabled: true, ipv6: { enabled: false, prefix_hint: 56 },
       priority: wans.length + 1, weight: 1, monitor: ['1.1.1.1', '8.8.8.8'], qos: { enabled: false, download_mbps: 0, upload_mbps: 0 } }
@@ -83,6 +84,7 @@
     <div class="actions"><button class="btn primary" disabled={readOnly()} onclick={() => open(null, -1)}><Icon name="plus" size={16} />Add WAN</button></div>
   </div>
 
+{#if nicsFailed}<div class="callout warn"><Icon name="alert" /><div>GateNova's network ports could not be read. Reload the page to try again.</div></div>{/if}
   <div class="cards">
     {#each wans as w, i}
       {@const st = status(w.id)}

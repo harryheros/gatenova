@@ -42,6 +42,7 @@ export function ms(v: number): string {
 export function lossPct(v: number): string {
   if (v <= 0) return '0%'
   if (v < 0.1) return '<0.1%'
+  if (v >= 99.5 && v < 100) return '>99%' // a line that answered at all is not 100% lost
   return (v < 10 ? Math.round(v * 10) / 10 : Math.round(v)) + '%'
 }
 
@@ -55,7 +56,8 @@ export function clock(iso: string): string {
   const today = new Date()
   const t = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   if (d.toDateString() === today.toDateString()) return t
-  const y = new Date(today.getTime() - 86400e3)
+  const y = new Date(today)
+  y.setDate(y.getDate() - 1) // the calendar day before: a day is not always 24 hours
   if (d.toDateString() === y.toDateString()) return `Yesterday ${t}`
   return d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + t
 }

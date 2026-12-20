@@ -271,3 +271,26 @@ func TestDeviceUsageAPI(t *testing.T) {
 		}
 	}
 }
+
+// When daylight saving time ends, 01:00 to 02:00 happens twice: two hours,
+// each with its own traffic, and the history steps back hour by hour.
+func TestUsageHoursAcrossFallBack(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skip(err)
+	}
+	first := time.Date(2026, 11, 1, 5, 30, 0, 0, time.UTC) // 01:30 EDT
+	second := first.Add(time.Hour)                         // 01:30 EST
+	if a, b := hourStart(first, ny), hourStart(second, ny); b-a != 3600 {
+		t.Errorf("the repeated hour is one bucket: %d, %d", a, b)
+	}
+	// Offsets of half an hour keep local hours too (India, UTC+5:30).
+	in, err := time.LoadLocation("Asia/Kolkata")
+	if err != nil {
+		t.Skip(err)
+	}
+	now := time.Date(2026, 12, 20, 10, 50, 0, 0, time.UTC) // 16:20 local
+	if got := time.Unix(hourStart(now, in), 0).In(in); got.Hour() != 16 || got.Minute() != 0 {
+		t.Errorf("Kolkata hour starts at %s", got)
+	}
+}
