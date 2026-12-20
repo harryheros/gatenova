@@ -39,7 +39,10 @@ cleanup() {
     pkill -f "gn-e2e-echo" 2>/dev/null || true
     pkill -f "gn-e2e-hold" 2>/dev/null || true
     for ns in $R $I1 $I2 $C $G; do ip netns del "$ns" 2>/dev/null || true; done
-    rm -rf "$WORK" /var/lib/gatenova /run/gatenova
+    # The agent writes its interface units where networkd reads them: on a
+    # machine that runs networkd they would apply at its next reload.
+    rm -f /run/systemd/network/*-gn-*
+    rm -rf "$WORK" /var/lib/gatenova /run/gatenova /run/gatenova-dns
 }
 trap cleanup EXIT
 cleanup 2>/dev/null || true
@@ -229,7 +232,7 @@ nx $I1 ip addr add 192.168.1.77/32 dev up0
 check "private source from the internet dropped" '[ "$(nx $I1 curl -s -m 2 -o /dev/null --interface 10.99.0.1 http://11.0.0.2:8080/; echo $?)" = 28 ]'
 nx $I1 curl -s -m 2 -o /dev/null --interface 192.168.1.77 http://11.0.0.2:8080/ || true
 check "spoofed LAN source from the internet dropped" 'nx $R nft list chain inet gatenova wan_guard | grep "spoofed" | grep -Eq "packets [1-9]"'
-check "WAN 2 network kept in the exempt set" 'nx $R nft list set inet gatenova wan_nets4 | grep -q "100.64.0.0/24"'
+check "WAN 2 network kept in the exempt set" 'eventually "grep -q 100\.64\.0\.0/24 <<<\"\$(nx \$R nft list set inet gatenova wan_nets4)\""'
 nx $I1 ip addr del 10.99.0.1/32 dev up0
 nx $I1 ip addr del 192.168.1.77/32 dev up0
 
@@ -471,8 +474,11 @@ s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind(("198.51.100.10", 7)); s.listen()
 def serve(c):
     with c:
-        while (d := c.recv(256)):
-            c.sendall(d)
+        try:
+            while (d := c.recv(256)):
+                c.sendall(d)
+        except OSError:
+            pass  # closed by the firewall: what some checks expect
 while True:
     c, _ = s.accept()
     threading.Thread(target=serve, args=(c,), daemon=True).start()
@@ -547,12 +553,17 @@ pkill -f "gn-e2e-hold" 2>/dev/null || true
 
 echo "New devices"
 cmac="$(nx $C cat /sys/class/net/lan0/address)"
-check "the LAN client was announced as a new device, once" '[ "$(api "/v1/events?limit=200" | python3 -c "import json,sys; print(sum(1 for e in json.load(sys.stdin) if e[\"text\"].startswith(\"New device on LAN: \") and sys.argv[1] in e[\"text\"]))" "$cmac")" = 1 ]'
+# Its MAC is on the guest network too (its VLAN): it is one device, announced
+# once, on whichever network GateNova saw it first.
+check "the LAN client was announced as a new device, once" '[ "$(api "/v1/events?limit=200" | python3 -c "import json,sys; print(sum(1 for e in json.load(sys.stdin) if e[\"text\"].startswith(\"New device on \") and sys.argv[1] in e[\"text\"]))" "$cmac")" = 1 ]'
 check "the device list knows when it was first seen" '[ "$(api /v1/devices | python3 -c "import json,sys; print([bool(d.get(\"first_seen\")) for d in json.load(sys.stdin) if d[\"mac\"] == sys.argv[1] and d[\"lan\"] == \"lan\"])" "$cmac")" = "[True]" ]'
 
 echo ""
 echo "$PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then
+    echo "--- WAN networks set, router addresses ---"
+    nx $R nft list set inet gatenova wan_nets4 2>&1 || true
+    nx $R ip -4 -o addr show 2>&1 || true
     echo "--- agent log ---"; tail -n 30 "$WORK/agent.log"
     exit 1
 fi

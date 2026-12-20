@@ -17,6 +17,8 @@
 set -euo pipefail
 
 NOVAD="$(readlink -f "${1:-./build/novad}")"
+# GateNova's own networkd settings (the agent owns policy routing).
+NETWORKD_CONF="$(cd "$(dirname "$0")/.." && pwd)/image/mkosi.extra/usr/lib/systemd/networkd.conf.d"
 NETWORKD=""
 for p in /lib/systemd/systemd-networkd /usr/lib/systemd/systemd-networkd; do [ -x "$p" ] && NETWORKD="$p" && break; done
 R="gn-ndr" ISP="gn-ndisp" STB="gn-ndstb" CL="gn-ndcl"
@@ -44,6 +46,7 @@ trap cleanup EXIT
 [ "$(id -u)" = 0 ] || { echo "needs root"; exit 1; }
 [ -x "$NOVAD" ] || { echo "novad not found at $NOVAD (run make novad)"; exit 1; }
 [ -n "$NETWORKD" ] || { echo "systemd-networkd not installed"; exit 1; }
+[ -f "$NETWORKD_CONF/gatenova.conf" ] || { echo "GateNova's networkd settings not found at $NETWORKD_CONF"; exit 1; }
 for tool in nft conntrack dnsmasq busybox python3; do command -v "$tool" >/dev/null || { echo "$tool not installed"; exit 1; }; done
 for ns in $R $ISP $STB $CL; do ip netns del "$ns" 2>/dev/null || true; done
 
@@ -112,12 +115,14 @@ nx $R ip rule add from all lookup 101 priority 40000
 
 cat > "$WORK/run-networkd.sh" <<'EOF'
 #!/bin/bash
-# networkd sees only GateNova's units; no udev to wait for, no D-Bus.
+# networkd sees only GateNova's units and settings; no udev to wait for,
+# no D-Bus.
 set -e
-for d in /run/systemd/network /etc/systemd/network /run/udev /run/dbus /run/systemd/netif; do
+for d in /run/systemd/network /etc/systemd/network /run/systemd/networkd.conf.d /run/udev /run/dbus /run/systemd/netif; do
     mkdir -p "$d"
     mount -t tmpfs -o mode=0755 tmpfs "$d"
 done
+cp "$3"/*.conf /run/systemd/networkd.conf.d/
 # networkd takes a writable /sys to mean udev runs, and then waits for
 # udev to set up every link: none runs here. A read-only /sys (as in a
 # container) tells it to configure links itself. This mount only.
@@ -127,7 +132,7 @@ chown systemd-network:systemd-network /run/systemd/netif
 export SYSTEMD_LOG_LEVEL=debug
 exec "$2"
 EOF
-nx $R unshare --mount --propagation private bash "$WORK/run-networkd.sh" "$UNITS" "$NETWORKD" > "$WORK/networkd.log" 2>&1 &
+nx $R unshare --mount --propagation private bash "$WORK/run-networkd.sh" "$UNITS" "$NETWORKD" "$NETWORKD_CONF" > "$WORK/networkd.log" 2>&1 &
 ND_PID=$!
 
 echo "Internet line on VLAN 10"
@@ -177,6 +182,12 @@ check "the TV traffic never reaches GateNova's connection tracking" '! matches $
 check "the line still works with the firewall loaded" 'nx $R ping -c 1 -W 2 -I wan0.10 203.0.113.1 >/dev/null'
 
 if [ "$FAIL" -gt 0 ]; then
+    echo "--- policy rules, the line's table, reverse-path filter"
+    nx $R ip -4 rule || true
+    nx $R ip -4 route show table 101 || true
+    nx $R sysctl net.ipv4.conf.all.rp_filter net.ipv4.conf.wan0/10.rp_filter 2>/dev/null || true
+    echo "--- networkd settings it was given"
+    cat "$NETWORKD_CONF"/*.conf
     echo "--- networkd log (links, failures; last 60 lines)"
     grep -E '^(wan0|lan0|stb0|iptv0)|udev|[Ff]ail|[Ee]rror|[Ww]arn' "$WORK/networkd.log" | tail -60 || true
 fi
