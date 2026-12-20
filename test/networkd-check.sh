@@ -118,8 +118,13 @@ for d in /run/systemd/network /etc/systemd/network /run/udev /run/dbus /run/syst
     mkdir -p "$d"
     mount -t tmpfs -o mode=0755 tmpfs "$d"
 done
+# networkd takes a writable /sys to mean udev runs, and then waits for
+# udev to set up every link: none runs here. A read-only /sys (as in a
+# container) tells it to configure links itself. This mount only.
+mount -o remount,bind,ro /sys
 cp "$1"/* /run/systemd/network/
 chown systemd-network:systemd-network /run/systemd/netif
+export SYSTEMD_LOG_LEVEL=debug
 exec "$2"
 EOF
 nx $R unshare --mount --propagation private bash "$WORK/run-networkd.sh" "$UNITS" "$NETWORKD" > "$WORK/networkd.log" 2>&1 &
@@ -172,8 +177,8 @@ check "the TV traffic never reaches GateNova's connection tracking" '! matches $
 check "the line still works with the firewall loaded" 'nx $R ping -c 1 -W 2 -I wan0.10 203.0.113.1 >/dev/null'
 
 if [ "$FAIL" -gt 0 ]; then
-    echo "--- networkd log (last 40 lines)"
-    tail -40 "$WORK/networkd.log"
+    echo "--- networkd log (links, failures; last 60 lines)"
+    grep -E '^(wan0|lan0|stb0|iptv0)|udev|[Ff]ail|[Ee]rror|[Ww]arn' "$WORK/networkd.log" | tail -60 || true
 fi
 echo
 echo "$PASS passed, $FAIL failed"
