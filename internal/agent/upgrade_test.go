@@ -30,6 +30,12 @@ func TestUpgradeKeepsRunningWithHAAddressInDHCPRange(t *testing.T) {
 	if err := b.Load(); err != nil {
 		t.Fatalf("the router does not start with settings an earlier version accepted: %v", err)
 	}
+	if err := b.Boot(); err != nil {
+		t.Fatalf("Boot failed with settings an earlier version accepted: %v", err)
+	}
+	if b.applied == nil {
+		t.Fatal("Boot left applied state nil for a saved-valid HA upgrade config")
+	}
 	warned := false
 	for _, e := range b.events.List(100) {
 		if strings.Contains(e.Text, "DHCP range") {
@@ -38,6 +44,16 @@ func TestUpgradeKeepsRunningWithHAAddressInDHCPRange(t *testing.T) {
 	}
 	if !warned {
 		t.Error("no event asks for the virtual IP to be moved out of the DHCP range")
+	}
+	st := b.Status()
+	hasHealthWarn := false
+	for _, ch := range st.Health.Checks {
+		if ch.ID == "config" && ch.Level == HealthWarning && strings.Contains(ch.Detail, "DHCP range") {
+			hasHealthWarn = true
+		}
+	}
+	if !hasHealthWarn {
+		t.Errorf("health summary missing config warning check: %+v", st.Health)
 	}
 	if err := b.SetCandidate(b.running.Clone()); err == nil {
 		t.Error("an edit kept the virtual IP in the DHCP range")

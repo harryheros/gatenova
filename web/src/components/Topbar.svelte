@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { app, applyChanges, discardChanges, reapplySettings, logout, go } from '../lib/store.svelte'
+  import { app, applyChanges, discardChanges, reapplySettings, logout, go, ask, toast } from '../lib/store.svelte'
+  import { post } from '../lib/api'
   import { duration, bps } from '../lib/format'
   import Icon from './Icon.svelte'
   import Modal from './Modal.svelte'
@@ -42,6 +43,13 @@
   })
   // 93.7M rather than 93.7 Mbps: the chips stay narrow and steady.
   const short = (v: number) => v >= 1e9 ? (v / 1e9).toFixed(1) + 'G' : v >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : v >= 1e3 ? Math.round(v / 1e3) + 'K' : Math.round(v) + ''
+
+  async function rebootForUpdate() {
+    const v = app.status?.update_installed
+    if (!(await ask('Reboot', `Reboot GateNova to switch to version ${v}? Internet access stops for about a minute.`, 'Reboot'))) return
+    try { await post('/v1/system/reboot'); toast('info', 'Rebooting…') }
+    catch (e) { toast('err', (e as Error).message) }
+  }
 </script>
 
 <header class="top" class:tl={top}>
@@ -130,6 +138,16 @@
       {app.applying ? 'Applying…' : 'Apply changes'}
     </button>
   </div>
+{:else if app.status?.update_installed && !app.rs?.confirm}
+  <div class="pending upd-ready" class:tl={top} role="status">
+    <Icon name="check" size={18} />
+    <span class="ptxt"><b>GateNova {app.status.update_installed} is installed.</b> Reboot to switch to the new version.</span>
+    <div class="grow"></div>
+    <button class="btn ghost sm" onclick={() => go('/system/update')}>Update &amp; Power</button>
+    {#if app.me?.role !== 'viewer'}
+      <button class="btn primary sm" onclick={rebootForUpdate}><Icon name="power" size={14} />Reboot now</button>
+    {/if}
+  </div>
 {/if}
 {#if app.rs?.running.ha?.enabled && app.rs.running.ha.role === 'standby'}
   <!-- Changes made on the standby are replaced at the primary's next sync. -->
@@ -214,6 +232,9 @@
   .pending :global(svg) { color: var(--accent-text); }
   .pending.degraded { background: linear-gradient(var(--red-soft), var(--red-soft)), var(--card); border-bottom-color: var(--red); }
   .pending.degraded :global(svg) { color: var(--red-text); }
+  .pending.upd-ready { background: linear-gradient(var(--green-soft), var(--green-soft)), var(--card); border-bottom-color: var(--green); }
+  .pending.upd-ready :global(svg) { color: var(--green-text, var(--green)); }
+  .pending.upd-ready .ptxt { white-space: normal; }
   .standby { display: flex; align-items: center; gap: 10px; padding: 8px 32px; background: var(--card-2); border-bottom: 1px solid var(--border); color: var(--muted); font-size: 13px; flex-wrap: wrap; }
   .standby :global(svg) { color: var(--accent-text); flex: none; }
   .standby span { flex: 1; min-width: 200px; }

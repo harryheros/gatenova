@@ -1,22 +1,32 @@
 import type { Device } from './types'
 
 const rules: [RegExp, string][] = [
-  [/iphone|pixel|galaxy|android|phone|oneplus|xiaomi|redmi|ipad|tab/, 'phone'],
+  [/iphone|pixel|galaxy|android|phone|oneplus|xiaomi|redmi|ipad|tab|oppo|vivo|honor/, 'phone'],
   [/macbook|laptop|thinkpad|xps|surface|chromebook|notebook/, 'laptop'],
   [/tv|roku|chromecast|firetv|fire-tv|appletv|apple-tv|shield/, 'tv'],
-  [/xbox|playstation|ps4|ps5|switch|nintendo|steam/, 'gamepad'],
+  [/xbox|playstation|ps4|ps5|switch|nintendo|steam|valve/, 'gamepad'],
   [/printer|epson|brother|hp-|canon/, 'printer'],
-  [/cam|doorbell|ring|nest-cam|arlo|wyze/, 'camera'],
+  [/cam|doorbell|ring|nest-cam|arlo|wyze|hikvision|dahua|reolink|eufy/, 'camera'],
   [/echo|homepod|sonos|speaker|nest-mini|google-home/, 'speaker'],
-  [/nas|synology|qnap|server|truenas|unraid|proxmox|pi$|raspberry/, 'server'],
+  [/nas|synology|qnap|server|truenas|unraid|proxmox|pi$|raspberry|vmware|qemu|hyper-v|supermicro|virtualbox/, 'server'],
   [/pc|desktop|imac|mac-mini|macmini|workstation/, 'desktop'],
-  [/thermostat|plug|bulb|hue|iot|esp|tasmota|shelly/, 'chip'],
+  [/thermostat|plug|bulb|hue|iot|esp|espressif|tasmota|shelly|tuya/, 'chip'],
 ]
 
-/** Icon name for a device, guessed from its hostname. */
+// Vendor names match whole words only: "Murata Manufacturing" is no
+// doorbell ("ring"), and "Panasonic" no NAS.
+const vendorRules: [RegExp, string][] = rules.map(([r, k]) => [new RegExp(`\\b(?:${r.source})\\b`), k])
+
+/** Display label for a device: hostname, hardware vendor, or Unknown device. */
+export function deviceName(d: Device): string {
+  return d.hostname || (d.vendor && d.vendor !== 'Private MAC' ? d.vendor : '') || 'Unknown device'
+}
+
+/** Icon name for a device, guessed from its hostname, else its hardware vendor. */
 export function kind(d: Device): string {
-  const n = (d.hostname || '').toLowerCase()
-  return rules.find(([r]) => r.test(n))?.[1] ?? 'devices'
+  const h = (d.hostname || '').toLowerCase()
+  const v = (d.vendor || '').toLowerCase()
+  return (h && rules.find(([r]) => r.test(h))?.[1]) || (v && vendorRules.find(([r]) => r.test(v))?.[1]) || 'devices'
 }
 
 /** Group label for the dashboard map. */

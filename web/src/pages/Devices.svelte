@@ -5,7 +5,7 @@
   import type { Device, FieldError } from '../lib/types'
   import Icon from '../components/Icon.svelte'
   import Modal from '../components/Modal.svelte'
-  import { kind, ipNum } from '../lib/devices'
+  import { kind, ipNum, deviceName } from '../lib/devices'
 
   let devices = $state<Device[]>([])
   let loaded = $state(false)
@@ -31,7 +31,7 @@
   const shown = $derived(
     devices
       .filter(d => filter === 'all' || (filter === 'online') === d.online)
-      .filter(d => !q || [d.hostname, d.ip, d.mac, ...(d.ipv6 ?? [])].some(v => v?.toLowerCase().includes(q.toLowerCase())))
+      .filter(d => !q || [d.hostname, d.vendor, d.ip, d.mac, ...(d.ipv6 ?? [])].some(v => v?.toLowerCase().includes(q.toLowerCase())))
       .sort((a, b) => order === 'usage' ? (b.today?.rx ?? 0) + (b.today?.tx ?? 0) - (a.today?.rx ?? 0) - (a.today?.tx ?? 0) : rank[b.state] - rank[a.state] || safeIpNum(a.ip) - safeIpNum(b.ip))
   )
   const onlineCount = $derived(devices.filter(d => d.online).length)
@@ -42,7 +42,7 @@
     if (readOnly()) return
     const mac = d.mac.toLowerCase()
     const currently = isQuarantined(d)
-    const label = d.hostname || d.ip || d.mac
+    const label = d.hostname || d.vendor || d.ip || d.mac
     if (!currently) {
       if (!(await ask('Quarantine device', `Block ${label} (${mac}) from the internet and other networks? It can still reach GateNova. Open connections are closed when you apply changes.`, 'Quarantine', true))) return
     }
@@ -108,8 +108,8 @@
       <button class="mrow" class:gone={!d.online} disabled={readOnly()} onclick={() => open(d)}>
         <span class="dic"><Icon name={kind(d)} size={18} /></span>
         <span class="mtxt">
-          <span class="dn">{d.hostname || 'Unknown device'}{#if isQuarantined(d)} <span class="badge red">Quarantined</span>{/if}</span>
-          <span class="ms"><span class="dot {d.state}" title={stateHelp[d.state]}></span><span class="mono">{addr(d)}</span>{#if d.static}<span class="fx"><Icon name="pin" size={11} />Fixed</span>{/if}</span>
+          <span class="dn">{deviceName(d)}{#if isQuarantined(d)} <span class="badge red">Quarantined</span>{/if}</span>
+          <span class="ms"><span class="dot {d.state}" title={stateHelp[d.state]}></span><span class="mono">{addr(d)}</span>{#if d.hostname && d.vendor}<span>· {d.vendor}</span>{/if}{#if d.static}<span class="fx"><Icon name="pin" size={11} />Fixed</span>{/if}</span>
         </span>
         <span class="mu">{#if d.rx_bps > 0}<span class="live">↓ {bps(d.rx_bps)}</span>{/if}<span class="muted">{bytes(d.today.rx + d.today.tx)} today</span></span>
         {#if !readOnly()}<Icon name="chevron" size={16} />{/if}
@@ -129,13 +129,13 @@
               <div class="dev">
                 <span class="dic"><Icon name={kind(d)} size={18} /></span>
                 <div>
-                  <div class="dn">{d.hostname || 'Unknown device'}{#if isQuarantined(d)} <span class="badge red">Quarantined</span>{/if}</div>
+                  <div class="dn">{deviceName(d)}{#if isQuarantined(d)} <span class="badge red">Quarantined</span>{/if}</div>
                   <div class="ds"><span class="dot {d.state}" title={stateHelp[d.state]}></span><span title={stateHelp[d.state]}>{stateName(d)}</span>{#if d.static}<span class="fx" title="Always gets this address"><Icon name="pin" size={11} />Fixed</span>{/if}</div>
                 </div>
               </div>
             </td>
             <td class="mono addr">{addr(d)}{#each d.ip ? d.ipv6 ?? [] : (d.ipv6 ?? []).slice(1) as a}<br /><span class="muted v6" title={a}>{a}</span>{/each}</td>
-            <td class="mono mac"><button class="cp" title="Copy" onclick={() => copy(d.mac)}>{d.mac}</button></td>
+            <td class="mono mac"><button class="cp" title="Copy" onclick={() => copy(d.mac)}>{d.mac}</button>{#if d.vendor}<br /><span class="muted vend">{d.vendor}</span>{/if}</td>
             {#if manyLANs}<td>{lanName(d.lan)}</td>{/if}
             <td class="nowrap use">{#if d.rx_bps > 0 || d.tx_bps > 0}↓ {bps(d.rx_bps)}<br /><span class="muted">↑ {bps(d.tx_bps)}</span>{:else}<span class="muted">—</span>{/if}</td>
             <td class="nowrap use" title={`Last 30 days: ↓ ${bytes(d.month.rx)} · ↑ ${bytes(d.month.tx)}`}>↓ {bytes(d.today.rx)}<br /><span class="muted">↑ {bytes(d.today.tx)}</span></td>
@@ -197,6 +197,7 @@
   :is(.ds, .ms) .dot.idle { background: transparent; box-shadow: inset 0 0 0 1.5px var(--green); }
   :is(.ds, .ms) .dot.offline { background: var(--dim); }
   .addr { line-height: 1.45; }
+  .vend { font-family: var(--font, sans-serif); font-size: 12px; }
   .v6 { display: inline-block; max-width: 17ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; font-size: 12px; }
   .cp { background: none; border: 0; color: inherit; font: inherit; cursor: copy; padding: 0; }
   .mlist { display: none; }

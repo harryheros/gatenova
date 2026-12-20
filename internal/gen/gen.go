@@ -81,7 +81,7 @@ type QoSPlan struct {
 }
 
 func Render(c *config.Config) (*Output, error) {
-	if err := c.Validate(); err != nil {
+	if err := c.ValidateSaved(); err != nil {
 		return nil, err
 	}
 	out := &Output{Components: map[string][]File{}, Sysctl: sysctls(c)}
@@ -155,6 +155,8 @@ func sysctls(c *config.Config) map[string]string {
 		"net.netfilter.nf_conntrack_max":                     "262144",
 		"net.netfilter.nf_conntrack_acct":                    "1",
 		"net.netfilter.nf_conntrack_tcp_timeout_established": "7440",
+		"net.netfilter.nf_conntrack_udp_timeout":             "60",
+		"net.netfilter.nf_conntrack_udp_timeout_stream":      "180",
 		"net.core.default_qdisc":                             "fq_codel",
 		"kernel.kptr_restrict":                               "2",
 		"kernel.dmesg_restrict":                              "1",

@@ -284,7 +284,10 @@ func RenderNft(c *config.Config, st *NftState) string {
 	w(2, "tcp dport { %s } counter drop comment \"management only from allowed LANs\"", mgmtPorts)
 	writeIfaceDispatch(w, c)
 	if logDefault {
-		w(2, "%s log prefix \"gn:default-drop \" level info", defaultDropLogRate)
+		// A late packet of a closed connection (no SYN) is dropped
+		// unlogged: it is no connection attempt.
+		w(2, "tcp flags & (fin|syn|rst|ack) != syn counter drop comment \"default-drop\"")
+		w(2, "meta pkttype != { broadcast, multicast } %s log prefix \"gn:default-drop \" level info", defaultDropLogRate)
 	}
 	w(2, "counter comment \"default-drop\"")
 	w(1, "}")
@@ -351,7 +354,10 @@ func RenderNft(c *config.Config, st *NftState) string {
 	}
 	writeIfaceDispatch(w, c)
 	if logDefault {
-		w(2, "%s log prefix \"gn:default-drop \" level info", defaultDropLogRate)
+		// A late packet of a closed connection (no SYN) is dropped
+		// unlogged: it is no connection attempt.
+		w(2, "tcp flags & (fin|syn|rst|ack) != syn counter drop comment \"default-drop\"")
+		w(2, "meta pkttype != { broadcast, multicast } %s log prefix \"gn:default-drop \" level info", defaultDropLogRate)
 	}
 	w(2, "counter comment \"default-drop\"")
 	w(1, "}")
@@ -370,11 +376,11 @@ func RenderNft(c *config.Config, st *NftState) string {
 	}
 	w(2, "ip saddr @lan_nets4 counter drop comment \"spoofed: a local network from the internet\"")
 	if logDefault {
-		w(2, "ip saddr { 0.0.0.0/8, 127.0.0.0/8, 224.0.0.0/4, 240.0.0.0/4 } %s log prefix \"gn:wan-reserved \" level info", defaultDropLogRate)
+		w(2, "ip saddr { 0.0.0.0/8, 127.0.0.0/8, 224.0.0.0/4, 240.0.0.0/4 } meta pkttype != { broadcast, multicast } %s log prefix \"gn:wan-reserved \" level info", defaultDropLogRate)
 	}
 	w(2, "ip saddr { 0.0.0.0/8, 127.0.0.0/8, 224.0.0.0/4, 240.0.0.0/4 } counter drop comment \"reserved source address\"")
 	if logDefault {
-		w(2, "ip6 saddr { ::1, ::ffff:0.0.0.0/96, ff00::/8 } %s log prefix \"gn:wan-reserved \" level info", defaultDropLogRate)
+		w(2, "ip6 saddr { ::1, ::ffff:0.0.0.0/96, ff00::/8 } meta pkttype != { broadcast, multicast } %s log prefix \"gn:wan-reserved \" level info", defaultDropLogRate)
 	}
 	w(2, "ip6 saddr { ::1, ::ffff:0.0.0.0/96, ff00::/8 } counter drop comment \"reserved source address\"")
 	if logDefault {
@@ -436,7 +442,8 @@ func RenderNft(c *config.Config, st *NftState) string {
 		}
 		if role != config.RoleTrusted {
 			if logDefault {
-				w(2, "%s log prefix \"gn:default-drop \" level info", defaultDropLogRate)
+				w(2, "tcp flags & (fin|syn|rst|ack) != syn counter drop comment \"default-drop:%s\"", ifc.id)
+				w(2, "meta pkttype != { broadcast, multicast } %s log prefix \"gn:default-drop \" level info", defaultDropLogRate)
 			}
 			w(2, "counter drop comment \"default-drop:%s\"", ifc.id)
 		}

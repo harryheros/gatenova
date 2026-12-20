@@ -1,5 +1,17 @@
 # GateNova Changelog
 
+## 1.2.1 (2026-12-19)
+
+Fixes for 1.2.0. **A High Availability node updated from 1.1.0 with its peer address or a virtual IP in a DHCP range or static lease now starts normally**: under 1.2.0 its network settings were not written at boot, so it could be reached only from the console. Update from 1.1.0 straight to 1.2.1.
+
+- **High Availability update**: such a node runs with its settings, shows *Settings need an update* in System Health, and asks for the addresses to be moved out of the DHCP range before other changes can be applied.
+- **Installed updates**: an update written to the spare slot stays visible until the reboot (top bar, sidebar, dashboard, console and Update page) with a *Reboot now* button, instead of *Up to date*. A version that failed to start, after which the boot loader went back to the running one, is not shown as waiting.
+- **HTTPS certificate**: the self-signed certificate names GateNova's current hostname, domain, LAN addresses and High Availability virtual IPs, and is made again when one of them changes. A certificate that already names them all is kept.
+- **Devices**: shows each device's manufacturer from its MAC address (the IEEE registry is part of the image), *Private MAC* for randomized addresses, and the name from DNS host entries when a device sends none.
+- **Firewall log**: broadcast and multicast drops, and late packets of closed TCP connections, are no longer logged. They are still dropped and counted.
+- **Connection tracking**: an idle UDP flow is kept for 60 seconds, and for 180 seconds once traffic has gone both ways (30 and 120 before), so calls and games with sparse traffic are not cut.
+- **Console**: the interface table fits addresses of up to 16 characters.
+
 ## 1.2.0 (2026-12-19)
 
 Redesigned web interface, guided installer and console, alongside High Availability and firewall tool upgrades. Both nodes of a High Availability pair must run 1.2.0: the settings sync key and the VRRP settings changed. Install the update on both nodes, then reboot the Standby and, as soon as it is back, the Primary: until both run 1.2.0 they do not recognize each other, and both may hold the virtual IPs.

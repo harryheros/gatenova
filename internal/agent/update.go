@@ -35,27 +35,32 @@ const MaxUpdateFile = 1 << 30
 // updater holds where updates come from and go. Tests point it at
 // temporary directories.
 type updater struct {
-	mu        sync.Mutex
-	stage     string // uploaded update files, on the settings partition (/var is RAM)
-	pubring   string // the release key updates must be signed with
-	sysupdate string
-	defs      string // the image's transfer definitions
-	localDefs string // the same, reading from stage instead of a URL
-	override  string // /run/sysupdate.d: definitions with another URL take precedence
+	mu            sync.Mutex
+	stage         string // uploaded update files, on the settings partition (/var is RAM)
+	pubring       string // the release key updates must be signed with
+	sysupdate     string
+	defs          string   // the image's transfer definitions
+	localDefs     string   // the same, reading from stage instead of a URL
+	override      string   // /run/sysupdate.d: definitions with another URL take precedence
+	installedFile string   // /run/gatenova/installed-version: clears automatically on reboot
+	bootDirs      []string // EFI UKI directories to detect updates installed to the spare slot
 
 	checkMu   sync.Mutex
 	available string // from the last background check
+	installed string // newer version installed in the spare slot, awaiting reboot
 	checked   time.Time
 }
 
 func newUpdater() *updater {
 	return &updater{
-		stage:     StateDir + "/update",
-		pubring:   "/etc/systemd/import-pubring.gpg",
-		sysupdate: "/usr/lib/systemd/systemd-sysupdate",
-		defs:      "/usr/lib/sysupdate.d",
-		localDefs: "/run/gatenova/sysupdate-local",
-		override:  "/run/sysupdate.d",
+		stage:         StateDir + "/update",
+		pubring:       "/etc/systemd/import-pubring.gpg",
+		sysupdate:     "/usr/lib/systemd/systemd-sysupdate",
+		defs:          "/usr/lib/sysupdate.d",
+		localDefs:     "/run/gatenova/sysupdate-local",
+		override:      "/run/sysupdate.d",
+		installedFile: "/run/gatenova/installed-version",
+		bootDirs:      []string{"/efi/EFI/Linux", "/boot/EFI/Linux"},
 	}
 }
 
@@ -65,6 +70,7 @@ func newUpdater() *updater {
 type UpdateInfo struct {
 	Current   string        `json:"current"`
 	Available string        `json:"available"`
+	Installed string        `json:"installed,omitempty"`
 	Output    string        `json:"output"`
 	Supported bool          `json:"supported"`
 	Offline   bool          `json:"offline"` // online checks are off
@@ -83,7 +89,8 @@ type StagedUpdate struct {
 
 func (a *Agent) UpdateInfo() UpdateInfo {
 	src := a.updateSettings()
-	info := UpdateInfo{Current: a.Version, Offline: src.Offline, Source: src.URL, Staged: a.upd.staged()}
+	inst := a.installedUpdate()
+	info := UpdateInfo{Current: a.Version, Installed: inst, Offline: src.Offline, Source: src.URL, Staged: a.upd.staged()}
 	if a.sys.DryRun() {
 		info.Supported = true
 		return info
@@ -95,6 +102,9 @@ func (a *Agent) UpdateInfo() UpdateInfo {
 	}
 	var err error
 	info.Available, info.Output, err = a.checkNew()
+	if inst != "" && !versionNewer(info.Available, inst) {
+		info.Available = ""
+	}
 	info.Supported = !errors.Is(err, fs.ErrNotExist) // otherwise not an A/B image
 	return info
 }
@@ -155,8 +165,73 @@ func (a *Agent) availableUpdate() string {
 	return a.upd.available
 }
 
+// bootUKIRE matches the boot entries systemd-sysupdate writes, with their
+// boot counter: gatenova_<version>[+<tries left>[-<tries done>]].efi.
+var bootUKIRE = regexp.MustCompile(`^gatenova_([0-9][0-9A-Za-z.+~_-]*?)(?:\+([0-9]+)(?:-[0-9]+)?)?\.efi$`)
+
+// installedUpdate returns the newer GateNova version already written to the
+// spare system slot and waiting for a reboot, or "" if none.
+func (a *Agent) installedUpdate() string {
+	a.upd.checkMu.Lock()
+	best := a.upd.installed
+	a.upd.checkMu.Unlock()
+	if best != "" && !versionNewer(best, a.Version) {
+		best = ""
+	}
+	if !a.sys.DryRun() {
+		if a.upd.installedFile != "" {
+			if b, err := os.ReadFile(a.upd.installedFile); err == nil {
+				v := strings.TrimSpace(string(b))
+				if versionRE.MatchString(v) && versionNewer(v, a.Version) && (best == "" || versionNewer(v, best)) {
+					best = v
+				}
+			}
+		}
+		for _, dir := range a.upd.bootDirs {
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				continue
+			}
+			for _, e := range entries {
+				m := bootUKIRE.FindStringSubmatch(e.Name())
+				if m == nil || m[2] == "0" {
+					// No tries left: that version failed to start and
+					// the boot loader falls back to this one.
+					continue
+				}
+				v := m[1]
+				if versionNewer(v, a.Version) && (best == "" || versionNewer(v, best)) {
+					best = v
+				}
+			}
+		}
+	}
+	return best
+}
+
+func (a *Agent) recordInstalledUpdate(version string) {
+	v := strings.TrimSpace(version)
+	if v == "" || !versionRE.MatchString(v) {
+		return
+	}
+	a.upd.checkMu.Lock()
+	a.upd.installed = v
+	if a.upd.available != "" && !versionNewer(a.upd.available, v) {
+		a.upd.available = ""
+	}
+	a.upd.checkMu.Unlock()
+	if !a.sys.DryRun() && a.upd.installedFile != "" {
+		if err := os.MkdirAll(filepath.Dir(a.upd.installedFile), 0o755); err == nil {
+			_ = atomicWrite(a.upd.installedFile, []byte(v+"\n"), 0o644)
+		}
+	}
+}
+
 func (a *Agent) InstallUpdate() (string, error) {
 	if a.sys.DryRun() {
+		if v := a.availableUpdate(); v != "" {
+			a.recordInstalledUpdate(v)
+		}
 		return "dry-run: no update installed", nil
 	}
 	if a.updateSettings().Offline {
@@ -164,13 +239,25 @@ func (a *Agent) InstallUpdate() (string, error) {
 	}
 	a.upd.mu.Lock()
 	defer a.upd.mu.Unlock()
+	target := a.availableUpdate()
+	if target == "" {
+		target, _, _ = a.checkNew()
+	}
 	a.events.Add(LevelInfo, "Installing system update")
 	out, err := a.sys.Run(a.upd.sysupdate, "update")
 	if err != nil {
 		a.events.Add(LevelError, "Update failed")
 		return out, err
 	}
-	a.events.Add(LevelSuccess, "Update installed; reboot to switch to the new version")
+	if target == "" {
+		target = a.installedUpdate()
+	}
+	a.recordInstalledUpdate(target)
+	if target != "" {
+		a.events.Add(LevelSuccess, "GateNova %s installed; reboot to switch to it", target)
+	} else {
+		a.events.Add(LevelSuccess, "Update installed; reboot to switch to the new version")
+	}
 	return out, nil
 }
 
@@ -259,8 +346,9 @@ func (a *Agent) StageUpdate(r io.Reader, size int64) (*StagedUpdate, error) {
 	if size > 0 {
 		var st syscall.Statfs_t
 		if syscall.Statfs(u.stage, &st) == nil {
-			if free := int64(st.Bavail) * st.Bsize; free < size+32<<20 {
-				return fail(fmt.Errorf("not enough space on the settings partition: %s free, the file needs %s", mib(uint64(free)), mib(uint64(size))))
+			need := size + 32<<20
+			if free := int64(st.Bavail) * st.Bsize; free < need {
+				return fail(fmt.Errorf("not enough space on the settings partition: %s free, needs %s", mib(uint64(free)), mib(uint64(need))))
 			}
 		}
 	}
@@ -401,6 +489,7 @@ func (a *Agent) InstallStagedUpdate(version string) (string, error) {
 	}
 	if a.sys.DryRun() {
 		_ = os.RemoveAll(u.stage)
+		a.recordInstalledUpdate(version)
 		return "dry-run: no update installed", nil
 	}
 	if err := os.RemoveAll(u.localDefs); err != nil {
@@ -432,6 +521,7 @@ func (a *Agent) InstallStagedUpdate(version string) (string, error) {
 		return out, err
 	}
 	_ = os.RemoveAll(u.stage)
+	a.recordInstalledUpdate(version)
 	a.events.Add(LevelSuccess, "GateNova %s installed; reboot to switch to it", version)
 	return out, nil
 }

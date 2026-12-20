@@ -20,7 +20,7 @@
 
 <span class="dic"><Icon name={kind(d)} size={17} /></span>
 <div class="who">
-  <div class="nm"><b title={d.hostname ? `${d.hostname} · ${d.ip}` : d.mac}>{d.hostname || d.ip}</b>
+  <div class="nm"><b title={d.hostname ? `${d.hostname} · ${d.ip}` : d.vendor ? `${d.vendor} · ${d.mac}` : d.mac}>{d.hostname || (d.vendor && d.vendor !== 'Private MAC' ? `${d.vendor} (${d.ip})` : d.ip)}</b>
     <span class="rt"><span class="d">↓ {bps(rx.current)}</span><span class="u">↑ {bps(tx.current)}</span></span></div>
   <div class="bar" aria-hidden="true">
     <i style="width:{rxPct + txPct}%"></i>

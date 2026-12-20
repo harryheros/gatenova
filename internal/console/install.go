@@ -327,7 +327,7 @@ func Install() error {
 				model = "Disk"
 			}
 			bus := strings.ToUpper(strings.TrimSpace(d.Tran))
-			detail := fmt.Sprintf("%s  %-16s %s", gib(d.Size), model, bus)
+			detail := fmt.Sprintf("%9s  %-16s %s", gib(d.Size), model, bus)
 			if len(d.Children) > 0 {
 				detail = strings.TrimSpace(detail) + " *"
 			}

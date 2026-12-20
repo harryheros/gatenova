@@ -39,10 +39,17 @@ func TestDefaultRenders(t *testing.T) {
 		"chain rules_lan {\n\t\tcounter accept comment \"policy:trusted:lan\"\n\t}",
 		`limit rate 20/second burst 40 packets log prefix "gn:default-drop " level info`,
 		`counter drop comment "default-drop:wan1"`,
+		"tcp flags & (fin|syn|rst|ack) != syn counter drop comment \"default-drop:wan1\"\n\t\tmeta pkttype != { broadcast, multicast } limit rate",
 	} {
 		if !strings.Contains(nft, want) {
 			t.Errorf("default ruleset missing %q", want)
 		}
+	}
+	// Mid-stream pickup stays on: without conntrack sync, a High
+	// Availability takeover and a connection idle past the established
+	// timeout depend on it. Late packets are kept out of the log instead.
+	if v, ok := out.Sysctl["net.netfilter.nf_conntrack_tcp_loose"]; ok {
+		t.Errorf("nf_conntrack_tcp_loose = %s: open connections would not survive a takeover", v)
 	}
 }
 

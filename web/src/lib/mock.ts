@@ -162,7 +162,7 @@ const needsConfirm = (c: Change[]) => c.some(x => ['wan', 'lan', 'rule', 'alias'
 function state(): RouterState {
   const changes = diff(running, candidate)
   return {
-    running: clone(running), candidate: clone(candidate), changes, needs_confirm: needsConfirm(changes), version: '1.2.0',
+    running: clone(running), candidate: clone(candidate), changes, needs_confirm: needsConfirm(changes), version: '1.2.1',
     confirm_seconds: confirmWindow(running, candidate),
     confirm: confirm ? { deadline: new Date(confirm.deadline).toISOString(), seconds: confirm.seconds, changes: confirm.changes } : undefined,
   }
@@ -202,11 +202,18 @@ setInterval(() => {
   if (sec.length > 300) sec.shift()
 }, 1000)
 
+let mockInstalled = ''
+const mockVendors: Record<string, string> = {
+  'macbook-pro': 'Apple', 'iphone': 'Apple', 'ipad': 'Apple', 'living-room-tv': 'LG',
+  'nas': 'Synology', 'printer': 'Brother', 'xbox': 'Microsoft', 'pixel-8': 'Google',
+  'thermostat': 'Google Nest', 'doorbell': 'Ring', 'office-pc': 'Intel',
+  'echo-dot': 'Amazon', 'kitchen-speaker': 'Sonos', 'garage-cam': 'Reolink',
+}
 const devices: Device[] = ['macbook-pro', 'iphone', 'ipad', 'living-room-tv', 'nas', 'printer', 'xbox', 'pixel-8', 'thermostat', 'doorbell', 'office-pc', 'echo-dot', 'kitchen-speaker', 'garage-cam']
   .map((n, i) => ({
     mac: `3c:22:fb:${(16 + i).toString(16)}:4a:${(32 + i * 7).toString(16).padStart(2, '0')}`,
     ip: n === 'nas' ? '192.168.1.10' : n === 'printer' ? '192.168.1.20' : `192.168.1.${100 + i * 3}`,
-    hostname: n, lan: 'lan', state: ([5, 13].includes(i) ? 'offline' : [3, 9].includes(i) ? 'idle' : 'active') as Device['state'],
+    hostname: n, vendor: mockVendors[n] ?? 'Apple', lan: 'lan', state: ([5, 13].includes(i) ? 'offline' : [3, 9].includes(i) ? 'idle' : 'active') as Device['state'],
     online: ![5, 13].includes(i), static: n === 'nas' || n === 'printer',
     ipv6: i % 3 === 0 ? [`2001:db8:4a1:0:${(0x3e00 + i * 17).toString(16)}::${i + 2}`] : [],
     lease_end: Math.floor(Date.now() / 1000) + 3600 * (2 + i % 9),
@@ -237,7 +244,7 @@ function status(): Status {
   const ips: Record<string, string> = { wan1: '203.0.113.45', wan2: '100.64.12.34', wan3: '192.0.2.10' }
   const balance = running.multiwan.mode === 'balance'
   return {
-    system: { hostname: running.system.hostname, version: '1.2.0', uptime_sec: Math.floor((Date.now() - started) / 1000), cpu_pct: Math.round(30 + Math.random() * 60) / 10, cpus: 4, mem_total: 8 * 1024 ** 3, mem_used: 612 * 1024 ** 2, load1: 0.12, temp_c: 41 + Math.random() * 2, conntrack: 1834 + Math.floor(Math.random() * 40), conntrack_max: 262144, kernel: '6.12.48-amd64', dry_run: true },
+    system: { hostname: running.system.hostname, version: '1.2.1', uptime_sec: Math.floor((Date.now() - started) / 1000), cpu_pct: Math.round(30 + Math.random() * 60) / 10, cpus: 4, mem_total: 8 * 1024 ** 3, mem_used: 612 * 1024 ** 2, load1: 0.12, temp_c: 41 + Math.random() * 2, conntrack: 1834 + Math.floor(Math.random() * 40), conntrack_max: 262144, kernel: '6.12.48-amd64', dry_run: true },
     wans: running.wans.map(w => {
       const down = false
       return {
@@ -261,6 +268,7 @@ function status(): Status {
     devices: { online: devices.filter(d => d.online).length, total: devices.length },
     confirm: state().confirm, pending_changes: diff(running, candidate).length, multiwan_mode: running.multiwan.mode,
     update_available: undefined,
+    update_installed: mockInstalled || undefined,
     health: { level: 'healthy', checks: [{ id: 'internet', level: 'healthy', title: 'Internet connected', detail: `All ${running.wans.filter(w => w.enabled).length} lines up`, page: '/routing/gateways' }] },
   }
 }
@@ -678,8 +686,8 @@ export async function mockFetch(method: string, path: string, body: any): Promis
         virtual_ips: ha.virtual_ips,
       })
     }
-    case 'GET /v1/system/update': return json(200, { current: '1.2.0', available: running.update.offline ? '' : '1.2.1', output: '', supported: true, offline: running.update.offline, source: running.update.url, staged: staged ?? undefined })
-    case 'POST /v1/system/update': return json(200, { output: 'Installed 1.2.1.' })
+    case 'GET /v1/system/update': return json(200, { current: '1.2.1', available: running.update.offline || mockInstalled ? '' : '1.2.2', installed: mockInstalled || undefined, output: '', supported: true, offline: running.update.offline, source: running.update.url, staged: staged ?? undefined })
+    case 'POST /v1/system/update': mockInstalled = '1.2.2'; addEvent('success', 'GateNova 1.2.2 installed; reboot to switch to it'); return json(200, { output: 'Installed 1.2.1.' })
     case 'POST /v1/system/update/upload': {
       const m = /^gatenova-(\d[\w.+~-]*)\.update$/.exec(body?.name ?? '')
       if (!m) return json(422, { error: 'this is not a GateNova update file (gatenova-<version>.update)' })
@@ -689,12 +697,13 @@ export async function mockFetch(method: string, path: string, body: any): Promis
     }
     case 'POST /v1/system/update/staged': {
       if (!staged) return json(400, { error: 'no update file has been uploaded' })
+      mockInstalled = staged.version
       addEvent('success', `GateNova ${staged.version} installed; reboot to switch to it`); staged = null
       return json(200, { output: '' })
     }
     case 'DELETE /v1/system/update/staged': staged = null; return json(200, { ok: true })
     case 'POST /v1/system/reset-failed': addEvent('info', 'Failed service alerts cleared'); return json(200, { ok: true })
-    case 'POST /v1/system/reboot': addEvent('warn', 'Reboot requested'); return json(200, { ok: true })
+    case 'POST /v1/system/reboot': mockInstalled = ''; addEvent('warn', 'Reboot requested'); return json(200, { ok: true })
   }
   const hm = p.match(/^\/v1\/history\/(\d+)(\/restore)?$/)
   if (hm) {

@@ -114,12 +114,16 @@ func New(opt Options) *Server {
 	return s
 }
 
-// refreshNames learns the router's host/domain name and HTTPS port from the agent.
+// refreshNames learns GateNova's host/domain name, LAN addresses, and HTTPS port from the agent.
 func (s *Server) refreshNames() {
 	names := map[string]bool{"localhost": true}
+	var hostname string
 	if h, err := os.Hostname(); err == nil && h != "" {
-		names[strings.ToLower(h)] = true
+		hostname = strings.ToLower(h)
+		names[hostname] = true
 	}
+	var certDNS []string
+	var certIPs []net.IP
 	req, _ := http.NewRequest(http.MethodGet, "http://agent/v1/state", nil)
 	if resp, err := s.agent.Do(req); err == nil {
 		var st struct {
@@ -128,14 +132,50 @@ func (s *Server) refreshNames() {
 				Management struct {
 					HTTPSPort int `json:"https_port"`
 				}
+				LANs []struct {
+					Address string `json:"address"`
+				} `json:"lans"`
+				HA struct {
+					Enabled    bool `json:"enabled"`
+					VirtualIPs []struct {
+						Address string `json:"address"`
+					} `json:"virtual_ips"`
+				} `json:"ha"`
 			}
 		}
 		if json.NewDecoder(resp.Body).Decode(&st) == nil {
 			if st.Running.System.Hostname != "" {
 				h := strings.ToLower(st.Running.System.Hostname)
+				hostname = h
 				names[h] = true
+				certDNS = append(certDNS, h)
 				if st.Running.System.Domain != "" {
-					names[h+"."+strings.ToLower(st.Running.System.Domain)] = true
+					fqdn := h + "." + strings.ToLower(st.Running.System.Domain)
+					names[fqdn] = true
+					certDNS = append(certDNS, fqdn)
+				}
+			}
+			certDNS = append(certDNS, "localhost")
+			for _, l := range st.Running.LANs {
+				if p, err := netip.ParsePrefix(l.Address); err == nil {
+					certIPs = append(certIPs, net.IP(p.Addr().AsSlice()))
+				}
+			}
+			if st.Running.HA.Enabled {
+				for _, vip := range st.Running.HA.VirtualIPs {
+					if p, err := netip.ParsePrefix(vip.Address); err == nil {
+						certIPs = append(certIPs, net.IP(p.Addr().AsSlice()))
+					}
+				}
+			}
+			// No 127.0.0.1: "localhost" covers local use, and a certificate
+			// made by 1.2.0 lacks it, so asking for it would replace every
+			// certificate on update and make browsers ask again.
+			if len(certIPs) > 0 {
+				if s.certs != nil {
+					if err := s.certs.syncSelfSigned(hostname, certDNS, certIPs); err != nil {
+						slog.Warn("tls self-signed sync", "err", err)
+					}
 				}
 			}
 			if p := st.Running.Management.HTTPSPort; p > 0 && p <= 65535 && s.opt.AutoPort && !s.opt.Dev {

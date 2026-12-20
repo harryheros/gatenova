@@ -22,7 +22,7 @@
   $effect(() => { scale.set(peak, motion()) })
 
   function openDevice(d: Device) {
-    app.deviceQuery = d.hostname || d.ip || d.mac
+    app.deviceQuery = d.hostname || d.ip || d.vendor || d.mac
     go('/status/devices')
   }
 </script>

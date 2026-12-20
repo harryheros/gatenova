@@ -175,7 +175,7 @@
 
 <div class="page">
   <div class="page-head">
-    <div><h1>Firewall Log</h1><p>Real-time matches from built-in blocks and logged firewall rules, newest first.</p></div>
+    <div><h1>Firewall Log</h1><p>Real-time matches from built-in blocks and logged rules, newest first.</p></div>
     <div class="actions">
       <button type="button" class="btn" class:live-on={live} onclick={() => (live = !live)}>
         <span class="dot" class:green={live}></span>{live ? 'Live' : 'Paused'}

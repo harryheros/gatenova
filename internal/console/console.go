@@ -219,6 +219,8 @@ func formatStatusLines(st *agent.Status, version string, live bool, w int) []str
 	}
 	if live {
 		leftID += "  " + yellow("[LIVE]")
+	} else if st.UpdateInstalled != "" {
+		leftID += "  " + green("[reboot → v"+st.UpdateInstalled+"]")
 	} else if st.UpdateAvailable != "" {
 		leftID += "  " + fgCyan + "[v" + st.UpdateAvailable + "]" + reset
 	}
@@ -274,12 +276,12 @@ func formatStatusLines(st *agent.Status, version string, live bool, w int) []str
 		leftW := w - rightW - 3 // 3 chars for " │ "
 		leftCol := []string{
 			fgCyan + bold + "Network Interfaces" + reset,
-			fgDarkGray + fmt.Sprintf("%-4s %-8s %-7s %-5s %-15s %6s %6s %5s", "Role", "Name", "IfName", "Stat", "Address", "Lat", "↓Down", "↑Up") + reset,
+			fgDarkGray + fmt.Sprintf("%-4s %-8s %-6s %-4s %-16s %6s %6s %5s", "Role", "Name", "IfName", "Stat", "Address", "Lat", "↓Down", "↑Up") + reset,
 		}
 		maxW, maxL := 3, 2
 		for i, wan := range st.WANs {
 			if i >= maxW {
-				leftCol = append(leftCol, gray(fmt.Sprintf(" +%d more WAN(s)...", len(st.WANs)-maxW)))
+				leftCol = append(leftCol, gray(fmt.Sprintf(" +%d more WAN(s)…", len(st.WANs)-maxW)))
 				break
 			}
 			state := fgDarkGray + "OFF " + reset
@@ -303,16 +305,16 @@ func formatStatusLines(st *agent.Status, version string, live bool, w int) []str
 			}
 			row := fmt.Sprintf("%s %s %s %s %s %s",
 				strong("WAN "),
-				gray(fmt.Sprintf("%-8s %-7s", trunc(wan.Name, 8), trunc(wan.IfName, 7))),
+				gray(fmt.Sprintf("%-8s %-6s", trunc(wan.Name, 8), trunc(wan.IfName, 6))),
 				state,
-				strong(fmt.Sprintf("%-15s", trunc(ip, 15))),
+				strong(fmt.Sprintf("%-16s", trunc(ip, 16))),
 				fgLightGray+fmt.Sprintf("%6s", lat)+reset,
 				fgDarkGray+fmt.Sprintf("%6s %5s", down, up)+reset)
 			leftCol = append(leftCol, row)
 		}
 		for i, lan := range st.LANs {
 			if i >= maxL {
-				leftCol = append(leftCol, gray(fmt.Sprintf(" +%d more LAN(s)...", len(st.LANs)-maxL)))
+				leftCol = append(leftCol, gray(fmt.Sprintf(" +%d more LAN(s)…", len(st.LANs)-maxL)))
 				break
 			}
 			dhcp := fgDarkGray + "----" + reset
@@ -326,9 +328,9 @@ func formatStatusLines(st *agent.Status, version string, live bool, w int) []str
 			}
 			row := fmt.Sprintf("%s %s %s %s %s %s",
 				strong("LAN "),
-				gray(fmt.Sprintf("%-8s %-7s", trunc(lan.Name, 8), trunc(lan.IfName, 7))),
+				gray(fmt.Sprintf("%-8s %-6s", trunc(lan.Name, 8), trunc(lan.IfName, 6))),
 				dhcp,
-				strong(fmt.Sprintf("%-15s", trunc(lan.Address, 15))),
+				strong(fmt.Sprintf("%-16s", trunc(lan.Address, 16))),
 				fgDarkGray+"     -"+reset,
 				fgDarkGray+fmt.Sprintf("%6s %5s", down, up)+reset)
 			leftCol = append(leftCol, row)
@@ -375,7 +377,7 @@ func formatStatusLines(st *agent.Status, version string, live bool, w int) []str
 		maxW, maxL := 3, 2
 		for i, wan := range st.WANs {
 			if i >= maxW {
-				lines = append(lines, gray(fmt.Sprintf("  +%d more WAN(s)...", len(st.WANs)-maxW)))
+				lines = append(lines, gray(fmt.Sprintf("  +%d more WAN(s)…", len(st.WANs)-maxW)))
 				break
 			}
 			state := fgDarkGray + "OFF " + reset
@@ -401,7 +403,7 @@ func formatStatusLines(st *agent.Status, version string, live bool, w int) []str
 		}
 		for i, lan := range st.LANs {
 			if i >= maxL {
-				lines = append(lines, gray(fmt.Sprintf("  +%d more LAN(s)...", len(st.LANs)-maxL)))
+				lines = append(lines, gray(fmt.Sprintf("  +%d more LAN(s)…", len(st.LANs)-maxL)))
 				break
 			}
 			dhcp := fgDarkGray + "----" + reset
@@ -858,6 +860,6 @@ func factoryReset() {
 	}
 	_ = os.RemoveAll(agent.HistoryDir)
 	_ = os.RemoveAll("/var/lib/gatenova/ssh")
-	fmt.Print(clear + "Settings erased. Rebooting...\n")
+	fmt.Print(clear + "Settings erased. Rebooting…\n")
 	_ = exec.Command("systemctl", "reboot").Run()
 }

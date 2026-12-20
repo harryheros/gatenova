@@ -48,6 +48,7 @@ type HealthSummary struct {
 type healthInputs struct {
 	WANs           []WANStatus
 	Degraded       *Degraded
+	ConfigWarning  string
 	DNS            *EncryptedInfo
 	FailedUnits    []string
 	Conntrack      [2]uint64 // count, max
@@ -232,6 +233,11 @@ func summarize(in healthInputs) HealthSummary {
 		}
 	}
 
+	if in.ConfigWarning != "" {
+		add(HealthCheck{ID: "config", Level: HealthWarning, Title: "Settings need an update", Page: "/system/ha",
+			Detail: in.ConfigWarning})
+	}
+
 	if ha := in.HA; ha != nil && ha.Enabled {
 		switch {
 		case ha.VRRPState == "fault":
@@ -388,8 +394,9 @@ func hottest() (temp, crit float64) {
 func (a *Agent) healthSummary(cfg *config.Config, wans []WANStatus, si SystemInfo) HealthSummary {
 	a.mu.Lock()
 	deg := a.degraded
+	cfgWarn := a.configWarn
 	a.mu.Unlock()
-	in := healthInputs{WANs: wans, Degraded: deg, DNS: a.encryptedInfo(cfg),
+	in := healthInputs{WANs: wans, Degraded: deg, ConfigWarning: cfgWarn, DNS: a.encryptedInfo(cfg),
 		Conntrack: [2]uint64{si.Conntrack, si.ConntrackMax},
 		Mem:       [2]uint64{si.MemTotal - si.MemUsed, si.MemTotal},
 		HA:        a.HAStatus()}

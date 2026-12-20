@@ -267,16 +267,17 @@ export interface Status {
   multiwan_mode: string
   health: HealthSummary
   update_available?: string
+  update_installed?: string
 }
 
 export interface StagedUpdate { version: string; size: number; uploaded: string; signed: boolean }
-export interface UpdateInfo { current: string; available: string; output: string; supported: boolean; offline: boolean; source: string; staged?: StagedUpdate }
+export interface UpdateInfo { current: string; available: string; installed?: string; output: string; supported: boolean; offline: boolean; source: string; staged?: StagedUpdate }
 
 export interface TrafficPoint { t: number; rx: number; tx: number }
 export interface Usage { rx: number; tx: number }
 /** active: heard from in the last minutes; idle: connected but quiet; offline: not seen for 30 minutes. */
 export type DeviceState = 'active' | 'idle' | 'offline'
-export interface Device { mac: string; ip: string; ipv6: string[]; hostname: string; lan: string; state: DeviceState; online: boolean; static: boolean; lease_end?: number; rx_bps: number; tx_bps: number; today: Usage; month: Usage }
+export interface Device { mac: string; ip: string; ipv6: string[]; hostname: string; vendor?: string; lan: string; state: DeviceState; online: boolean; static: boolean; lease_end?: number; rx_bps: number; tx_bps: number; today: Usage; month: Usage }
 export interface EventItem { id: number; time: string; level: 'info' | 'success' | 'warn' | 'error'; text: string }
 export interface HistoryEntry { id: number; time: string; summary: Change[]; note?: string; user?: string }
 export interface NIC { name: string; mac: string; driver: string; carrier: boolean; speed_mbps: number }

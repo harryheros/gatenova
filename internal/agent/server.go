@@ -518,6 +518,9 @@ type Status struct {
 	Health   HealthSummary `json:"health"`
 	// UpdateAvailable is the newer version the daily check found, if any.
 	UpdateAvailable string `json:"update_available,omitempty"`
+	// UpdateInstalled is a newer version already written to the spare slot,
+	// waiting for a reboot to become active.
+	UpdateInstalled string `json:"update_installed,omitempty"`
 }
 
 type LANStatus struct {
@@ -638,7 +641,8 @@ func (a *Agent) Status() Status {
 		}
 	}
 	st.Health = a.healthSummary(cfg, st.WANs, st.System)
-	if v := a.availableUpdate(); v != "" && versionNewer(v, a.Version) {
+	st.UpdateInstalled = a.installedUpdate()
+	if v := a.availableUpdate(); v != "" && versionNewer(v, a.Version) && (st.UpdateInstalled == "" || versionNewer(v, st.UpdateInstalled)) {
 		st.UpdateAvailable = v
 	}
 	return st

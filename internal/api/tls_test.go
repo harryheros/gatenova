@@ -8,6 +8,8 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
+	"net"
+	"slices"
 	"testing"
 	"time"
 )
@@ -98,5 +100,84 @@ func TestTLSCertStoreLifecycle(t *testing.T) {
 	}
 	if cs2.hostMatchesCustomSAN("fw.corp.test") {
 		t.Error("custom SAN should not match after reset")
+	}
+}
+
+func TestSelfSignedCertSyncsWithLANAddresses(t *testing.T) {
+	dir := t.TempDir()
+	cs := newCertStore(dir)
+	if err := cs.loadInitial(); err != nil {
+		t.Fatal(err)
+	}
+	origFP := cs.info().Fingerprint
+
+	// Moving LAN to 10.0.0.1 with hostname "gw" regenerates the self-signed cert.
+	if err := cs.syncSelfSigned("gw", []string{"gw", "gw.home.arpa", "localhost"}, []net.IP{net.ParseIP("10.0.0.1"), net.ParseIP("127.0.0.1")}); err != nil {
+		t.Fatalf("syncSelfSigned: %v", err)
+	}
+	info := cs.info()
+	if info.Fingerprint == origFP {
+		t.Fatal("expected self-signed cert to regenerate when LAN IP changed")
+	}
+	for _, want := range []string{"gw", "gw.home.arpa", "10.0.0.1"} {
+		if !slices.Contains(info.SANs, want) {
+			t.Errorf("SANs %v missing %q", info.SANs, want)
+		}
+	}
+
+	// Repeating sync with the same SANs keeps the certificate stable.
+	fp2 := info.Fingerprint
+	if err := cs.syncSelfSigned("gw", []string{"gw", "gw.home.arpa", "localhost"}, []net.IP{net.ParseIP("10.0.0.1"), net.ParseIP("127.0.0.1")}); err != nil {
+		t.Fatalf("second syncSelfSigned: %v", err)
+	}
+	if cs.info().Fingerprint != fp2 {
+		t.Fatal("self-signed cert regenerated unnecessarily when SANs already matched")
+	}
+
+	// Custom certificate is never overwritten by syncSelfSigned.
+	customCert, customKey := makeTestCert(t, "custom.example.com", []string{"custom.example.com"},
+		time.Now().Add(-time.Hour), time.Now().Add(90*24*time.Hour))
+	if _, err := cs.install(customCert, customKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := cs.syncSelfSigned("gw2", []string{"gw2", "localhost"}, []net.IP{net.ParseIP("10.10.0.1")}); err != nil {
+		t.Fatal(err)
+	}
+	if !cs.info().Custom || cs.info().Subject != "custom.example.com" {
+		t.Fatalf("syncSelfSigned overwrote custom cert: %+v", cs.info())
+	}
+
+	// Resetting back to self-signed picks up the latest synced LAN SANs.
+	resetInfo, err := cs.reset()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resetInfo.Custom || !slices.Contains(resetInfo.SANs, "10.10.0.1") {
+		t.Fatalf("reset did not apply current LAN SANs: %+v", resetInfo)
+	}
+}
+
+// A certificate made by 1.2.0 for the default LAN is kept on update: it
+// already names everything asked for, so browsers do not ask again.
+func TestSelfSignedFrom120IsKept(t *testing.T) {
+	dir := t.TempDir()
+	old, err := createSelfSigned(dir, "gatenova", []string{"gatenova", "gatenova.lan", "gatenova.lan", "localhost"}, []net.IP{net.ParseIP("192.168.1.1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldLeaf, err := leafOf(&old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := newCertStore(dir)
+	cs.set(&old, oldLeaf, false)
+	if err := cs.syncSelfSigned("gatenova", []string{"gatenova", "gatenova.lan", "localhost"}, []net.IP{net.ParseIP("192.168.1.1")}); err != nil {
+		t.Fatal(err)
+	}
+	cs.mu.RLock()
+	same := cs.leaf.SerialNumber.Cmp(oldLeaf.SerialNumber) == 0
+	cs.mu.RUnlock()
+	if !same {
+		t.Error("an unchanged router got a new certificate")
 	}
 }

@@ -610,6 +610,7 @@ func (a *Agent) applyHASyncedConfig(env haEnvelope) error {
 		a.candidate = merged.Clone()
 		_ = a.store.saveConfig(CandidatePath, a.candidate)
 		a.degraded = nil
+		a.configWarn = ""
 		a.recordLocked(changes, "ha-sync", env.NodeName)
 		a.events.Add(LevelInfo, "Synchronized %d change(s) from primary node %s", len(changes), env.NodeName)
 	}

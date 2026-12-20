@@ -1,7 +1,7 @@
 # GateNova build. Needs Go 1.27+ (see go.mod) and Node 20.19+ / 22+; `make image` also needs mkosi
 # (v25+) and root, `make vm-images` needs qemu-img, `make release-assets`
 # needs xz.
-VERSION       ?= 1.2.0
+VERSION       ?= 1.2.1
 GN_UPDATE_URL ?= https://github.com/harryheros/gatenova/releases/latest/download/
 MKOSI         ?= mkosi
 # Public key that updates must be signed with (gpg --export), and for
@@ -61,7 +61,7 @@ image: novad
 	done
 	cd image && $(MKOSI) $(MKOSI_FLAGS) --extra-tree=../build/image-extra -f --image-version=$(VERSION) build
 
-# Disk images for hypervisors, converted from the raw image grown to 8 GB:
+# Disk images for hypervisors, converted from the raw image grown to 8 GiB:
 # the settings partition is made from the free space on first boot.
 vm-images:
 	cp --sparse=always $(OUT)/gatenova_$(VERSION).raw $(OUT)/vm.raw

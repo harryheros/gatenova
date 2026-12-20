@@ -81,7 +81,7 @@
     else if (health.level === 'warning') score += 10
     if (dnsEncOk) score += 15
     if (threatsOn || dnsFilterOn) score += 15
-    if (!s.update_available) score += 15
+    if (!s.update_available && !s.update_installed) score += 15
     const alert = health.level !== 'healthy'
     const label = score >= 85 ? 'Excellent' : score >= 65 ? 'Good' : alert ? 'Needs attention' : 'Can be improved'
     const tone: 'green' | 'cyan' | 'amber' = score >= 85 ? 'green' : !alert || score >= 65 ? 'cyan' : 'amber'
@@ -93,7 +93,7 @@
         { ok: health.level === 'healthy', tip: false, text: health.level === 'healthy' ? 'No critical system alerts' : health.title, path: health.page || '/status/events' },
         { ok: dnsEncOk, tip: true, text: dnsEncOk ? 'Encrypted DNS active' : 'Enable encrypted DNS', path: '/services/dns' },
         { ok: threatsOn || dnsFilterOn, tip: true, text: threatsOn ? 'Threat IP feeds active' : dnsFilterOn ? 'DNS filtering active' : 'Enable threat IP feeds', path: threatsOn ? '/firewall/threats' : dnsFilterOn ? '/services/dns' : '/firewall/threats' },
-        { ok: !s.update_available, tip: true, text: s.update_available ? `Update v${s.update_available} available` : 'System software up to date', path: '/system/update' },
+        { ok: !s.update_available && !s.update_installed, tip: true, text: s.update_installed ? `Reboot to switch to v${s.update_installed}` : s.update_available ? `Update v${s.update_available} available` : 'System software up to date', path: '/system/update' },
       ],
     }
   })
@@ -363,7 +363,7 @@
           <a class="svc" href="#/system/update">
             <span class="sic"><Icon name="refresh" size={18} /></span>
             <b>Updates</b>
-            <small class={s.update_available ? 'warn' : 'ok'}>{s.update_available ? `v${s.update_available}` : 'Up to date'}</small>
+            <small class={s.update_installed || s.update_available ? 'warn' : 'ok'}>{s.update_installed ? `Reboot → v${s.update_installed}` : s.update_available ? `v${s.update_available}` : 'Up to date'}</small>
           </a>
         </div>
       </section>

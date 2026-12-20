@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import { app, toast, ask, saveCandidate, readOnly, fieldErr } from '../lib/store.svelte'
+  import { app, toast, ask, saveCandidate, readOnly, fieldErr, refreshStatus } from '../lib/store.svelte'
   import { get, post, api, upload } from '../lib/api'
   import { duration, bytes } from '../lib/format'
   import type { FieldError, StagedUpdate, UpdateInfo } from '../lib/types'
@@ -10,7 +10,8 @@
   let info = $state<UpdateInfo | null>(null)
   let busy = $state(false)
   let out = $state('')
-  let installed = $state('') // a version installed this session: reboot to use it
+  let installed = $state('') // fallback in case status refresh is still in flight
+  const pendingReboot = $derived(info?.installed || app.status?.update_installed || installed)
 
   // Upload: progress while sending, then the router checks the file.
   let file = $state<File | null>(null)
@@ -27,15 +28,26 @@
   $effect(() => { app.rev; untrack(() => { online = !cand.offline; url = cand.url }) })
   const dirty = $derived(online === cand.offline || url.trim() !== cand.url)
 
+  async function promptRebootAfterInstall(ver: string) {
+    const label = ver ? `GateNova ${ver}` : 'The update'
+    if (!(await ask('Reboot to finish update?', `${label} is installed in the spare system slot and takes effect after a reboot. Reboot now?${app.rs?.running.ha?.enabled ? ' In a High Availability pair, install it on both nodes first.' : ''}`, 'Reboot now', false))) return
+    try { await post('/v1/system/reboot'); toast('info', 'Rebooting…') }
+    catch (e) { toast('err', (e as Error).message) }
+  }
+
   async function load() { try { info = await get<UpdateInfo>('/v1/system/update') } catch (e) { toast('err', (e as Error).message) } }
   async function check() { busy = true; await load(); busy = false }
   async function install() {
-    if (!(await ask('Install update', 'GateNova keeps running and switches to the new version on the next reboot.', 'Install', false))) return
+    if (!(await ask('Install update', 'GateNova keeps running while writing the update and switches to the new version on the next reboot.', 'Install', false))) return
+    const target = info?.available ?? ''
     busy = true
     try {
       out = (await post<{ output: string }>('/v1/system/update')).output
-      installed = info?.available ?? ''
+      installed = target
+      await Promise.all([load(), refreshStatus().catch(() => {})])
       toast('ok', 'Update installed. Reboot to finish.')
+      busy = false
+      await promptRebootAfterInstall(info?.installed || target)
     } catch (e) { toast('err', (e as Error).message) } finally { busy = false }
   }
 
@@ -58,13 +70,16 @@
   }
   async function installStaged() {
     if (!staged) return
-    if (!(await ask(`Install GateNova ${staged.version}`, 'It is written to the spare system slot. GateNova keeps running and switches to it on the next reboot; if it fails to start, the current version comes back.', 'Install', false))) return
+    const target = staged.version
+    if (!(await ask(`Install GateNova ${target}`, 'It is written to the spare system slot. GateNova keeps running and switches to it on the next reboot; if it fails to start, the current version comes back.', 'Install', false))) return
     busy = true
     try {
-      out = (await post<{ output: string }>('/v1/system/update/staged', { version: staged.version })).output
-      installed = staged.version
+      out = (await post<{ output: string }>('/v1/system/update/staged', { version: target })).output
+      installed = target
+      await Promise.all([load(), refreshStatus().catch(() => {})])
       toast('ok', 'Update installed. Reboot to finish.')
-      await load()
+      busy = false
+      await promptRebootAfterInstall(target)
     } catch (e) { toast('err', (e as Error).message) } finally { busy = false }
   }
   async function discard() {
@@ -90,16 +105,20 @@
         <div class="ver"><span class="muted">Installed</span><b>GateNova {app.status?.system.version ?? info?.current}</b></div>
         <div class="ver"><span class="muted">Kernel</span><span class="mono">{app.status?.system.kernel}</span></div>
         <div class="ver"><span class="muted">Uptime</span><span>{app.status ? duration(app.status.system.uptime_sec) : ''}</span></div>
-        {#if installed}
-          <div class="callout good"><Icon name="check" /><div>GateNova <b>{installed}</b> is installed. Reboot to switch to it.</div></div>
+        {#if pendingReboot}
+          <div class="callout good reboot-box">
+            <Icon name="check" />
+            <div class="rb-txt">GateNova <b>{pendingReboot}</b> is installed in the spare slot. Reboot to switch to it.</div>
+            {#if !readOnly()}<button class="btn primary sm" onclick={reboot}><Icon name="power" size={14} />Reboot now</button>{/if}
+          </div>
         {/if}
         {#if info?.offline}
           <p class="muted">Online checks are off. Install new versions from an update file.</p>
         {:else if info}
-          {#if info.available && info.available !== installed}<div class="callout good"><Icon name="download" /><div>Version <b>{info.available}</b> is available.</div></div>
-          {:else if !installed}<div class="muted">You're up to date.</div>{/if}
+          {#if info.available && info.available !== pendingReboot}<div class="callout good"><Icon name="download" /><div>Version <b>{info.available}</b> is available.</div></div>
+          {:else if !pendingReboot}<div class="muted">You're up to date.</div>{/if}
           <div class="row wrap"><button class="btn" disabled={busy} onclick={check}><Icon name="refresh" size={16} />Check for updates</button>
-            {#if info.available && info.available !== installed}<button class="btn primary" disabled={busy || readOnly()} onclick={install}>Install update</button>{/if}</div>
+            {#if info.available && info.available !== pendingReboot}<button class="btn primary" disabled={busy || readOnly()} onclick={install}>Install update</button>{/if}</div>
         {/if}
         {#if out}<pre class="out">{out}</pre>{/if}
       </div>
@@ -164,6 +183,8 @@
   .prog i { display: block; height: 100%; background: var(--accent); transition: width .2s; }
   .pickrow { align-items: center; flex-wrap: wrap; }
   .fname { flex: 1; min-width: 0; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .reboot-box { align-items: center; flex-wrap: wrap; }
+  .rb-txt { flex: 1; min-width: 180px; }
   label.btn { cursor: pointer; }
   label.btn.disabled { opacity: .5; cursor: default; }
   @media (max-width: 900px) { .cols { grid-template-columns: minmax(0, 1fr); } }

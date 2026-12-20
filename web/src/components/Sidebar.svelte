@@ -20,7 +20,7 @@
     <Logo size={32} />
     <span class="btxt">
       <b>GateNova</b>
-      <small>Firewall OS v{app.rs?.version ?? app.status?.system.version ?? '1.2.0'}</small>
+      <small>Firewall OS v{app.rs?.version ?? app.status?.system.version ?? '1.2.1'}</small>
     </span>
   </a>
 
@@ -59,7 +59,7 @@
     <span class="dot" class:green={health.level === 'healthy'} class:amber={health.level === 'warning'} class:red={health.level === 'critical'}></span>
     <div class="hmeta">
       <button class="hbtn" title={health.sub} onclick={() => { app.navOpen = false; go(health.page || '/') }}>{health.level === 'healthy' ? 'System Healthy' : health.title}</button>
-      <div class="v">v{app.rs?.version ?? app.status?.system.version ?? ''}{#if app.status?.update_available} · <button class="upd" onclick={() => { app.navOpen = false; go('/system/update') }}>{app.status.update_available} available</button>{/if}</div>
+      <div class="v">v{app.rs?.version ?? app.status?.system.version ?? ''}{#if app.status?.update_installed} · <button class="upd" onclick={() => { app.navOpen = false; go('/system/update') }}>{app.status.update_installed} ready — reboot</button>{:else if app.status?.update_available} · <button class="upd" onclick={() => { app.navOpen = false; go('/system/update') }}>{app.status.update_available} available</button>{/if}</div>
     </div>
     <Icon name="chevron" size={14} />
   </div>

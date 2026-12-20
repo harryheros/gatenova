@@ -453,6 +453,7 @@ type Device struct {
 	MAC      string `json:"mac"`
 	IP       string `json:"ip"`
 	Hostname string `json:"hostname"`
+	Vendor   string `json:"vendor,omitempty"`
 	LAN      string `json:"lan"`
 	// IPv6 lists the device's IPv6 addresses (not link-local) seen in the
 	// neighbor table.
@@ -553,9 +554,23 @@ func Devices(sys System, cfg *config.Config) []Device {
 			}
 		}
 	}
+	dnsHostsByIP := map[string]string{}
+	for _, h := range cfg.DNS.Hosts {
+		if h.IP != "" && h.Name != "" {
+			if _, exists := dnsHostsByIP[h.IP]; !exists {
+				dnsHostsByIP[h.IP] = h.Name
+			}
+		}
+	}
 	out := []Device{}
 	for _, k := range order {
 		d := byKey[k]
+		if d.Hostname == "" && d.IP != "" {
+			if name, ok := dnsHostsByIP[d.IP]; ok {
+				d.Hostname = name
+			}
+		}
+		d.Vendor = LookupVendor(d.MAC)
 		if d.State == "" {
 			d.State = DeviceOffline
 		}
@@ -649,7 +664,7 @@ func demoDevices(cfg *config.Config) []Device {
 		}
 		d := Device{
 			MAC: "3c:22:fb:" + strconv.FormatInt(int64(16+i), 16) + ":4a:" + strconv.FormatInt(int64(32+i*7), 16),
-			IP:  "192.168.1." + strconv.Itoa(100+i*3), Hostname: n, LAN: lan, IPv6: []string{},
+			IP:  "192.168.1." + strconv.Itoa(100+i*3), Hostname: n, Vendor: "Apple", LAN: lan, IPv6: []string{},
 			State: st, Online: st != DeviceOffline, Static: n == "nas" || n == "printer",
 		}
 		if i%3 == 0 {

@@ -35,6 +35,9 @@ type Agent struct {
 	// settings (a failed rollback, or a firewall that did not load at
 	// boot): what runs may be a mix of settings. Reapply clears it.
 	degraded *Degraded
+	// configWarn holds the validation messages when a running config saved
+	// by an earlier version passed ValidateSaved but not Validate.
+	configWarn string
 
 	events *Events
 	stats  *Stats
@@ -108,7 +111,9 @@ func (a *Agent) Load() error {
 					msgs = append(msgs, e.Message)
 				}
 			}
-			a.events.Add(LevelWarn, "Settings from an earlier version need a change before others can be applied: %s.", strings.Join(msgs, "; "))
+			msg := strings.Join(msgs, "; ")
+			a.configWarn = msg
+			a.events.Add(LevelWarn, "Settings from an earlier version need a change before others can be applied: %s.", msg)
 		}
 	case isNotExist(err):
 		c = config.Default(a.firstBootNICs())
@@ -365,6 +370,7 @@ func (a *Agent) ApplyAs(user string) (*ApplyResult, error) {
 		}
 		a.running = next
 		a.degraded = nil
+		a.configWarn = ""
 		a.recordLocked(changes, "", user)
 		a.events.Add(LevelSuccess, "Applied %d change(s)%s", len(changes), by(user))
 		a.notifyChanges(changes, user)
@@ -434,6 +440,7 @@ func (a *Agent) Confirm() error {
 		_ = a.restoreLocked(p.previous)
 		return fmt.Errorf("the settings could not be saved, so the change was rolled back: %w", err)
 	}
+	a.configWarn = ""
 	a.recordLocked(p.changes, "", p.user)
 	a.events.Add(LevelSuccess, "Changes confirmed%s", by(p.user))
 	a.notifyChanges(p.changes, p.user)
