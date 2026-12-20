@@ -29,6 +29,9 @@ bad()  { echo "  ✗ $*"; FAIL=$((FAIL + 1)); }
 nx()   { ip netns exec "$@"; }
 check() { local name="$1"; shift; if eval "$1"; then ok "$name"; else bad "$name"; fi; }
 eventually() { for _ in $(seq 40); do eval "$1" && return 0; sleep 0.5; done; return 1; }
+# NS REGEX CMD...: what CMD prints in NS matches. (No pipe into grep -q:
+# with pipefail, CMD killed by the early exit would fail the check.)
+matches() { local ns="$1" re="$2"; shift 2; grep -Eq -- "$re" <<<"$(nx "$ns" "$@" 2>/dev/null || true)"; }
 
 cleanup() {
     [ -n "$ND_PID" ] && kill "$ND_PID" 2>/dev/null || true
@@ -103,7 +106,7 @@ nx $STB ip link set eth0 up
 # and it would hand bridged frames to the firewall.
 nx $R sysctl -qw net.ipv4.ip_forward=1 net.ipv4.conf.all.rp_filter=2 net.ipv4.conf.default.rp_filter=2
 for k in iptables ip6tables arptables; do
-    [ -e /proc/sys/net/bridge/bridge-nf-call-$k ] && nx $R sysctl -qw net.bridge.bridge-nf-call-$k=0
+    if [ -e /proc/sys/net/bridge/bridge-nf-call-$k ]; then nx $R sysctl -qw net.bridge.bridge-nf-call-$k=0; fi
 done
 nx $R ip rule add from all lookup 101 priority 40000
 
@@ -124,21 +127,21 @@ ND_PID=$!
 
 echo "Internet line on VLAN 10"
 if [ "$TAGGED" = 1 ]; then
-    check "networkd builds the line's VLAN on its port" 'eventually "nx \$R ip -d link show wan0.10 2>/dev/null | grep -q \"vlan protocol 802.1Q id 10\""'
+    check "networkd builds the line's VLAN on its port" 'eventually "matches \$R \"vlan protocol 802.1Q id 10\" ip -d link show wan0.10"'
 fi
-check "the line gets its address from the ISP (DHCP)" 'eventually "nx \$R ip -4 addr show dev wan0.10 | grep -Eq \"inet 203\.0\.113\.1[0-9]{2}/24\""'
-check "its default route goes into the line's own table" 'eventually "nx \$R ip route show table 101 | grep -q \"default via 203.0.113.1 dev wan0.10\""'
+check "the line gets its address from the ISP (DHCP)" 'eventually "matches \$R \"inet 203\.0\.113\.1[0-9]{2}/24\" ip -4 addr show dev wan0.10"'
+check "its default route goes into the line's own table" 'eventually "matches \$R \"default via 203\.0\.113\.1 dev wan0\.10\" ip route show table 101"'
 check "the line works" 'nx $R ping -c 1 -W 2 -I wan0.10 203.0.113.1 >/dev/null'
-check "the port itself has no address" '! nx $R ip addr show dev wan0 | grep -q inet'
-check "LAN address on its port" 'eventually "nx \$R ip -4 addr show dev lan0 | grep -q 192.168.1.1/24"'
+check "the port itself has no address" '! matches $R inet ip addr show dev wan0'
+check "LAN address on its port" 'eventually "matches \$R \"192\.168\.1\.1/24\" ip -4 addr show dev lan0"'
 
 echo "IPTV on VLAN 600"
 if [ "$TAGGED" = 1 ]; then
-    check "networkd builds the TV VLAN on the same port" 'eventually "nx \$R ip -d link show wan0.600 2>/dev/null | grep -q \"vlan protocol 802.1Q id 600\""'
+    check "networkd builds the TV VLAN on the same port" 'eventually "matches \$R \"vlan protocol 802.1Q id 600\" ip -d link show wan0.600"'
 fi
-check "the TV VLAN and the set-top box's port join the bridge" 'eventually "[ \"\$(nx \$R ip -o link show master iptv0 | grep -Eo \"(wan0\.600|stb0)@\" | sort | tr -d \"\n\")\" = \"stb0@wan0.600@\" ]"'
-check "the bridge has no address" '! nx $R ip addr show dev iptv0 | grep -q inet'
-check "the bridge does no IGMP snooping" 'nx $R ip -d link show iptv0 | grep -q "mcast_snooping 0"'
+check "the TV VLAN and the set-top box's port join the bridge" 'eventually "[ \"\$(nx \$R ip -o link show master iptv0 2>/dev/null | grep -Eo \"(wan0\.600|stb0)@\" | sort | tr -d \"\n\")\" = \"stb0@wan0.600@\" ]"'
+check "the bridge has no address" '! matches $R inet ip addr show dev iptv0'
+check "the bridge does no IGMP snooping" 'matches $R "mcast_snooping 0" ip -d link show iptv0'
 printf '%s\n' '#!/bin/sh' 'case "$1" in bound|renew) ip addr add "$ip/${mask:-24}" dev "$interface";; esac' 'exit 0' > "$WORK/udhcpc.sh"
 chmod +x "$WORK/udhcpc.sh"
 # A TV stream: 200 multicast packets from the provider on VLAN 600.
@@ -159,13 +162,13 @@ nx $R nft -f "$RULESET"
 check "GateNova's firewall loads" 'nx $R nft list table bridge gatenova >/dev/null'
 nx $R conntrack -F >/dev/null 2>&1 || true
 nx $STB busybox udhcpc -i eth0 -n -q -t 5 -T 2 -s "$WORK/udhcpc.sh" >/dev/null 2>&1 || true
-check "the set-top box gets its address from the provider, through GateNova" 'nx $STB ip -4 addr show dev eth0 | grep -Eq "inet 10\.60\.0\.1[0-9]{2}/24"'
+check "the set-top box gets its address from the provider, through GateNova" 'matches $STB "inet 10\.60\.0\.1[0-9]{2}/24" ip -4 addr show dev eth0'
 check "the set-top box reaches the provider's TV network" 'nx $STB ping -c 1 -W 2 10.60.0.1 >/dev/null'
 a="$(ip_in)"; s="$(stb_rx)"; stream; b="$(ip_in)"; t="$(stb_rx)"
 check "TV streams reach the set-top box" '[ $((t - s)) -ge 200 ]'
 check "GateNova's IP stack does not see them" '[ $((b - a)) -lt 20 ]'
-check "the bridge rule dropped GateNova's copies" 'nx $R nft list table bridge gatenova | grep -Eq "packets [0-9]{3,}"'
-check "the TV traffic never reaches GateNova's connection tracking" '! nx $R conntrack -L 2>/dev/null | grep -q "10\.60\.0\."'
+check "the bridge rule dropped GateNova's copies" 'matches $R "packets [0-9]{3,}" nft list table bridge gatenova'
+check "the TV traffic never reaches GateNova's connection tracking" '! matches $R "10\.60\.0\." conntrack -L'
 check "the line still works with the firewall loaded" 'nx $R ping -c 1 -W 2 -I wan0.10 203.0.113.1 >/dev/null'
 
 if [ "$FAIL" -gt 0 ]; then

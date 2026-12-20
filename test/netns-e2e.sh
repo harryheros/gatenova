@@ -80,6 +80,9 @@ else
     # the firewall sees exactly the interface networkd would create.
     echo "  (no 802.1Q in this kernel; a plain link named vl-guest stands in for VLAN 30)"
     ip link add vl-guest netns $R type veth peer name g30 netns $G
+    # A VLAN device takes its port's MAC address: the client is one machine
+    # with the same MAC address on both networks.
+    nx $G ip link set g30 address "$(nx $C cat /sys/class/net/lan0/address)"
 fi
 nx $R ip addr add 10.30.0.1/24 dev vl-guest
 nx $R ip link set vl-guest up
@@ -503,7 +506,8 @@ check "the pause takes effect at once, without an apply" 'grep -q "\"paused\":tr
 check "the device's open internet connection is closed" 'sleep 5; [ "$(tail -n 2 "$WORK/hold-pause.log" | sort -u)" = lost ]'
 check "a new internet connection is blocked" '[ "$(curl_code $C http://198.51.100.10/)" = 28 ]'
 check "the device still reaches GateNova's services" '[ "$(curl_code $C http://192.168.1.1:22/)" = 7 ]'
-check "the device list shows the pause" '[ "$(api /v1/devices | python3 -c "import json,sys; print([d.get(\"paused\") for d in json.load(sys.stdin) if d[\"mac\"] == sys.argv[1]])" "$mac")" = "[True]" ]'
+# The client's MAC is on the guest network too (its VLAN): one entry each.
+check "the device list shows the pause" '[ "$(api /v1/devices | python3 -c "import json,sys; print([d.get(\"paused\") for d in json.load(sys.stdin) if d[\"mac\"] == sys.argv[1] and d[\"lan\"] == \"lan\"])" "$mac")" = "[True]" ]'
 resume > /dev/null
 check "resumed, the internet works again" 'grep -q isp <<<"$(fetch $C http://198.51.100.10/)"'
 pause ',"minutes":30' > /dev/null
@@ -544,7 +548,7 @@ pkill -f "gn-e2e-hold" 2>/dev/null || true
 echo "New devices"
 cmac="$(nx $C cat /sys/class/net/lan0/address)"
 check "the LAN client was announced as a new device, once" '[ "$(api "/v1/events?limit=200" | python3 -c "import json,sys; print(sum(1 for e in json.load(sys.stdin) if e[\"text\"].startswith(\"New device on LAN: \") and sys.argv[1] in e[\"text\"]))" "$cmac")" = 1 ]'
-check "the device list knows when it was first seen" '[ "$(api /v1/devices | python3 -c "import json,sys; print([bool(d.get(\"first_seen\")) for d in json.load(sys.stdin) if d[\"mac\"] == sys.argv[1]])" "$cmac")" = "[True]" ]'
+check "the device list knows when it was first seen" '[ "$(api /v1/devices | python3 -c "import json,sys; print([bool(d.get(\"first_seen\")) for d in json.load(sys.stdin) if d[\"mac\"] == sys.argv[1] and d[\"lan\"] == \"lan\"])" "$cmac")" = "[True]" ]'
 
 echo ""
 echo "$PASS passed, $FAIL failed"
