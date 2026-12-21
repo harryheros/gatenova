@@ -17,6 +17,7 @@
      pointer or finger; the phone's tab bar floats as a pane of glass. */
   --field-inset: inset 0 1.5px 3px rgba(15, 23, 42, 0.09);
   --glow-touch: rgba(2, 112, 178, 0.16);
+  --glow-tile: rgba(2, 112, 178, 0.19); /* tiles that open a page */
   --bar-glass: rgba(255, 255, 255, 0.84);
   --bar-rim: rgba(15, 23, 42, 0.08);
   --bar-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 12px 30px -12px rgba(15, 23, 42, 0.32), 0 2px 6px rgba(15, 23, 42, 0.06);
@@ -94,6 +95,7 @@
   --field: #0c2147;
   --field-inset: inset 0 1.5px 3px rgba(0, 4, 16, 0.55);
   --glow-touch: rgba(140, 215, 255, 0.24);
+  --glow-tile: rgba(140, 215, 255, 0.32);
   --bar-glass: rgba(12, 32, 70, 0.86);
   --bar-rim: rgba(140, 195, 255, 0.26);
   --bar-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 14px 34px -12px rgba(0, 4, 16, 0.9), 0 2px 8px rgba(0, 6, 20, 0.4);
@@ -168,6 +170,7 @@
     --field: #0c2147;
     --field-inset: inset 0 1.5px 3px rgba(0, 4, 16, 0.55);
     --glow-touch: rgba(140, 215, 255, 0.24);
+    --glow-tile: rgba(140, 215, 255, 0.32);
     --bar-glass: rgba(12, 32, 70, 0.86);
     --bar-rim: rgba(140, 195, 255, 0.26);
     --bar-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 14px 34px -12px rgba(0, 4, 16, 0.9), 0 2px 8px rgba(0, 6, 20, 0.4);

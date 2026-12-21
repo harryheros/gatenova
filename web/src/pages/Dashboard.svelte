@@ -493,13 +493,14 @@
     background: linear-gradient(180deg, rgba(22, 163, 74, 0.12), rgba(22, 163, 74, 0.06));
     color: var(--green);
     border: 1.5px solid color-mix(in srgb, var(--green) 48%, transparent);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 4px 12px -5px rgba(22, 163, 74, 0.22);
+    /* A hairline of bright green outside the edge, and a trace of shadow. */
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 0 0 0.5px rgba(34, 224, 112, 0.45), 0 1px 3px rgba(22, 101, 52, 0.13);
   }
   :global(:root[data-theme='dark']) .hero-banner:not(.warn):not(.bad) .hb-shield {
     background: linear-gradient(180deg, rgba(16, 185, 129, 0.28) 0%, rgba(6, 78, 59, 0.48) 100%);
     color: #86efac;
     border-color: rgba(74, 222, 128, 0.72);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 0 18px -4px rgba(52, 211, 153, 0.55);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 0 0 0.5px rgba(134, 255, 178, 0.8), 0 1px 3px rgba(0, 20, 15, 0.28);
   }
   :global(:root[data-theme='dark']) .hero-banner:not(.warn):not(.bad) .hb-shield :global(svg) {
     filter: drop-shadow(0 0 6px rgba(74, 222, 128, 0.45));

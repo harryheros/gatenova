@@ -215,6 +215,12 @@ func TestButtonLight(t *testing.T) {
 	if n := strings.Count(css, "--glow-primary:"); n != 3 {
 		t.Errorf("--glow-primary set %d times, want 3 (light, dark, system dark)", n)
 	}
+	if n := strings.Count(css, "--glow-tile:"); n != 3 {
+		t.Errorf("--glow-tile set %d times, want 3", n)
+	}
+	if !strings.Contains(readSrc(t, "src/glass.css"), `html[data-glass="on"] .hb-chips a.chip:hover {`) {
+		t.Error("the light on the banner's states does not follow the pointer")
+	}
 	if n := strings.Count(css, "--glow-accent-hover:"); n != 3 {
 		t.Errorf("--glow-accent-hover set %d times, want 3", n)
 	}

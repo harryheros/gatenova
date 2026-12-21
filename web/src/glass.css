@@ -77,8 +77,12 @@ html[data-glass="on"] main .card:not(.modal):has(table) {--card-fill:linear-grad
     }
     @media(hover:hover) and (pointer:fine) {
       html[data-glass="on"] :is(.hb-chips a.chip,.svc,.rail-item,.drow):hover {
-        background-image:radial-gradient(130px at var(--gx,50%) var(--gy,50%),var(--glow-touch),transparent);
+        background-image:radial-gradient(130px at var(--gx,50%) var(--gy,50%),var(--glow-tile),transparent);
         box-shadow:inset 0 1px 0 var(--gleam),0 5px 15px -6px var(--depth);
+      }
+      /* Smaller than the tile, so that the light is seen to follow the pointer. */
+      html[data-glass="on"] .hb-chips a.chip:hover {
+        background-image:radial-gradient(92px 64px at var(--gx,50%) var(--gy,50%),var(--glow-tile),transparent);
       }
     }
   }

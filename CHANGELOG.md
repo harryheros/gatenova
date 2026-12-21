@@ -7,7 +7,8 @@ Device makers from the current registry, and small corrections to the interface.
 - **Device makers**: recent network cards from Intel, Apple, Samsung, Dell and others were listed as *Unknown device*, because the registry in the image, a Debian package, was from July 2024. GateNova now carries the full IEEE registry of December 2026 itself, including the small blocks that several makers share, which were not read before. Looking up a maker still asks nothing online. Names are shorter and in normal case. An address that a device makes up for itself, as phones do on Wi-Fi, has no maker and stays *Private MAC*.
 - **Icons**: the states in the banner, Core Services and the map use the icons of the menu. VPN is a lock everywhere, and the globe has its full grid of lines.
 - **Administration**: the TLS certificate runs across the page, so the two columns above it end on one line and the empty space at the lower left is gone.
-- **Buttons**: the light under the pointer is a little brighter. In the light theme, where the main button has a white label, its halo grows instead.
+- **Buttons and tiles**: the light under the pointer is a little brighter, and on the banner's states it follows the pointer instead of filling the whole tile. In the light theme, where the main button has a white label, its halo grows instead.
+- **Banner**: the shield has a clear edge, a fine line of bright green in place of the haze around it.
 
 ## 1.3.1 (2026-12-20)
 
