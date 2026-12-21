@@ -59,9 +59,9 @@
   @media (forced-colors:none) and (prefers-contrast:no-preference) {
     :global(html[data-glass="on"]) .lens {
       display:block; position:absolute; inset:5px auto 5px 5px; width:calc((100% - 10px) / 5);
-      pointer-events:none; border-radius:calc(var(--radius) - 5px);
+      pointer-events:none; border-radius:calc(var(--radius) - 5px); border:1px solid var(--accent-line);
       background:linear-gradient(145deg,#ffffff22,transparent 62%),var(--accent-soft);
-      box-shadow:inset 0 1px 0 var(--gleam,#ffffff32),inset 0 0 0 1px var(--accent-line),0 3px 8px -4px #05173352;
+      box-shadow:0 3px 8px -4px #05173352;
     }
     :global(html[data-glass="on"]) a.on { background:transparent }
   }

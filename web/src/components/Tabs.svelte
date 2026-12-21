@@ -24,9 +24,26 @@
 </div>
 
 <style>
-  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 18px; overflow-x: auto; }
-  button { background: none; border: 0; padding: 10px 14px; color: var(--muted); font-weight: 500; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; display: inline-flex; gap: 8px; align-items: center; }
+  /* The bar at the bottom of a phone, in small: one rounded pane, and the
+     open tab marked the way that bar marks the open page. */
+  .tabs {
+    display: flex; gap: 2px; width: fit-content; max-width: 100%; margin-bottom: 18px; padding: 4px; overflow-x: auto; scrollbar-width: none;
+    background: var(--bar-glass); border: 1px solid var(--bar-rim); border-radius: 14px; box-shadow: 0 6px 16px -10px var(--tab-shade, rgba(15, 23, 42, 0.3));
+  }
+  :global([data-theme="dark"]) .tabs { --tab-shade: rgba(0, 4, 16, 0.8); }
+  button {
+    display: inline-flex; flex: none; gap: 8px; align-items: center; justify-content: center; min-height: 34px; padding: 0 14px;
+    background: none; border: 1px solid transparent; border-radius: 9px; /* 14, less the edge and the padding */
+    color: var(--muted); font-weight: 500; white-space: nowrap; cursor: pointer;
+  }
   button:hover { color: var(--text); }
-  button.on { color: var(--text); border-bottom-color: var(--accent); }
+  button.on { color: var(--accent-text); border-color: var(--accent-line); background: linear-gradient(145deg, #ffffff22, transparent 62%), var(--accent-soft); }
+  button:focus-visible { outline-offset: -2px; }
   .n { font-size: 11.5px; background: var(--card-2); border-radius: 999px; padding: 1px 7px; color: var(--muted); }
+  .on .n { background: var(--accent-soft); color: var(--accent-text); }
+  @media (max-width: 640px) {
+    /* As wide as the cards, unless there are more tabs than fit. */
+    .tabs { width: auto; }
+    button { flex: 1 0 auto; min-height: 38px; }
+  }
 </style>

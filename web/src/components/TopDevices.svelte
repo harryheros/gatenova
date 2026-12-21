@@ -34,7 +34,7 @@
 <section class="card top5">
   <div class="card-head">
     <span class="hic"><SectionIcon name="devices" /></span><h3>{active.length ? 'Busiest Devices' : 'Online Devices'}</h3>
-    <a class="link" href="#/status/devices">All devices <Icon name="chevron" size={14} /></a>
+    <a class="link" href="#/status/devices">All devices <Icon name="chevron" size={13} /></a>
   </div>
   {#if top.length}
     <ol>

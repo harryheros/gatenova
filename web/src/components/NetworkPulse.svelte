@@ -9,10 +9,12 @@
 
 <div class="pulse" class:live>
   <div class="horizon"></div>
-  <svg viewBox="0 0 320 92" preserveAspectRatio="none" aria-hidden="true">
-    <path d="M54 45 H124 M196 45 H266" />
-    {#if live}<path class="signal" d="M54 45 H124 M196 45 H266" />{/if}
-  </svg>
+  {#each ['in', 'out'] as side}
+    <svg class={side} aria-hidden="true">
+      <line x2="100%" y1="50%" y2="50%" />
+      {#if live}<line class="signal" x2="100%" y1="50%" y2="50%" />{/if}
+    </svg>
+  {/each}
   <a href="#/routing/gateways"><span class="port"><SectionIcon name="globe" size={25}/></span>{links} {links === 1 ? 'link' : 'links'} up</a>
   <button aria-expanded="false" onclick={open} aria-label="{name}: show the full map">
     <span class="hub"><Logo size={40}/></span>
@@ -23,14 +25,23 @@
 
 <style>
   .pulse {position:relative;isolation:isolate;overflow:hidden;display:grid;grid-template-columns:1fr 1.25fr 1fr;
+    --port:15.385%; /* the middle of the outer columns: 0.5 / 3.25 */
     padding-bottom:9px;border-radius:15px;--beam:var(--dim); background:radial-gradient(ellipse at 50% 115%,var(--accent-soft),transparent 78%)}
   .live {--beam:var(--cyan-text)}
   .horizon {position:absolute;z-index:-2;width:130%;height:134px;left:-15%;top:72px;border-radius:50%;
     border-top:1px solid var(--beam);opacity:.5;box-shadow:0 -4px 22px -6px var(--beam);background:linear-gradient(var(--accent-soft),transparent);
     /* Fades at both sides instead of ending at the picture's edge. */
     mask-image:linear-gradient(90deg,transparent 11.5%,#000 26%,#000 74%,transparent 88.5%)}
-  svg {position:absolute;z-index:-1;inset:0;width:100%;height:92px;stroke:var(--beam);stroke-width:1.2;fill:none}
-  .signal {stroke-dasharray:3 17;stroke-width:2.5;stroke-linecap:round;filter:drop-shadow(0 0 4px currentColor)}
+  /* From the edge of a port to 12px before the logo's circle (39px and 62px
+     across), whatever the width. */
+  .in,.out {position:absolute;z-index:-1;top:0;height:90px;width:calc(50% - var(--port) - 19px - 31px - 12px);
+    overflow:visible;stroke:var(--beam);stroke-width:1.2}
+  .in {left:calc(var(--port) + 19px)}
+  .out {right:calc(var(--port) + 19px)}
+  .signal {stroke-dasharray:4 20;stroke-width:2.5;stroke-linecap:round;filter:drop-shadow(0 0 4px var(--beam))}
+  /* On its side a phone has long lines: half as many lights. Two steps of the
+     short pattern or one of this make up the distance they travel. */
+  @media(min-width:600px) {.signal {stroke-dasharray:6 42}}
   a,button {display:grid;justify-items:center;grid-template-rows:90px auto;align-items:center;min-width:0;
     font:600 12px/1.35 var(--font);background:none;border:0;padding:0;color:var(--text);cursor:pointer}
   strong {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
@@ -49,5 +60,5 @@
   }
   /* The rings fade out before they reach the top of the card's picture. */
   @keyframes ripple {0%{transform:scale(.95);opacity:.85}85%,100%{transform:scale(1.25);opacity:0}}
-  @keyframes travel {to{stroke-dashoffset:-40}}
+  @keyframes travel {to{stroke-dashoffset:-48}}
 </style>

@@ -205,6 +205,32 @@ func between(t *testing.T, s, from, to string) string {
 	return s[i : i+j]
 }
 
+// The phone map's lines end at a fixed distance from the logo. Drawn in one
+// picture stretched to the card, they ended 0 to 70 pixels away from it,
+// depending on the width of the screen.
+func TestPhoneMapLines(t *testing.T) {
+	s := readSrc(t, "src/components/NetworkPulse.svelte")
+	if strings.Contains(s, "preserveAspectRatio") || strings.Contains(s, "viewBox") {
+		t.Error("the lines stretch with the screen, and the logo does not")
+	}
+	if n := strings.Count(s, "calc(var(--port) + 19px)"); n != 2 {
+		t.Errorf("%d lines start at a port's edge, want 2", n)
+	}
+}
+
+// A highlight along the top of a selected button must not cover its border.
+// In one box-shadow the first layer is on top.
+func TestHighlightBelowBorder(t *testing.T) {
+	files, _ := filepath.Glob("src/*/*.svelte")
+	css, _ := filepath.Glob("src/*.css")
+	over := regexp.MustCompile(`box-shadow:[^;}]*inset 0 (?:0?\.5|1)px[^;}]*inset 0 0 0 1`)
+	for _, f := range append(files, css...) {
+		if m := over.FindString(readSrc(t, f)); m != "" {
+			t.Errorf("%s: a highlight lies over a border: %s", f, m)
+		}
+	}
+}
+
 // The light under the pointer is stronger on a plain button than on the light
 // theme's primary one, whose label is white: that one's halo grows instead.
 func TestButtonLight(t *testing.T) {

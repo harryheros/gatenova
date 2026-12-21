@@ -268,7 +268,7 @@
         <div class="card-head">
           <span class="hic"><SectionIcon name="gauge" /></span>
           <h3>WAN Status</h3>
-          <a class="link" href="#/routing/gateways">Quality <Icon name="chevron" size={14} /></a>
+          <a class="link" href="#/routing/gateways">Quality <Icon name="chevron" size={13} /></a>
         </div>
         <div class="wan-list">
           {#each s.wans as w, i}
@@ -331,7 +331,7 @@
           <div class="card-head">
             <span class="hic"><SectionIcon name="clock" /></span>
             <h3>Recent Events</h3>
-            <a class="link" href="#/status/events">View all <Icon name="chevron" size={14} /></a>
+            <a class="link" href="#/status/events">View all <Icon name="chevron" size={13} /></a>
           </div>
           {#if eventsFailed}<p class="notice">Events unavailable. Retrying…</p>{/if}
           <ul class="events">
@@ -357,7 +357,7 @@
           <div class="card-head">
             <span class="hic"><SectionIcon name="firewall" /></span>
             <h3>Protection Settings</h3>
-            <a class="link" href="#/firewall/exposure">Audit <Icon name="chevron" size={14} /></a>
+            <a class="link" href="#/firewall/exposure">Audit <Icon name="chevron" size={13} /></a>
           </div>
           <div class="posture-body">
             <ul class="p-checks">
@@ -563,10 +563,10 @@
   .phone-map button.link {white-space:nowrap}
   .cmd-title { min-width: 0; }
   .cmd-title h3 {
-    font-size: 21px; font-weight: 750; letter-spacing: -0.025em; line-height: 1.25;
+    font-size: 21px; font-weight: 750; letter-spacing: -0.025em; line-height: 30px;
     background: var(--title-grad); -webkit-background-clip: text; background-clip: text; color: transparent;
   }
-  .subhead { display: inline-block; margin: 3px 0 0; font-size: 12.5px; color: var(--dim); }
+  .subhead { display: inline-block; margin: 0; font-size: 12.5px; color: var(--dim); }
   .subhead b { color: var(--text); font-weight: 600; }
   .subhead:hover { color: var(--muted); }
   .cmd-body { display: grid; grid-template-columns: minmax(0, 1fr) 156px; gap: 14px; padding: 4px 18px 18px; flex: 1; align-items: stretch; }
@@ -763,9 +763,8 @@
   }
   .phone-map {padding:0 10px 4px;margin-bottom:12px}
   .phone-map + .cmd-card {margin-bottom:12px}
-  .phone-map .card-head,.trend .card-head {padding-top:12px;align-items:center}
   .phone-map .card-head {padding-inline:4px;flex-wrap:nowrap}
-  .card-head button.link {background:none;border:0;cursor:pointer;color:var(--accent-text);min-height:30px;padding:0 2px;font-weight:600}
+  .card-head button.link {background:none;border:0;cursor:pointer;color:var(--accent-text)}
   .trend {min-width:0}
   .trend-values {display:none;gap:16px;flex-wrap:wrap;padding:0 22px;color:var(--accent-text);font-weight:650;font-size:13px;font-variant-numeric:tabular-nums}
   .trend-values span+span {color:var(--violet-text)}
@@ -781,7 +780,6 @@
   }
   @media(max-width:640px) {
     .right-col .trend {order:-1}
-    .trend .card-head {padding:6px 14px 0}
     .trend-values {display:flex;padding:0 14px}
     .trend-chart {margin:0 14px 7px}
   }

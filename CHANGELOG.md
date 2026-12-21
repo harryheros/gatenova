@@ -1,5 +1,15 @@
 # GateNova Changelog
 
+## 1.3.3 (2026-12-21)
+
+Corrections to the interface. The settings file is that of 1.3.2, so going back from the boot menu keeps every setting.
+
+- **Phone map**: the lines end at the same short distance from the logo at every width. They used to stretch with the screen, which left a wide gap on a phone held sideways.
+- **Tabs**: on Firewall Rules, Diagnostics, DHCP and Events, the tabs are one rounded bar, and the open one is marked like the open page in the bar at the bottom of a phone.
+- **Bottom bar**: the selected button has its border on all four sides. A highlight covered the top one, which looked white in the light theme.
+- **Dashboard**: the titles and links of all cards share one height and weight, so cards side by side align.
+- **Firewall Rules**: the note under *WAN Guard* is no longer cut off on a phone.
+
 ## 1.3.2 (2026-12-20)
 
 Device makers from the current registry, and small corrections to the interface. The settings file is that of 1.3.1, so going back from the boot menu keeps every setting.

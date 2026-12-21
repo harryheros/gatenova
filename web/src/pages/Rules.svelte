@@ -206,7 +206,7 @@
     <div class="kpi">
       <span class="kk">WAN Guard</span>
       <span class="kv">{compact(stats?.wan_guard.packets ?? 0)}</span>
-      <span class="ks">Spoofed, bogon &amp; IP-option drops</span>
+      <span class="ks">Spoofed, bogon, IP options</span>
     </div>
     <div class="kpi">
       <span class="kk">Active Policy</span>

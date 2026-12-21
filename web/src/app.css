@@ -288,9 +288,10 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
 }
 .menu.card, .hits.card, .drop.card { --card-fill: var(--float-fill); }
 .card-pad { padding: 20px 22px; }
-.card-head { display: flex; align-items: center; gap: 12px; padding: 18px 22px 0; }
+/* One line of 30px, with a link or without, so that titles side by side align. */
+.card-head { display: flex; align-items: center; gap: 12px; padding: 15px 22px 0; min-height: 45px; }
 .card-head h3 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: 0.01em; }
-.card-head .link { margin-left: auto; font-size: 13px; display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+.card-head .link { margin-left: auto; min-height: 30px; padding: 0 2px; font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
 .section-title { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--dim); margin: 4px 0 10px; }
 
 /* Buttons */
@@ -412,10 +413,9 @@ pre.out { margin: 0; padding: 16px; background: var(--code-bg); border: 1px soli
   .page-head h1 { font-size: 20px; }
   .page-head p { font-size: 13px; margin-top: 2px; }
   .page-head .actions { margin-left: 0; width: 100%; }
-  .kpi .ks { white-space: normal; }
   .card { border-radius: 12px; }
   .card-pad { padding: 14px; }
-  .card-head { padding: 14px 14px 0; }
+  .card-head { padding: 12px 14px 0; min-height: 42px; }
   .t th { padding: 10px; }
   .t td { padding: 10px; }
   .btn { height: 34px; }
@@ -465,6 +465,7 @@ pre.out { margin: 0; padding: 16px; background: var(--code-bg); border: 1px soli
 @media (max-width: 640px) {
   .kpi { padding: 12px 14px; }
   .kpi .kv { font-size: 16px; }
+  .kpi .ks { white-space: normal; }
   .kpi-strip.cols3 { grid-template-columns: minmax(0, 1fr); }
   .kpi-strip.cols3 .kpi { border-left: 0; border-top: 1px solid var(--border); }
   .kpi-strip.cols3 .kpi:first-child { border-top: 0; }
