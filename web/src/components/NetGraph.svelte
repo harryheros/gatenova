@@ -11,6 +11,7 @@
   import { theme } from '../lib/theme.svelte'
   import type { Status, Device } from '../lib/types'
   import Icon from './Icon.svelte'
+  import SectionIcon from './SectionIcon.svelte'
 
   let { status, devices, wgPeers = 0 }: { status: Status; devices: Device[]; wgPeers?: number } = $props()
 
@@ -159,7 +160,7 @@
       onmouseenter={() => show(X.net, H / 2 - 24, `Internet · ↓ ${bps(totalDown)} ↑ ${bps(totalUp)}`)} onmouseleave={hide}
      >
       <circle class="disc" cx={X.net} cy={H / 2} r={HW.net} />
-      <svg x={X.net - 11} y={H / 2 - 11} width="22" height="22" class="ico"><Icon name="globe" size={22} stroke={1.6} /></svg>
+      <svg x={X.net - 11} y={H / 2 - 11} width="22" height="22" class="ico"><SectionIcon name="globe" size={21} /></svg>
       <text class="cap" x={X.net} y={H / 2 + 38}>Internet</text>
     </g>
 

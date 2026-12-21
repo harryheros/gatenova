@@ -1,7 +1,7 @@
 import type { Device } from './types'
 
 const rules: [RegExp, string][] = [
-  [/iphone|pixel|galaxy|android|phone|oneplus|xiaomi|redmi|ipad|tab|oppo|vivo|honor/, 'phone'],
+  [/iphone|pixel|galaxy|android|phone|oneplus|xiaomi|redmi|ipad|tab|oppo|vivo|honor|motorola|realme|tecno|infinix/, 'phone'],
   [/macbook|laptop|thinkpad|xps|surface|chromebook|notebook/, 'laptop'],
   [/tv|roku|chromecast|firetv|fire-tv|appletv|apple-tv|shield/, 'tv'],
   [/xbox|playstation|ps4|ps5|switch|nintendo|steam|valve/, 'gamepad'],

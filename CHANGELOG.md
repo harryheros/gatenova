@@ -1,5 +1,14 @@
 # GateNova Changelog
 
+## 1.3.2 (2026-12-20)
+
+Device makers from the current registry, and small corrections to the interface. The settings file is that of 1.3.1, so going back from the boot menu keeps every setting.
+
+- **Device makers**: recent network cards from Intel, Apple, Samsung, Dell and others were listed as *Unknown device*, because the registry in the image, a Debian package, was from July 2024. GateNova now carries the full IEEE registry of December 2026 itself, including the small blocks that several makers share, which were not read before. Looking up a maker still asks nothing online. Names are shorter and in normal case. An address that a device makes up for itself, as phones do on Wi-Fi, has no maker and stays *Private MAC*.
+- **Icons**: the states in the banner, Core Services and the map use the icons of the menu. VPN is a lock everywhere, and the globe has its full grid of lines.
+- **Administration**: the TLS certificate runs across the page, so the two columns above it end on one line and the empty space at the lower left is gone.
+- **Buttons**: the light under the pointer is a little brighter. In the light theme, where the main button has a white label, its halo grows instead.
+
 ## 1.3.1 (2026-12-20)
 
 An interface release: a glass surface, a calmer dashboard and a window for every device. The firewall, the services and the settings file are those of 1.3.0, so going back from the boot menu keeps every setting.

@@ -163,6 +163,35 @@
   }
 </script>
 
+{#snippet certCard()}
+  {#if cert}
+    <div class="card cert"><div class="card-pad cbody">
+      <div class="row cert-hd">
+        <h3>TLS certificate</h3>
+        {#if acme?.enabled}<span class="badge blue">ACME auto-renew</span>{/if}
+        {#if cert.expired}<span class="badge red">Expired</span>
+        {:else if cert.expiring_soon}<span class="badge amber">Expiring soon</span>
+        {:else if cert.custom}<span class="badge green">Custom</span>
+        {:else}<span class="badge">Self-signed</span>{/if}
+      </div>
+      <dl class="certdl">
+        <div><dt>Subject</dt><dd class="mono brk">{cert.subject || '—'}</dd></div>
+        <div><dt>Issuer</dt><dd class="brk">{cert.issuer || '—'}</dd></div>
+        <div><dt>Valid until</dt><dd>{fmtDate(cert.not_after)}</dd></div>
+        {#if cert.sans.length}<div><dt>Names / IPs</dt><dd class="mono brk">{cert.sans.join(', ')}</dd></div>{/if}
+      </dl>
+      {#if acme?.enabled && acme.last_error}<div class="callout warn"><Icon name="alert" /><span>Last ACME renewal failed: {acme.last_error}</span></div>{/if}
+      {#if isAdmin}
+        <div class="row wrap acts">
+          <button class="btn" onclick={openACME}><Icon name="lock" size={15} />Automatic (ACME)</button>
+          <button class="btn" onclick={() => (certOpen = true)}><Icon name="upload" size={15} />Upload custom</button>
+          {#if cert.custom}<button class="btn ghost" onclick={resetCert}>Use self-signed</button>{/if}
+        </div>
+      {/if}
+    </div></div>
+  {/if}
+{/snippet}
+
 <div class="page">
   <div class="page-head"><div><h1><PageMark />Administration</h1><p>Accounts, sign-in security, and admin access.</p></div></div>
   <div class="cols">
@@ -206,6 +235,7 @@
       {/if}
       </div>
     </div>
+    {#if !isAdmin}{@render certCard()}{/if}
     </div>
 
     <div class="rcol">
@@ -227,36 +257,10 @@
       {/if}
       {#if isAdmin}<div class="form-actions"><button class="btn primary" onclick={saveMgmt}>Save</button></div>{/if}
     </div>
-
-    {#if cert}
-      <div class="card card-pad stack">
-        <div class="row cert-hd">
-          <h3 class="grow">TLS certificate</h3>
-          {#if acme?.enabled}<span class="badge blue">ACME auto-renew</span>{/if}
-          {#if cert.expired}<span class="badge red">Expired</span>
-          {:else if cert.expiring_soon}<span class="badge amber">Expiring soon</span>
-          {:else if cert.custom}<span class="badge green">Custom</span>
-          {:else}<span class="badge">Self-signed</span>{/if}
-        </div>
-        <dl class="certdl">
-          <dt>Subject</dt><dd class="mono brk">{cert.subject || '—'}</dd>
-          <dt>Issuer</dt><dd class="brk">{cert.issuer || '—'}</dd>
-          <dt>Valid until</dt><dd>{fmtDate(cert.not_after)}</dd>
-          {#if cert.sans.length}<dt>Names / IPs</dt><dd class="mono brk">{cert.sans.join(', ')}</dd>{/if}
-        </dl>
-        {#if acme?.enabled && acme.last_error}<div class="callout warn"><Icon name="alert" /><span>Last ACME renewal failed: {acme.last_error}</span></div>{/if}
-        {#if isAdmin}
-          <div class="row wrap acts">
-            <button class="btn" onclick={openACME}><Icon name="lock" size={15} />Automatic (ACME)</button>
-            <button class="btn" onclick={() => (certOpen = true)}><Icon name="upload" size={15} />Upload custom</button>
-            {#if cert.custom}<button class="btn ghost" onclick={resetCert}>Use self-signed</button>{/if}
-          </div>
-        {/if}
-      </div>
-    {/if}
     </div>
 
     {#if isAdmin}
+      {@render certCard()}
       <div class="card stack accts">
         <div class="row hd"><h3 class="grow">Accounts</h3><button class="btn sm" onclick={() => (add = { username: '', role: 'viewer', password: '' })}><Icon name="plus" size={15} />Add account</button></div>
         <div class="table-wrap"><table class="t tcards">
@@ -484,7 +488,7 @@
   .brk { overflow-wrap: anywhere; }
   .code { font-size: 20px; letter-spacing: .2em; text-align: center; height: 46px; }
   .codes { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 16px; padding: 14px; background: var(--card-2); border-radius: 10px; font-size: 15px; text-align: center; }
-  .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
   @media (max-width: 1000px) { .cols { grid-template-columns: minmax(0, 1fr); } }
   h3 { margin: 0; font-size: 16px; font-weight: 600; }
   .sm { margin: 0; font-size: 13px; }
@@ -497,10 +501,27 @@
   .num { width: 96px; flex: none; }
   .port { flex: none; }
   .box { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; height: auto; }
+  /* Both columns end on one line, however many keys or options they show:
+     the last card of the shorter one grows. */
   .lcol, .rcol { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
-  .certdl { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 6px 12px; margin: 0; font-size: 13px; }
+  .lcol > :global(:last-child), .rcol > :last-child { flex: 1 0 auto; }
+  .rcol .form-actions { margin-top: auto; }
+  /* The certificate: a list in a column, one line across the page. */
+  .cert { grid-column: 1 / -1; container-type: inline-size; }
+  .cbody { display: grid; gap: 14px; }
+  .certdl { display: grid; gap: 6px; margin: 0; font-size: 13px; }
+  .certdl > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; }
   .certdl dt { color: var(--muted); }
   .certdl dd { margin: 0; }
+  @container (min-width: 760px) {
+    .cbody { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+    .cbody > * { grid-column: 1 / -1; }
+    .cbody > .cert-hd { grid-column: 1; }
+    .cbody > .acts { grid-column: 2; grid-row: 1; }
+    .certdl { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto minmax(0, 1.7fr); gap: 0 28px; }
+    .certdl > div { display: block; }
+    .certdl dt { font-size: 12px; margin-bottom: 3px; }
+  }
   .pick { cursor: pointer; }
   .tok-hd { gap: 8px; }
   .tok-box { padding: 10px 12px; border-radius: 10px; background: var(--card-2); border: 1px solid var(--border); gap: 10px; }

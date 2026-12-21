@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from './Icon.svelte'
+  import SectionIcon from './SectionIcon.svelte'
   import Logo from './Logo.svelte'
   // The phone's one-line map: the lines, GateNova and the devices behind it.
   let { live, links, devices, name, open }: {
@@ -13,12 +13,12 @@
     <path d="M54 45 H124 M196 45 H266" />
     {#if live}<path class="signal" d="M54 45 H124 M196 45 H266" />{/if}
   </svg>
-  <a href="#/routing/gateways"><span class="port"><Icon name="globe" size={20}/></span>{links} {links === 1 ? 'link' : 'links'} up</a>
+  <a href="#/routing/gateways"><span class="port"><SectionIcon name="globe" size={25}/></span>{links} {links === 1 ? 'link' : 'links'} up</a>
   <button aria-expanded="false" onclick={open} aria-label="{name}: show the full map">
     <span class="hub"><Logo size={40}/></span>
     <strong>{name}</strong>
   </button>
-  <a href="#/status/devices"><span class="port"><Icon name="devices" size={20}/></span>{devices} online</a>
+  <a href="#/status/devices"><span class="port"><SectionIcon name="devices" size={21}/></span>{devices} online</a>
 </div>
 
 <style>
@@ -34,8 +34,10 @@
   a,button {display:grid;justify-items:center;grid-template-rows:90px auto;align-items:center;min-width:0;
     font:600 12px/1.35 var(--font);background:none;border:0;padding:0;color:var(--text);cursor:pointer}
   strong {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+  /* A round mark looks smaller than a square one of its size, so the globe
+     is drawn larger. */
   .port,.hub {display:grid;place-items:center;border-radius:50%;background:var(--card);border:1px solid var(--beam);
-    width:38px;height:38px;color:var(--beam);box-shadow:inset 0 1px 1px #ffffff55,0 0 16px var(--accent-soft)}
+    width:39px;height:39px;color:var(--beam);box-shadow:inset 0 1px 1px #ffffff55,0 0 16px var(--accent-soft)}
   .hub {width:62px;height:62px;position:relative;background:radial-gradient(ellipse at 50% 0,var(--accent-soft),transparent 80%),var(--card)}
   .live .hub::before,.live .hub::after {content:'';position:absolute;inset:-4px;border-radius:50%;border:1px solid var(--beam);opacity:.45}
   :global([data-theme="dark"]) .live {--beam:#5ae8ff}

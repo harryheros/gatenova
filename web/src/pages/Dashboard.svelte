@@ -167,23 +167,23 @@
 
       <div class="hb-chips">
         <a class="chip" href="#/firewall/rules">
-          <Icon name="firewall" size={15} />
+          <SectionIcon name="firewall" size={17} />
           <div><span>Firewall</span><b>{s.firewall.rules} {s.firewall.rules === 1 ? 'rule' : 'rules'}</b></div>
         </a>
         <a class="chip" href="#/services/dns">
-          <Icon name="dns" size={15} />
+          <SectionIcon name="dns" size={17} />
           <div><span>DNS</span><b class={dnsEncOk ? 'ok' : 'muted'}>{s.dns.encrypted ? (upright && s.dns.encrypted.state === 'down' ? 'Down' : dnsLabel) : 'Standard'}</b></div>
         </a>
         <a class="chip" href="#/vpn/wireguard">
-          <Icon name="key" size={15} />
+          <SectionIcon name="key" size={17} />
           <div><span>VPN</span><b class={wgActive ? 'ok' : 'muted'}>{wgActive ? `${wgPeers} ${wgPeers === 1 ? 'peer' : 'peers'}` : 'Off'}</b></div>
         </a>
         <a class="chip" href="#/services/qos">
-          <Icon name="gauge" size={15} />
+          <SectionIcon name="gauge" size={17} />
           <div><span>QoS</span><b class={s.qos.enabled ? 'ok' : 'muted'}>{s.qos.enabled ? 'On' : 'Off'}</b></div>
         </a>
         <div class="chip uptime">
-          <Icon name="clock" size={15} />
+          <SectionIcon name="clock" size={17} />
           <div><span>Uptime</span><b>{(upright ? durationShort : duration)(s.system.uptime_sec)}</b></div>
         </div>
       </div>
@@ -379,32 +379,32 @@
         </div>
         <div class="svc-tiles">
           <a class="svc" href="#/firewall/rules">
-            <span class="sic"><Icon name="firewall" size={18} /></span>
+            <span class="sic"><SectionIcon name="firewall" size={19} /></span>
             <b>Firewall</b>
             <small>{s.firewall.rules} {s.firewall.rules === 1 ? 'rule' : 'rules'}</small>
           </a>
           <a class="svc" href="#/services/dns">
-            <span class="sic"><Icon name="dns" size={18} /></span>
+            <span class="sic"><SectionIcon name="dns" size={19} /></span>
             <b>DNS</b>
             <small class={dnsEncOk ? 'ok' : 'muted'}>{dnsEncOk ? encryptedLabel(app.rs!.running.dns) : s.dns.encrypted ? dnsLabel : s.dns.upstream === 'auto' ? 'From your ISP' : 'Custom servers'}</small>
           </a>
           <a class="svc" href="#/services/qos">
-            <span class="sic"><Icon name="gauge" size={18} /></span>
+            <span class="sic"><SectionIcon name="gauge" size={19} /></span>
             <b>QoS</b>
             <small class={s.qos.enabled ? 'ok' : 'muted'}>{s.qos.enabled ? 'CAKE on' : 'Off'}</small>
           </a>
           <a class="svc" href="#/interfaces/lan">
-            <span class="sic"><Icon name="six" size={18} /></span>
+            <span class="sic"><SectionIcon name="ipv6" size={19} /></span>
             <b>IPv6</b>
             <small class={s.ipv6.enabled ? 'ok' : 'muted'}>{s.ipv6.enabled ? 'On' : 'IPv4 only'}</small>
           </a>
           <a class="svc" href="#/services/dhcp">
-            <span class="sic"><Icon name="lan" size={18} /></span>
+            <span class="sic"><SectionIcon name="lan" size={19} /></span>
             <b>DHCP</b>
             <small class={s.lans.some(l => l.dhcp || l.dhcp_relay) ? 'ok' : 'muted'}>{s.lans.some(l => l.dhcp) ? 'On' : s.lans.some(l => l.dhcp_relay) ? 'Relay' : 'Off'}</small>
           </a>
           <a class="svc" href="#/system/update">
-            <span class="sic"><Icon name="refresh" size={18} /></span>
+            <span class="sic"><SectionIcon name="update" size={19} /></span>
             <b>Updates</b>
             <small class={s.update_installed || s.update_available ? 'warn' : 'muted'}>{s.update_installed ? `Reboot for v${s.update_installed}` : s.update_available ? `v${s.update_available}` : 'Check now'}</small>
           </a>
@@ -687,7 +687,7 @@
       background: color-mix(in srgb, var(--card-2) 62%, transparent); border-color: var(--border);
     }
     .chip div { display: contents; }
-    .chip :global(svg) { width: 11px; height: 11px; opacity: .85; }
+    .chip :global(svg) { width: 12.5px; height: 12.5px; opacity: .85; }
     .chip span { font-size: clamp(9px, 2.35vw, 10.5px); line-height: 1.25; font-weight: 500; letter-spacing: 0; text-transform: none; }
     .chip b { flex: 0 0 100%; min-width: 0; text-align: center; font-size: clamp(10px, 2.7vw, 12px); line-height: 1.25; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .cmd-body { padding: 4px 10px 12px; }

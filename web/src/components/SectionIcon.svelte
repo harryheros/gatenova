@@ -53,15 +53,32 @@
     devices: [
       'M11 16H5q-2 0-2-2V6q0-2 2-2h11q2 0 2 2v1M8 16v4m-3 0h6',
       'M15 10h5q1 0 1 1v9q0 1-1 1h-5q-1 0-1-1v-9q0-1 1-1Zm2 8h1'
+    ],
+    dns: [
+      'M6 3.5h12q3 0 3 3v1q0 3-3 3H6q-3 0-3-3v-1q0-3 3-3ZM6 13.5h12q3 0 3 3v1q0 3-3 3H6q-3 0-3-3v-1q0-3 3-3Z',
+      'M7.2 7h.01M12 7h4.6M7.2 17h.01M12 17h4.6'
+    ],
+    // Drawn at an odd size, its middle lines fall on whole pixels.
+    globe: [
+      'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z',
+      'M3 12h18M12 3v18M12 3a4.8 9 0 0 1 0 18a4.8 9 0 0 1 0-18ZM4.75 6.8Q12 9.8 19.25 6.8M4.75 17.2Q12 14.2 19.25 17.2'
+    ],
+    ipv6: [
+      'M10.5 3.2q1.5-.8 3 0l5.2 3q1.5.9 1.5 2.6v6.4q0 1.7-1.5 2.6l-5.2 3q-1.5.8-3 0l-5.2-3q-1.5-.9-1.5-2.6V8.8q0-1.7 1.5-2.6Z',
+      'M13.6 7.6C11 8.4 9.5 10.6 9.5 13.6M12 16.1a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z'
+    ],
+    update: [
+      'M20.4 11.2A8.5 8.5 0 0 0 5.6 6.4M3.6 12.8a8.5 8.5 0 0 0 14.8 4.8',
+      'M5 2.8v4h4M19 21.2v-4h-4'
     ]
   }
   const mark = $derived(marks[name] ?? marks.dashboard)
 </script>
 
 <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
-  stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-  <path d={mark[0]} fill="currentColor" fill-opacity={['services','routing','status','clock','lan'].includes(name) ? 0 : .12}/>
-  <path d={mark[1]} class="detail" stroke-width="2" fill="currentColor" fill-opacity={['dashboard','services','lan','devices','system'].includes(name) ? .38 : 0}/>
+  stroke-width={name === 'globe' ? 1.6 : 1.75} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <path d={mark[0]} fill="currentColor" fill-opacity={['services','routing','status','clock','lan','update'].includes(name) ? 0 : .12}/>
+  <path d={mark[1]} class="detail" stroke-width={name === 'globe' ? 1.15 : 2} fill="currentColor" fill-opacity={['dashboard','services','lan','devices','system'].includes(name) ? .38 : 0}/>
 </svg>
 
 <style>

@@ -127,6 +127,102 @@ func TestIconTilesKeepStateColoursForState(t *testing.T) {
 	}
 }
 
+// A section has one icon wherever it stands for that section: in the menus,
+// the banner, the map and the services card. An unknown name would quietly
+// draw the Dashboard's.
+func TestSectionIcons(t *testing.T) {
+	marks := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^    (\w+): \[$`).FindAllStringSubmatch(readSrc(t, "src/components/SectionIcon.svelte"), -1) {
+		marks[m[1]] = true
+	}
+	files, _ := filepath.Glob("src/*/*.svelte")
+	used := 0
+	for _, f := range files {
+		for _, m := range regexp.MustCompile(`<SectionIcon name="(\w+)"`).FindAllStringSubmatch(readSrc(t, f), -1) {
+			used++
+			if !marks[m[1]] {
+				t.Errorf("%s: no section icon named %q", f, m[1])
+			}
+		}
+	}
+	for _, m := range regexp.MustCompile(`icon: '(\w+)'`).FindAllStringSubmatch(readSrc(t, "src/lib/nav.ts"), -1) {
+		if !marks[m[1]] {
+			t.Errorf("menu: no section icon named %q", m[1])
+		}
+	}
+	if used < 20 {
+		t.Errorf("found only %d section icons", used)
+	}
+	d := readSrc(t, "src/pages/Dashboard.svelte")
+	for _, tiles := range []string{`class="chip`, `class="sic"`} {
+		for _, part := range strings.Split(d, tiles)[1:] {
+			if i := strings.Index(part, "<Icon "); i >= 0 && i < 120 {
+				t.Errorf("a %s tile still has a single-line icon: %.90s", tiles, part)
+			}
+		}
+	}
+	for _, f := range files {
+		for _, m := range regexp.MustCompile(`<SectionIcon name="globe" size=\{(\d+)\}`).FindAllStringSubmatch(readSrc(t, f), -1) {
+			if strings.ContainsAny(m[1][len(m[1])-1:], "02468") {
+				t.Errorf("%s: globe of %s pixels: its middle lines blur at an even size", f, m[1])
+			}
+		}
+	}
+	if strings.Contains(readSrc(t, "src/components/CommandTopo.svelte"), "<Icon ") {
+		t.Error("the map mixes in single-line icons")
+	}
+}
+
+// The two columns of the administration page end on one line, and nothing
+// stands below the shorter one: the certificate runs across the page, or
+// fills the left column for a viewer, who sees less there.
+func TestAdministrationColumns(t *testing.T) {
+	s := readSrc(t, "src/pages/SysAdmin.svelte")
+	left := between(t, s, `<div class="lcol">`, `<div class="rcol">`)
+	right := between(t, s, `<div class="rcol">`, `{#if isAdmin}
+      {@render certCard()}`)
+	if !strings.Contains(left, "{#if !isAdmin}{@render certCard()}{/if}") || strings.Contains(right, "certCard") {
+		t.Error("the certificate is in the wrong place")
+	}
+	if n := strings.Count(s, "{@render certCard()}"); n != 2 {
+		t.Errorf("the certificate is placed %d times, want 2 (one per role)", n)
+	}
+	if strings.Contains(s, "gap: 18px; align-items: start; }") || !strings.Contains(s, ".lcol > :global(:last-child), .rcol > :last-child { flex: 1 0 auto; }") {
+		t.Error("the columns do not end on one line")
+	}
+}
+
+func between(t *testing.T, s, from, to string) string {
+	t.Helper()
+	i := strings.Index(s, from)
+	if i < 0 {
+		t.Fatalf("no %q", from)
+	}
+	j := strings.Index(s[i:], to)
+	if j < 0 {
+		t.Fatalf("no %q after %q", to, from)
+	}
+	return s[i : i+j]
+}
+
+// The light under the pointer is stronger on a plain button than on the light
+// theme's primary one, whose label is white: that one's halo grows instead.
+func TestButtonLight(t *testing.T) {
+	css := readSrc(t, "src/app.css")
+	if !strings.Contains(css, ".btn:hover:not(:disabled)::after, .seg button:hover::after { opacity: .8; }") {
+		t.Error("no light on a hovered button")
+	}
+	if n := strings.Count(css, "--glow-primary:"); n != 3 {
+		t.Errorf("--glow-primary set %d times, want 3 (light, dark, system dark)", n)
+	}
+	if n := strings.Count(css, "--glow-accent-hover:"); n != 3 {
+		t.Errorf("--glow-accent-hover set %d times, want 3", n)
+	}
+	if !strings.Contains(css, "--glow-primary: rgba(255, 255, 255, 0.3);") {
+		t.Error("the light theme's primary button washes out its white label")
+	}
+}
+
 // node runs a snippet of TypeScript against the UI's lib files; the test
 // is skipped where Node is not installed.
 func node(t *testing.T, script string) string {
@@ -664,7 +760,7 @@ func TestPhoneBannerAndMapHeader(t *testing.T) {
 	}
 	chips := d[strings.Index(d, `<div class="hb-chips">`):]
 	chips = chips[:strings.Index(chips, "</section>")]
-	if n, icons := strings.Count(chips, `class="chip`), strings.Count(chips, "<Icon "); n != 5 || icons != n {
+	if n, icons := strings.Count(chips, `class="chip`), strings.Count(chips, "<SectionIcon "); n != 5 || icons != n {
 		t.Errorf("%d states with %d icons, want 5 with one each", n, icons)
 	}
 	head := d[strings.Index(d, `<section class="card phone-map">`):]

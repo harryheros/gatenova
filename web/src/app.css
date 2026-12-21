@@ -61,6 +61,8 @@
   --shadow-lg: 0 22px 44px -12px rgba(15, 23, 42, 0.18);
   --accent-grad: linear-gradient(135deg, #38bdf8 0%, #0284c7 100%);
   --glow-accent: inset 0 0.5px 0 rgba(255, 255, 255, 0.34), 0 4px 12px -4px rgba(2, 132, 199, 0.28);
+  --glow-accent-hover: inset 0 0.5px 0 rgba(255, 255, 255, 0.34), 0 5px 18px -3px rgba(2, 132, 199, 0.5);
+  --glow-primary: rgba(255, 255, 255, 0.3); /* white text on it: more would wash the text out */
   --glow-ok: 0 0 10px -3px rgba(22, 163, 74, 0.28);
   --glow-led: 0 0 5px currentColor;
   --logo-glow: none;
@@ -136,6 +138,8 @@
   --shadow-lg: 0 24px 56px -14px rgba(2, 8, 24, 0.75);
   --accent-grad: linear-gradient(135deg, #67e8f9 0%, #22d3ee 50%, #38bdf8 100%);
   --glow-accent: inset 0 0.5px 0 rgba(255, 255, 255, 0.45), 0 6px 20px -6px rgba(34, 211, 238, 0.65);
+  --glow-accent-hover: inset 0 0.5px 0 rgba(255, 255, 255, 0.45), 0 7px 24px -5px rgba(34, 211, 238, 0.85);
+  --glow-primary: rgba(255, 255, 255, 0.42);
   --glow-ok: 0 0 22px -4px rgba(52, 211, 153, 0.7);
   --glow-led: 0 0 8px currentColor;
   --logo-glow: drop-shadow(0 0 10px rgba(34, 211, 238, 0.45));
@@ -208,6 +212,8 @@
     --shadow-lg: 0 24px 56px -14px rgba(2, 8, 24, 0.75);
     --accent-grad: linear-gradient(135deg, #67e8f9 0%, #22d3ee 50%, #38bdf8 100%);
     --glow-accent: inset 0 0.5px 0 rgba(255, 255, 255, 0.45), 0 6px 20px -6px rgba(34, 211, 238, 0.65);
+    --glow-accent-hover: inset 0 0.5px 0 rgba(255, 255, 255, 0.45), 0 7px 24px -5px rgba(34, 211, 238, 0.85);
+    --glow-primary: rgba(255, 255, 255, 0.42);
     --glow-ok: 0 0 22px -4px rgba(52, 211, 153, 0.7);
     --glow-led: 0 0 8px currentColor;
     --logo-glow: drop-shadow(0 0 10px rgba(34, 211, 238, 0.45));
@@ -289,13 +295,13 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
   height: 36px; padding: 0 14px; border-radius: var(--radius-sm);
   border: 1px solid var(--border-2); background: var(--card-2); color: var(--text);
-  font-weight: 500; cursor: pointer; white-space: nowrap; transition: background .12s, border-color .12s, opacity .12s, transform .08s;
+  font-weight: 500; cursor: pointer; white-space: nowrap; transition: background .12s, border-color .12s, box-shadow .2s, opacity .12s, transform .08s;
 }
 .btn:hover:not(:disabled) { background: var(--card-hover); border-color: var(--border-3); }
 .btn:active:not(:disabled) { transform: scale(0.985); }
 .btn:disabled { opacity: .5; cursor: default; }
 .btn.primary { background: var(--accent-grad); border-color: transparent; color: var(--on-accent); box-shadow: var(--glow-accent); }
-.btn.primary:hover:not(:disabled) { background: var(--accent-grad); filter: brightness(1.08); border-color: transparent; }
+.btn.primary:hover:not(:disabled) { background: var(--accent-grad); filter: brightness(1.08); border-color: transparent; box-shadow: var(--glow-accent-hover); }
 .btn.danger { background: transparent; border-color: color-mix(in srgb, var(--red) 55%, transparent); color: var(--red-text); }
 .btn.danger:hover:not(:disabled) { background: var(--red-soft); border-color: var(--red); }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
@@ -313,9 +319,9 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
 }
 /* Only where there is a pointer to follow: on a phone the last tapped
    button would keep its light (touch screens keep :hover). */
-@media (hover: hover) { .btn:hover:not(:disabled)::after, .seg button:hover::after { opacity: .6; } }
+@media (hover: hover) { .btn:hover:not(:disabled)::after, .seg button:hover::after { opacity: .8; } }
 .btn:active:not(:disabled)::after, .seg button:active::after { opacity: 1; transition-duration: .06s; }
-.btn.primary { --glow-touch: rgba(255, 255, 255, 0.42); }
+.btn.primary { --glow-touch: var(--glow-primary); }
 .btn.danger, .btn.danger-text { --glow-touch: color-mix(in srgb, var(--red) 20%, transparent); }
 
 /* Forms */

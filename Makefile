@@ -1,7 +1,7 @@
 # GateNova build. Needs Go 1.27+ (see go.mod) and Node 20.19+ / 22+; `make image` also needs mkosi
 # (v25+) and root, `make vm-images` needs qemu-img, `make release-assets`
 # needs xz.
-VERSION       ?= 1.3.1
+VERSION       ?= 1.3.2
 GN_UPDATE_URL ?= https://github.com/harryheros/gatenova/releases/latest/download/
 MKOSI         ?= mkosi
 # Public key that updates must be signed with (gpg --export), and for
@@ -12,7 +12,7 @@ MKOSI_FLAGS   ?=
 OUT           := image/mkosi.output
 GOFLAGS_REL   := -trimpath -ldflags "-s -w -X main.version=$(VERSION)"
 
-.PHONY: all web novad check test demo dev image vm-images iso release-assets clean
+.PHONY: all web novad check test demo dev oui image vm-images iso release-assets clean
 
 all: novad
 
@@ -43,6 +43,15 @@ demo: web/node_modules
 # Dry-run agent + UI on http://127.0.0.1:8080 (no system changes).
 dev: novad
 	./build/novad dev
+
+# Brings the list of network card makers (internal/oui/vendors.txt) up to
+# date with the IEEE registry, as republished daily in the npm package
+# oui-data. Put the new version in THIRD_PARTY_NOTICES.md too.
+oui:
+	rm -rf build/oui && mkdir -p build/oui
+	cd build/oui && npm pack --silent oui-data && tar -xzf oui-data-*.tgz
+	go run ./internal/oui/update build/oui/package/index.json \
+		"$$(node -p "require('./build/oui/package/package.json').version")" internal/oui/vendors.txt
 
 # The binary and the update URL go in through a generated extra tree, so the
 # source tree is never modified.

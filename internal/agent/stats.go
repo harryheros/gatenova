@@ -17,6 +17,7 @@ import (
 
 	"gatenova/internal/config"
 	"gatenova/internal/gen"
+	"gatenova/internal/oui"
 )
 
 // TrafficPoint is internet traffic (sum of all WANs) in bits per second.
@@ -582,7 +583,7 @@ func Devices(sys System, cfg *config.Config) []Device {
 				d.Hostname = name
 			}
 		}
-		d.Vendor = LookupVendor(d.MAC)
+		d.Vendor = oui.Lookup(d.MAC)
 		if d.State == "" {
 			d.State = DeviceOffline
 		}

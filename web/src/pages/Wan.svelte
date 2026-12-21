@@ -6,6 +6,7 @@
   import { wanTag, setWanTag, wanLower } from '../lib/net'
   import type { WAN, NIC, FieldError } from '../lib/types'
   import Icon from '../components/Icon.svelte'
+  import SectionIcon from '../components/SectionIcon.svelte'
   import Modal from '../components/Modal.svelte'
   import Toggle from '../components/Toggle.svelte'
 
@@ -92,7 +93,7 @@
       {@const nic = nics.find(n => n.name === w.device)}
       <div class="card wcard" class:off={!w.enabled}>
         <div class="wtop">
-          <span class="ic"><Icon name="globe" size={22} /></span>
+          <span class="ic"><SectionIcon name="globe" size={23} /></span>
           <div class="grow"><div class="nm">{w.name}</div><div class="muted small">{typeLabel[w.type]} · {w.type === 'pppoe' ? `ppp-${w.id} over ${wanLower(w)}` : wanLower(w)}</div></div>
           <Toggle checked={w.enabled} ariaLabel={`${w.name} enabled`} disabled={readOnly()} onchange={(v) => toggle(i, v)} />
         </div>

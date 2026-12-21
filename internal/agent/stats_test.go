@@ -2,6 +2,8 @@ package agent
 
 import (
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"gatenova/internal/config"
@@ -80,6 +82,33 @@ func TestDeviceStates(t *testing.T) {
 	}
 	if len(devs) != 5 {
 		t.Errorf("%d devices, want 5", len(devs))
+	}
+}
+
+// A device without a hostname is named after its card's maker, also
+// when the block was registered after July 2024 (dc:90:09).
+func TestDeviceVendor(t *testing.T) {
+	cfg := config.Default([]string{"eth0", "eth1"})
+	br := cfg.LANs[0].IfName()
+	want := map[string]string{
+		"dc:90:09:00:00:01": "Intel",
+		"00:1b:21:00:00:02": "Intel",
+		"00:00:0c:00:00:03": "Cisco",
+		"64:62:66:20:00:04": "Protectli",
+		"da:a1:19:00:00:05": "Private MAC",
+	}
+	var neigh []string
+	for mac := range want {
+		neigh = append(neigh, `{"dst":"192.168.1.`+strconv.Itoa(20+len(neigh))+`","dev":"`+br+`","lladdr":"`+mac+`","confirmed":3,"state":["REACHABLE"]}`)
+	}
+	devs := Devices(neighSys{&Dry{Root: t.TempDir()}, "[" + strings.Join(neigh, ",") + "]", ""}, cfg)
+	if len(devs) != len(want) {
+		t.Errorf("%d devices, want %d", len(devs), len(want))
+	}
+	for _, d := range devs {
+		if d.Vendor != want[d.MAC] {
+			t.Errorf("%s: vendor %q, want %q", d.MAC, d.Vendor, want[d.MAC])
+		}
 	}
 }
 

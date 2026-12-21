@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Status, Device, Config, WANStatus } from '../lib/types'
   import { bps } from '../lib/format'
-  import Icon from './Icon.svelte'
+  import SectionIcon from './SectionIcon.svelte'
   import Logo from './Logo.svelte'
 
   let {
@@ -43,7 +43,7 @@
     const cfgLan = config?.lans.find(c => c.id === l.id)
     const count = devices.filter(d => d.online && d.lan === l.id).length
     const role = cfgLan?.role ?? 'trusted'
-    const icon = role === 'guest' ? 'globe' : role === 'iot' ? 'chip' : 'lan'
+    const icon = role === 'guest' ? 'globe' : role === 'iot' ? 'system' : 'lan'
     const roleLabel = role === 'guest' ? 'Guest' : role === 'iot' ? 'IoT' : role === 'custom' ? 'Custom' : 'Trusted'
     return { ...l, role, roleLabel, count, icon }
   }))
@@ -91,7 +91,7 @@
     {/if}
 
     <a class="node inet" class:live={anyLive} href="#/routing/gateways" style={at(50, Y.inet)}>
-      <span class="orb"><Icon name="globe" size={18} stroke={1.7} /></span>
+      <span class="orb"><SectionIcon name="globe" size={21} /></span>
       <span class="txt">
         <b>Internet</b>
         {#if compact}<span class="rates"><span class="dn">↓ {bps(rxBps)}</span><span class="up">↑ {bps(txBps)}</span></span>{/if}
@@ -129,13 +129,13 @@
 
     {#if wgEnabled}
       <a class="node side vpn" href="#/vpn/wireguard" style={at(85, Y.core, 26)}>
-        <span class="ic"><Icon name="key" size={15} /></span>
+        <span class="ic"><SectionIcon name="key" size={17} /></span>
         <span class="txt"><b>WireGuard</b><span class="sub">{wgPeers} {wgPeers === 1 ? 'peer' : 'peers'} enabled</span></span>
       </a>
     {/if}
     {#if haCfg?.enabled}
       <a class="node side ha" href="#/system/ha" style={at(15, Y.core, 26)}>
-        <span class="ic"><Icon name="firewall" size={15} /></span>
+        <span class="ic"><SectionIcon name="firewall" size={17} /></span>
         <span class="txt"><b>High Availability</b><span class="sub">{haCfg.role === 'standby' ? 'Standby node' : 'Primary node'}</span></span>
       </a>
     {/if}
@@ -143,7 +143,7 @@
     <div class="group lans">
       {#each lanList as l, i}
         <a class="node lan" href="#/status/devices" style={at(lx[i], Y.lan, lanW)}>
-          <span class="ic"><Icon name={l.icon} size={16} stroke={1.8} /></span>
+          <span class="ic"><SectionIcon name={l.icon} size={l.icon === 'globe' ? 19 : 17} /></span>
           <span class="txt">
             <span class="hd"><b>{l.name}</b><span class="tag role">{l.roleLabel}</span></span>
             <span class="sub">{l.count} {l.count === 1 ? 'device' : 'devices'} · <span class="mono">{l.address}</span></span>
@@ -218,10 +218,11 @@
   .tag { flex: none; font-size: 9.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; padding: 1px 5px; border-radius: 5px; background: var(--card-2); color: var(--muted); }
   .tag.pri { background: var(--accent-soft); color: var(--accent-text); }
   .tag.role { background: var(--violet-soft); color: var(--violet-text); }
+  .ic, .orb { --icon-detail: currentColor; }
   .ic { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; flex: none; background: var(--accent-soft); color: var(--accent-text); }
 
   .inet { border-radius: 999px; padding: 5px 14px 5px 6px; }
-  .orb { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--card-2); color: var(--dim); }
+  .orb { width: 31px; height: 31px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--card-2); color: var(--dim); }
   .inet.live .orb { background: var(--cyan-soft); color: var(--cyan-text); }
   .rates { display: flex; gap: 9px; font-size: 11.5px; font-weight: 600; }
   .rates .dn { color: var(--chart-rx); }
