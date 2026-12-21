@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { app, ask, readOnly, toast } from '../lib/store.svelte'
   import { get, post } from '../lib/api'
   import type { HistoryEntry, RouterState, Config } from '../lib/types'
@@ -38,7 +39,7 @@
 </script>
 
 <div class="page">
-  <div class="page-head"><div><h1>Config History</h1><p>Saved snapshots of applied configurations. Restoring stages a previous version as pending changes.</p></div></div>
+  <div class="page-head"><div><h1><PageMark />Config History</h1><p>Saved snapshots of applied configurations. Restoring stages a previous version as pending changes.</p></div></div>
   <div class="card">
     {#if loading}
       <div class="empty">Loading history…</div>

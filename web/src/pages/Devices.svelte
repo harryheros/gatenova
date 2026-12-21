@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { bps, bytes } from '../lib/format'
   import { app, ask, readOnly, saveCandidate, toast } from '../lib/store.svelte'
   import { get, post } from '../lib/api'
@@ -6,8 +7,10 @@
   import Icon from '../components/Icon.svelte'
   import Modal from '../components/Modal.svelte'
   import UsageBars from '../components/UsageBars.svelte'
-  import { kind, ipNum, deviceName } from '../lib/devices'
+  import { kind, ipNum, deviceName, stateName } from '../lib/devices'
 
+  import DeviceSnapshot from '../components/DeviceSnapshot.svelte'
+  let selected = $state<Device | null>(null)
   let devices = $state<Device[]>([])
   let loaded = $state(false)
   let q = $state('')
@@ -50,7 +53,7 @@
     try {
       const r = await post<{ paused_until: number }>('/v1/devices/pause', { mac: d.mac, ...opt })
       d.paused = true; d.paused_until = r.paused_until || undefined
-      if (edit?.d.mac === d.mac) edit.d = { ...d }
+      if (edit?.d.mac === d.mac && edit.d.lan === d.lan && edit.d.ip === d.ip) edit.d = { ...d }
       toast('ok', `Internet paused for ${deviceName(d)}`)
       load()
     } catch (e: any) { toast('err', e?.message ?? 'Could not pause the device.') }
@@ -59,7 +62,7 @@
     try {
       await post('/v1/devices/resume', { mac: d.mac })
       d.paused = false; d.paused_until = undefined
-      if (edit?.d.mac === d.mac) edit.d = { ...d }
+      if (edit?.d.mac === d.mac && edit.d.lan === d.lan && edit.d.ip === d.ip) edit.d = { ...d }
       toast('ok', `Internet resumed for ${deviceName(d)}`)
       load()
     } catch (e: any) { toast('err', e?.message ?? 'Could not resume the device.') }
@@ -98,7 +101,6 @@
     idle: 'Connected but quiet (seen in the last 30 minutes)',
     offline: 'Not seen in the last 30 minutes',
   }
-  const stateName = (d: Device) => d.state[0].toUpperCase() + d.state.slice(1)
   /** The address to show first: IPv4, or the IPv6 of an IPv6-only device. */
   const addr = (d: Device) => d.ip || d.ipv6?.[0] || ''
   const cleanHost = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '')
@@ -115,8 +117,8 @@
     if (d.ip) q.set('ip', d.ip)
     try {
       const h = await get<UsageHistory>('/v1/devices/usage?' + q)
-      if (edit?.d.mac === d.mac) hist = h // still the open device
-    } catch { if (edit?.d.mac === d.mac) histErr = true }
+      if (edit?.d.mac === d.mac && edit.d.lan === d.lan && edit.d.ip === d.ip) hist = h // still the open device
+    } catch { if (edit?.d.mac === d.mac && edit.d.lan === d.lan && edit.d.ip === d.ip) histErr = true }
   }
   async function save() {
     if (!edit) return
@@ -143,7 +145,7 @@
 
 <div class="page">
   <div class="page-head">
-    <div><h1>Devices</h1><p>{onlineCount} online · {devices.length} known</p></div>
+    <div><h1><PageMark />Devices</h1><p>{onlineCount} online · {devices.length} known</p></div>
     <div class="actions">
       <div class="search"><Icon name="search" size={16} /><input class="input" placeholder="Search devices" bind:value={q} /></div>
       <div class="seg" role="group" aria-label="Order">{#each [['address', 'By address'], ['usage', 'By usage']] as [o, l]}<button class:on={order === o} onclick={() => (order = o as typeof order)}>{l}</button>{/each}</div>
@@ -153,8 +155,8 @@
   </div>
 
   <div class="card mlist">
-    {#each shown as d (d.mac)}
-      <button class="mrow" class:gone={!d.online} disabled={readOnly()} onclick={() => open(d)}>
+    {#each shown as d (d.lan + "/" + d.mac + "/" + d.ip)}
+      <button class="mrow" class:gone={!d.online} onclick={() => selected = d}>
         <span class="dic"><Icon name={kind(d)} size={18} /></span>
         <span class="mtxt">
           <span class="dn">{deviceName(d)}{#if isQuarantined(d)} <span class="badge red">Quarantined</span>{:else if d.paused} <span class="badge amber">Paused</span>{:else if isNew(d)} <span class="badge blue">New</span>{/if}</span>
@@ -172,13 +174,13 @@
     <table class="t">
       <thead><tr><th>Device</th><th>IP address</th><th class="mac">MAC address</th>{#if manyLANs}<th>Network</th>{/if}<th>Speed</th><th>Used {periodWords[shownPeriod]}</th><th></th></tr></thead>
       <tbody>
-        {#each shown as d (d.mac)}
+        {#each shown as d (d.lan + "/" + d.mac + "/" + d.ip)}
           <tr class:gone={!d.online}>
             <td>
               <div class="dev">
                 <span class="dic"><Icon name={kind(d)} size={18} /></span>
                 <div>
-                  <div class="dn">{deviceName(d)}{#if isQuarantined(d)} <span class="badge red">Quarantined</span>{:else if d.paused} <span class="badge amber" title={d.paused_until ? `Until ${pausedUntil(d)}` : 'Until resumed'}>Paused</span>{:else if isNew(d)} <span class="badge blue" title={`First seen ${new Date(d.first_seen! * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`}>New</span>{/if}</div>
+                  <div class="dn"><button class="device-link" onclick={() => selected = d}>{deviceName(d)}</button>{#if isQuarantined(d)} <span class="badge red">Quarantined</span>{:else if d.paused} <span class="badge amber" title={d.paused_until ? `Until ${pausedUntil(d)}` : 'Until resumed'}>Paused</span>{:else if isNew(d)} <span class="badge blue" title={`First seen ${new Date(d.first_seen! * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`}>New</span>{/if}</div>
                   <div class="ds"><span class="dot {d.state}" title={stateHelp[d.state]}></span><span title={stateHelp[d.state]}>{stateName(d)}</span>{#if d.static}<span class="fx" title="Always gets this address"><Icon name="pin" size={11} />Fixed</span>{/if}</div>
                 </div>
               </div>
@@ -204,6 +206,12 @@
     </table>
   </div>
 </div>
+
+{#if selected}
+  {@const d = selected}
+  <DeviceSnapshot device={d} onclose={() => selected = null} action="Manage device"
+    onmanage={readOnly() ? undefined : () => { open(d); selected = null }} />
+{/if}
 
 {#if edit}
   {@const ipErr = errs.find(e => e.path.endsWith('.ip'))?.message ?? ''}
@@ -249,6 +257,8 @@
 {/if}
 
 <style>
+  .device-link {color:inherit; font:inherit; text-align:left; background:none; padding:0; border:0; cursor:pointer; overflow-wrap:anywhere}
+  .device-link:hover {color:var(--accent-text); text-decoration:underline}
   .rl { margin: 0; font-size: 13px; }
   .usage { display: flex; flex-direction: column; gap: 8px; font-size: 13px; padding: 10px 12px; background: var(--card-2); border-radius: 8px; }
   .uh { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

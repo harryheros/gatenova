@@ -24,9 +24,20 @@ function storedLayout(): LayoutPref {
   return 'side'
 }
 
-export const theme = $state({ pref: stored() as ThemePref, resolved: 'light' as 'light' | 'dark', layout: storedLayout() as LayoutPref })
+function storedGlass() {
+  try { return localStorage.getItem('gatenova.glass') !== 'off' } catch { return true }
+}
+
+export function setGlass(value: boolean) {
+  theme.glass = value
+  document.documentElement.dataset.glass = value ? 'on' : 'off'
+  try { localStorage.setItem('gatenova.glass', value ? 'on' : 'off') } catch { /* session only */ }
+}
+
+export const theme = $state({ glass: storedGlass(), pref: stored() as ThemePref, resolved: 'light' as 'light' | 'dark', layout: storedLayout() as LayoutPref })
 
 function apply() {
+  document.documentElement.dataset.glass = theme.glass ? 'on' : 'off'
   const r = theme.pref === 'system' ? (dark.matches ? 'dark' : 'light') : theme.pref
   theme.resolved = r
   document.documentElement.dataset.theme = r

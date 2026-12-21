@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { labels } from '../lib/labels'
   import { app, toast, ask, readOnly } from '../lib/store.svelte'
   import { get, post } from '../lib/api'
@@ -134,7 +135,7 @@
 </script>
 
 <div class="page">
-  <div class="page-head"><div><h1>Diagnostics</h1><p>Network troubleshooting tools, packet capture, and live system tables.</p></div></div>
+  <div class="page-head"><div><h1><PageMark />Diagnostics</h1><p>Network troubleshooting tools, packet capture, and live system tables.</p></div></div>
   <Tabs {tabs} bind:active={tab} />
 
   {#if tab === 'ping' || tab === 'trace' || tab === 'dns'}

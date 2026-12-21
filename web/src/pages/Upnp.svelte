@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { untrack } from 'svelte'
   import { labels } from '../lib/labels'
   import { app, saveCandidate, clone, fieldErr, readOnly } from '../lib/store.svelte'
@@ -27,7 +28,7 @@
 
 <div class="page">
   <div class="page-head">
-    <div><h1>UPnP and NAT-PMP</h1><p>Allows game consoles, calls, and compatible apps to open ports automatically.</p></div>
+    <div><h1><PageMark />UPnP and NAT-PMP</h1><p>Allows game consoles, calls, and compatible apps to open ports automatically.</p></div>
   </div>
   <section class="card card-pad stack">
     <Toggle bind:checked={form.enabled} disabled={readOnly()} label="Allow devices to open ports automatically" />

@@ -1,5 +1,16 @@
 # GateNova Changelog
 
+## 1.3.1 (2026-12-20)
+
+An interface release: a glass surface, a calmer dashboard and a window for every device. The firewall, the services and the settings file are those of 1.3.0, so going back from the boot menu keeps every setting.
+
+- **Glass and Classic**: cards and bars of tinted glass over a softly lit page, in the light and the dark theme. *Classic* keeps the plain cards of 1.3.0. Choose in the account menu, or on a phone in the menu drawer. The dark theme's light is drawn once, with noise added before rounding so that slow gradients show no bands, and again only when the window or the theme changes. Without a GPU, or where less transparency, more contrast or forced colors are asked for, plain backgrounds are used.
+- **Dashboard**: WAN status, the last five minutes of traffic and recent events stand beside the map, and the full traffic history opens on demand. *Protection Settings* says what is on and what is off; the score is gone. The figures under the map count port forwards, as the banner already has the number of rules.
+- **When GateNova cannot be reached**: the dashboard and the menu say so, keep the last known state and show no rate as current. One lost request is asked again first, so waking a phone raises no false alarm.
+- **Phone**: the banner keeps firewall, DNS, VPN, QoS and uptime in one row. The map starts as a single line, from the internet through GateNova to the devices, and opens in full.
+- **Device window**: a device opens to its addresses, usage, open connections and recent firewall log entries, from the dashboard and from Devices, for read-only accounts too.
+- **Icons and menus**: the menu, the phone's tab bar and page titles share one set of icons. Search results and drop-down menus are solid; in the dark theme the page showed through them.
+
 ## 1.3.0 (2026-12-20)
 
 Scheduled firewall rules, pausing a device's internet and taking a line down by hand; device usage and line quality history; DHCP relay and options; tagged lines of every kind and an IPTV port; a refined interface.

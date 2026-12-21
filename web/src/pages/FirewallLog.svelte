@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { labels } from '../lib/labels'
   import { get, post } from '../lib/api'
   import { clock } from '../lib/format'
@@ -175,7 +176,7 @@
 
 <div class="page">
   <div class="page-head">
-    <div><h1>Firewall Log</h1><p>Real-time matches from built-in blocks and logged rules, newest first.</p></div>
+    <div><h1><PageMark />Firewall Log</h1><p>Real-time matches from built-in blocks and logged rules, newest first.</p></div>
     <div class="actions">
       <button type="button" class="btn" class:live-on={live} onclick={() => (live = !live)}>
         <span class="dot" class:green={live}></span>{live ? 'Live' : 'Paused'}

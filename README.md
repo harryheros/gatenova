@@ -2,7 +2,7 @@
 
 > A modern firewall and network operating system for x86 machines and virtual machines, managed from the browser.
 
-[![Version](https://img.shields.io/badge/version-v1.3.0-blue.svg)](https://github.com/harryheros/gatenova/releases)
+[![Version](https://img.shields.io/badge/version-v1.3.1-blue.svg)](https://github.com/harryheros/gatenova/releases)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](#license)
 [![Platform](https://img.shields.io/badge/platform-x86--64%20UEFI-lightgrey.svg)](#install)
 [![CI](https://github.com/harryheros/gatenova/actions/workflows/ci.yml/badge.svg)](https://github.com/harryheros/gatenova/actions/workflows/ci.yml)
@@ -46,7 +46,7 @@ On first boot GateNova creates its settings partition from the free disk space, 
 | Routing | Policy routes (WAN/VPN, kill switch), static routes, DDNS |
 | High Availability | Active/Standby VRRP virtual IPs, hand-over, config sync |
 | QoS | CAKE traffic shaping for upload and download |
-| Monitoring | Command Center, Security Posture, health, usage, metrics |
+| Monitoring | Command Center, protection settings, health, usage, metrics |
 | Alerts | Email and webhooks for outages and sign-ins; remote syslog |
 | Diagnostics | Ping, traceroute, `.pcap` capture, kill states, neighbors |
 | Administration | Accounts, 2FA, SSH, custom/ACME TLS certs, API tokens |
@@ -90,8 +90,8 @@ make dev              # dry-run agent and UI at http://127.0.0.1:8080
 make demo             # static UI with simulated data (web/dist-demo)
 sudo test/netns-e2e.sh build/novad
 sudo test/networkd-check.sh build/novad
-sudo make image iso VERSION=1.3.0
-make vm-images release-assets VERSION=1.3.0
+sudo make image iso VERSION=1.3.1
+make vm-images release-assets VERSION=1.3.1
 ```
 
 `make image` points updates at this repository's latest release; set `GN_UPDATE_URL` to use another server. [test/qemu/run.py](test/qemu/run.py) explains how to run the QEMU test.

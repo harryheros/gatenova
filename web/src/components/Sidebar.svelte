@@ -1,8 +1,9 @@
 <script lang="ts">
+  import SectionIcon from './SectionIcon.svelte'
   import { app, logout, go } from '../lib/store.svelte'
   import Icon from './Icon.svelte'
   import Logo from './Logo.svelte'
-  import { theme, setTheme, type ThemePref } from '../lib/theme.svelte'
+  import { theme, setTheme, setGlass, type ThemePref } from '../lib/theme.svelte'
   import { nav, type Group } from '../lib/nav'
   import { headline } from '../lib/health'
 
@@ -11,7 +12,7 @@
   let open = $state<Record<string, boolean>>({})
   const activeGroup = $derived(nav.find(g => g.path === app.route || g.items?.some(i => i.path === app.route))?.label)
   const isOpen = (g: Group) => open[g.label] ?? g.label === activeGroup
-  const health = $derived(headline(app.status?.health))
+  const health = $derived(app.statusFailed ? { level: 'warning', title: 'Status unavailable', sub: 'Retrying…', page: '/' } : headline(app.status?.health))
 </script>
 
 <svelte:window onkeydown={(e) => { if (e.key === 'Escape' && app.navOpen) app.navOpen = false }} />
@@ -20,7 +21,7 @@
     <Logo size={32} />
     <span class="btxt">
       <b>GateNova</b>
-      <small>Firewall OS v{app.rs?.version ?? app.status?.system.version ?? '1.3.0'}</small>
+      <small>Firewall OS v{app.rs?.version ?? app.status?.system.version ?? '1.3.1'}</small>
     </span>
   </a>
 
@@ -28,12 +29,12 @@
     {#each nav as g}
       {#if g.path}
         <a class="item top" class:active={app.route === g.path} href={'#' + g.path} onclick={() => (app.navOpen = false)}>
-          <span class="nic"><Icon name={g.icon} size={17} stroke={1.85} /></span>
+          <span class="nic"><SectionIcon name={g.icon} size={20} /></span>
           <span class="nlbl">{g.label}</span>
         </a>
       {:else}
         <button class="item top" class:hasactive={activeGroup === g.label} aria-expanded={isOpen(g)} onclick={() => (open[g.label] = !isOpen(g))}>
-          <span class="nic"><Icon name={g.icon} size={17} stroke={1.85} /></span>
+          <span class="nic"><SectionIcon name={g.icon} size={20} /></span>
           <span class="nlbl">{g.label}</span>
           <span class="chev" class:rot={isOpen(g)}><Icon name="chevron" size={14} /></span>
         </button>
@@ -51,6 +52,11 @@
   <div class="appear" role="radiogroup" aria-label="Appearance">
     {#each modes as [m, ic, label]}
       <button role="radio" aria-checked={theme.pref === m} class:on={theme.pref === m} title={label} onclick={() => setTheme(m)}><Icon name={ic} size={15} /><span>{label}</span></button>
+    {/each}
+  </div>
+  <div class="appear" role="radiogroup" aria-label="Surface">
+    {#each [true, false] as glass}
+      <button role="radio" aria-checked={theme.glass === glass} class:on={theme.glass === glass} onclick={() => setGlass(glass)}>{glass ? 'Glass' : 'Classic'}</button>
     {/each}
   </div>
   <button class="signout" onclick={logout}><Icon name="logout" size={18} />Sign out</button>
@@ -80,15 +86,19 @@
     background: radial-gradient(ellipse at 35% 92%, rgba(34, 211, 238, 0.20) 0%, rgba(14, 165, 233, 0.12) 42%, transparent 72%);
     pointer-events: none; z-index: 0;
   }
+  :global(:root[data-theme='dark']) aside::before {
+    content:''; position:absolute; inset:0 0 auto; height:204px; pointer-events:none;
+    background:var(--dither,none) 0 0 / var(--grain-step,auto),radial-gradient(ellipse 94% 52% at 15% 45%, #00cfff20, transparent 97%);
+  }
   aside > * { position: relative; z-index: 1; }
-  .brand { display: flex; align-items: center; gap: 11px; padding: 20px 20px 18px; color: var(--text); }
+  .brand { display: flex; align-items: center; gap: 11px; padding: 20px 20px 6px; color: var(--text); }
   .brand:hover { color: var(--text); }
   .brand :global(.logo) { filter: var(--logo-glow); }
   .btxt { display: flex; flex-direction: column; line-height: 1.15; }
   .btxt b { font-size: 19px; font-weight: 700; letter-spacing: -0.02em; }
   .btxt small { font-size: 11px; color: var(--dim); font-weight: 500; margin-top: 2px; letter-spacing: 0.01em; }
 
-  nav { flex: 1; overflow-y: auto; padding: 4px 12px 12px; display: flex; flex-direction: column; gap: 3px; }
+  nav { flex: 1; overflow-y: auto; padding: 16px 12px 14px; display: flex; flex-direction: column; gap: 3px; }
   .item {
     display: flex; align-items: center; gap: 11px; padding: 8px 12px; border-radius: 11px;
     color: var(--muted); font-weight: 500; font-size: 13.5px;
@@ -99,10 +109,10 @@
   .item.top { color: var(--muted); }
   .item.top.hasactive { color: var(--text); }
   .item.top.active {
-    background: linear-gradient(90deg, rgba(34, 211, 238, 0.26) 0%, rgba(139, 92, 246, 0.18) 100%);
+    background: var(--dither,none) 0 0 / var(--grain-step,auto), linear-gradient(90deg, rgba(34, 211, 238, 0.26) 0%, rgba(139, 92, 246, 0.18) 100%);
     border-color: rgba(103, 232, 249, 0.42);
     color: #ffffff; font-weight: 600;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 30px -10px rgba(34, 211, 238, 0.85);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 3px 13px -5px rgba(34, 211, 238, 0.36);
   }
   :global(:root[data-theme='light']) .item.top.active {
     background: linear-gradient(90deg, rgba(2, 132, 199, 0.14) 0%, rgba(14, 165, 233, 0.06) 100%);
@@ -113,6 +123,9 @@
   .item:hover .nic, .item.hasactive .nic { color: var(--accent-text); }
   .item.top.active .nic { color: var(--cyan-text); }
   :global(:root[data-theme='light']) .item.top.active .nic { color: var(--accent-text); }
+  .nic {--icon-detail:var(--accent-text); color:var(--muted)}
+  :global(:root[data-theme='dark']) .nic {color:#b5caed; --icon-detail:#77d9f9}
+  :global(:root[data-theme='dark']) .item:is(.active,.hasactive,:hover) .nic {color:white;--icon-detail:#64f2ff}
   .nlbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chev { margin-left: auto; display: inline-flex; transition: transform .15s; color: var(--dim); }
   .chev.rot { transform: rotate(90deg); }

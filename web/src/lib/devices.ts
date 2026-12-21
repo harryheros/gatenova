@@ -22,6 +22,9 @@ export function deviceName(d: Device): string {
   return d.hostname || (d.vendor && d.vendor !== 'Private MAC' ? d.vendor : '') || 'Unknown device'
 }
 
+/** "Active", "Idle" or "Offline". */
+export const stateName = (d: Device) => d.state[0].toUpperCase() + d.state.slice(1)
+
 /** Icon name for a device, guessed from its hostname, else its hardware vendor. */
 export function kind(d: Device): string {
   const h = (d.hostname || '').toLowerCase()

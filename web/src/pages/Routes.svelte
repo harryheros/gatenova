@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { labels } from '../lib/labels'
   import { app, saveCandidate, clone, fieldErr, uid, ask, readOnly } from '../lib/store.svelte'
   import type { FieldError, StaticRoute } from '../lib/types'
@@ -34,7 +35,7 @@
 
 <div class="page">
   <div class="page-head">
-    <div><h1>Static Routes</h1><p>Route specific subnets through another gateway on your network.</p></div>
+    <div><h1><PageMark />Static Routes</h1><p>Route specific subnets through another gateway on your network.</p></div>
     {#if !readOnly()}<div class="actions"><button class="btn primary" onclick={() => open(null, -1)}><Icon name="plus" size={16} />Add route</button></div>{/if}
   </div>
   <div class="card table-wrap">

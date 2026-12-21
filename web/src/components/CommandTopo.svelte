@@ -130,7 +130,7 @@
     {#if wgEnabled}
       <a class="node side vpn" href="#/vpn/wireguard" style={at(85, Y.core, 26)}>
         <span class="ic"><Icon name="key" size={15} /></span>
-        <span class="txt"><b>WireGuard</b><span class="sub">{wgPeers} {wgPeers === 1 ? 'peer' : 'peers'} ready</span></span>
+        <span class="txt"><b>WireGuard</b><span class="sub">{wgPeers} {wgPeers === 1 ? 'peer' : 'peers'} enabled</span></span>
       </a>
     {/if}
     {#if haCfg?.enabled}
@@ -270,7 +270,8 @@
     box-shadow: 0 0 26px -10px rgba(167, 139, 250, 0.8);
   }
   :global(:root[data-theme='dark']) .core {
-    background: radial-gradient(120% 90% at 50% 0%, rgba(34, 211, 238, 0.26), rgba(9, 24, 50, 0.97) 72%);
+    /* Solid behind the glow: the links and the horizon end at its edge, not under its name. */
+    background: radial-gradient(120% 90% at 50% 0%, rgba(34, 211, 238, 0.26), rgba(9, 24, 50, 0.97) 72%), #091832;
     border-color: rgba(125, 238, 252, 0.85);
     box-shadow: 0 0 0 5px rgba(34, 211, 238, 0.08), 0 0 44px -6px rgba(34, 211, 238, 0.7);
   }

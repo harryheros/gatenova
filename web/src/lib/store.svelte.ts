@@ -1,4 +1,4 @@
-import { api, get, post, put, ApiError } from './api'
+import { api, get, poll, post, put, ApiError } from './api'
 import type { Config, RouterState, Status, ApplyResult, FieldError, Me } from './types'
 
 export const app = $state({
@@ -6,6 +6,7 @@ export const app = $state({
   me: null as Me | null,
   rs: null as RouterState | null,
   status: null as Status | null,
+  statusFailed: false,
   route: location.hash.slice(1) || '/',
   toast: null as { kind: 'ok' | 'err' | 'info'; text: string; id: number } | null,
   applying: false,
@@ -66,7 +67,10 @@ export async function refreshState() {
 }
 
 export async function refreshStatus() {
-  try { app.status = await get<Status>('/v1/status') } catch { /* keep last */ }
+  try {
+    app.status = await poll<Status>('/v1/status')
+    app.statusFailed = false
+  } catch { app.statusFailed = app.auth.authenticated } // signed out is no outage
 }
 
 export const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v))
@@ -169,6 +173,7 @@ export function clearSession() {
   app.me = null
   app.rs = null
   app.status = null
+  app.statusFailed = false
   app.wizard = false
   app.navOpen = false
   app.deviceQuery = ''

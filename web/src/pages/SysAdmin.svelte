@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { untrack } from 'svelte'
   import { app, saveCandidate, clone, fieldErr, toast, logout, ask, readOnly } from '../lib/store.svelte'
   import { get, post, put, api } from '../lib/api'
@@ -163,7 +164,7 @@
 </script>
 
 <div class="page">
-  <div class="page-head"><div><h1>Administration</h1><p>Accounts, sign-in security, and admin access.</p></div></div>
+  <div class="page-head"><div><h1><PageMark />Administration</h1><p>Accounts, sign-in security, and admin access.</p></div></div>
   <div class="cols">
     <div class="lcol">
     <div class="card card-pad stack">
@@ -264,7 +265,7 @@
             {#each users as u}
               <tr>
                 <td data-label="Name"><b>{u.name}</b>{#if u.name === me?.name}<span class="muted">&nbsp;(you)</span>{/if}</td>
-                <td data-label="Role"><select class="input role" value={u.role} disabled={u.name === me?.name} onchange={(e) => setRole(u, (e.currentTarget as HTMLSelectElement).value)}><option value="admin">Administrator</option><option value="viewer">Read-only</option></select></td>
+                <td data-label="Role"><select class="input role" aria-label={`Role of ${u.name}`} value={u.role} disabled={u.name === me?.name} onchange={(e) => setRole(u, (e.currentTarget as HTMLSelectElement).value)}><option value="admin">Administrator</option><option value="viewer">Read-only</option></select></td>
                 <td data-label="Two-step verification">{#if u.totp}<span class="badge green">On</span>{:else}<span class="badge">Off</span>{/if}</td>
                 <td data-label="Last sign-in" class="muted">{u.last_login ? clock(u.last_login) : 'Never'}</td>
                 <td class="actions">

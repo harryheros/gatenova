@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { untrack } from 'svelte'
   import { app, saveCandidate, clone, fieldErr, readOnly } from '../lib/store.svelte'
   import { get } from '../lib/api'
@@ -48,7 +49,7 @@
 
 <div class="page">
   <div class="page-head">
-    <div><h1>IPTV</h1><p>Your provider's TV service on a port of its own, for the set-top box.</p></div>
+    <div><h1><PageMark />IPTV</h1><p>Your provider's TV service on a port of its own, for the set-top box.</p></div>
   </div>
 {#if nicsFailed}<div class="callout warn"><Icon name="alert" /><div>GateNova's network ports could not be read. Reload the page to try again.</div></div>{/if}
   <section class="card card-pad stack">

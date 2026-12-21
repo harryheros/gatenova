@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { labels } from '../lib/labels'
   import { untrack } from 'svelte'
   import { app, ask, readOnly, saveCandidate, clone, fieldErr } from '../lib/store.svelte'
@@ -132,7 +133,7 @@
 </script>
 
 <div class="page">
-  <div class="page-head"><div><h1>DHCP Server</h1><p>Assigns IP addresses and DNS settings to devices on each LAN.</p></div></div>
+  <div class="page-head"><div><h1><PageMark />DHCP Server</h1><p>Assigns IP addresses and DNS settings to devices on each LAN.</p></div></div>
   {#if c.lans.length > 1}<Tabs tabs={c.lans.map(l => ({ id: l.id, label: l.name }))} bind:active={tab} />{/if}
   {#if lan}
     <div class="card card-pad stack">

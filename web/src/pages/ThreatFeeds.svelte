@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { onMount, untrack } from 'svelte'
   import { api, ApiError } from '../lib/api'
   import { clock } from '../lib/format'
@@ -67,7 +68,7 @@
 
 <div class="page">
   <div class="page-head">
-    <div><h1>Threat Feeds</h1><p>Blocks traffic to and from addresses on public threat lists, before your rules.</p></div>
+    <div><h1><PageMark />Threat Feeds</h1><p>Blocks traffic to and from addresses on public threat lists, before your rules.</p></div>
     {#if !readOnly() && app.rs?.running.firewall.threat_feeds?.enabled}
       <div class="actions">
         <button class="btn" onclick={refreshFeeds} disabled={refreshing}><Icon name="refresh" size={15} />{refreshing ? 'Updating…' : 'Update now'}</button>
@@ -110,7 +111,7 @@
             <b>Malware and botnets</b>
             <input type="checkbox" bind:checked={feeds.malware} disabled={readOnly() || !feeds.enabled} />
           </div>
-          <span class="muted small">Spamhaus DROP: hijacked netblocks and botnet control servers. Few false positives.</span>
+          <span class="muted small">Spamhaus DROP: hijacked netblocks and botnet control servers.</span>
         </label>
         <label class="feed-card" class:disabled={!feeds.enabled}>
           <div class="row-between">

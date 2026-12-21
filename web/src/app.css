@@ -67,6 +67,8 @@
   --bg-glow: radial-gradient(960px 360px at 55% -12%, rgba(56, 189, 248, 0.12), transparent 65%);
   --bg-pattern: none;
   --card-fill: linear-gradient(#ffffff, #ffffff);
+  /* Menus and search results lie over the page: nothing shows through. */
+  --float-fill: linear-gradient(#ffffff, #ffffff);
   /* Light cards: an edge that darkens toward the bottom and a highlight
      along the top, the same light-from-above as the dark theme's glass
      edge, so a white card stands off the pale page. No blur, no see-through. */
@@ -140,6 +142,7 @@
   --bg-glow: radial-gradient(1200px 640px at 55% -12%, rgba(56, 189, 248, 0.30), transparent 65%), radial-gradient(900px 580px at 106% -6%, rgba(139, 92, 246, 0.28), transparent 62%), radial-gradient(800px 620px at -10% 106%, rgba(34, 211, 238, 0.15), transparent 60%);
   --bg-pattern: linear-gradient(180deg, #0b1f45 0%, #071736 52%, #05112b 100%);
   --card-fill: linear-gradient(180deg, rgba(32, 62, 116, 0.84) 0%, rgba(15, 34, 70, 0.88) 100%);
+  --float-fill: linear-gradient(180deg, #203e74 0%, #102348 100%);
   --card-edge: linear-gradient(180deg, rgba(150, 215, 255, 0.50) 0%, rgba(125, 180, 255, 0.20) 45%, rgba(125, 180, 255, 0.10) 100%);
   --card-shadow: var(--shadow);
   --card-edge-hover: linear-gradient(180deg, rgba(150, 236, 252, 0.62) 0%, rgba(125, 200, 255, 0.30) 45%, rgba(125, 188, 255, 0.18) 100%);
@@ -211,6 +214,7 @@
     --bg-glow: radial-gradient(1200px 640px at 55% -12%, rgba(56, 189, 248, 0.30), transparent 65%), radial-gradient(900px 580px at 106% -6%, rgba(139, 92, 246, 0.28), transparent 62%), radial-gradient(800px 620px at -10% 106%, rgba(34, 211, 238, 0.15), transparent 60%);
     --bg-pattern: linear-gradient(180deg, #0b1f45 0%, #071736 52%, #05112b 100%);
     --card-fill: linear-gradient(180deg, rgba(32, 62, 116, 0.84) 0%, rgba(15, 34, 70, 0.88) 100%);
+    --float-fill: linear-gradient(180deg, #203e74 0%, #102348 100%);
     --card-edge: linear-gradient(180deg, rgba(150, 215, 255, 0.50) 0%, rgba(125, 180, 255, 0.20) 45%, rgba(125, 180, 255, 0.10) 100%);
     --card-shadow: var(--shadow);
     --card-edge-hover: linear-gradient(180deg, rgba(150, 236, 252, 0.62) 0%, rgba(125, 200, 255, 0.30) 45%, rgba(125, 188, 255, 0.18) 100%);
@@ -225,11 +229,16 @@
 }
 
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; }
+html, body { margin: 0; min-height: 100%; }
 html { background-color: var(--bg); }
-body {
+/* Anchor every light layer to the viewport, including on mobile Safari.
+   Never stop painting where the document crosses its first screen. */
+body::before {
+  content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
   background: var(--bg-glow), var(--bg-pattern), var(--bg);
-  background-attachment: fixed;
+}
+body {
+  min-height: 100vh;
   color: var(--text);
   font: 14px/1.5 var(--font);
   -webkit-font-smoothing: antialiased;
@@ -268,6 +277,7 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
   border-radius: var(--radius);
   box-shadow: var(--card-shadow, var(--shadow));
 }
+.menu.card, .hits.card, .drop.card { --card-fill: var(--float-fill); }
 .card-pad { padding: 20px 22px; }
 .card-head { display: flex; align-items: center; gap: 12px; padding: 18px 22px 0; }
 .card-head h3 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: 0.01em; }

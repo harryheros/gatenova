@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { app, readOnly, toast } from '../lib/store.svelte'
   import { post, ApiError } from '../lib/api'
   import type { RouterState, BackupPreview } from '../lib/types'
@@ -96,7 +97,7 @@
 </script>
 
 <div class="page">
-  <div class="page-head"><div><h1>Backup &amp; Restore</h1><p>Export the configuration (plain or encrypted) and preview changes before restoring.</p></div></div>
+  <div class="page-head"><div><h1><PageMark />Backup &amp; Restore</h1><p>Export the configuration (plain or encrypted) and preview changes before restoring.</p></div></div>
   {#if readOnly()}
     <div class="callout"><Icon name="info" /><div>Administrator access is required to download full backups (which include credentials and keys) or restore configurations.</div></div>
   {:else}

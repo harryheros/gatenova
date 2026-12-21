@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { untrack } from 'svelte'
   import { app, saveCandidate, clone, fieldErr, readOnly } from '../lib/store.svelte'
   import type { FieldError } from '../lib/types'
@@ -15,7 +16,7 @@
 </script>
 
 <div class="page">
-  <div class="page-head"><div><h1>Traffic Shaper</h1><p>Reduces latency under heavy load using CAKE traffic shaping.</p></div></div>
+  <div class="page-head"><div><h1><PageMark />Traffic Shaper</h1><p>Reduces latency under heavy load using CAKE traffic shaping.</p></div></div>
   <div class="callout"><Icon name="info" /><div>Run a speed test with QoS disabled, then enter about <b>90%</b> of the measured speeds. GateNova uses CAKE to share bandwidth fairly across devices without manual rules.</div></div>
   <div class="cards">
     {#each wans as w, i}

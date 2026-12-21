@@ -33,6 +33,12 @@ export function duration(sec: number): string {
   return `${sec}s`
 }
 
+/** The two largest units of a duration, for a small tile: "2d 14h", "14h 22m"; days alone from 100 on. */
+export function durationShort(sec: number): string {
+  const parts = duration(sec).split(' ')
+  return parts.slice(0, sec >= 100 * 86400 ? 1 : 2).join(' ')
+}
+
 /** Milliseconds: one decimal below 10 ms, whole numbers above. */
 export function ms(v: number): string {
   return (v < 10 ? v.toFixed(1) : Math.round(v).toString()) + ' ms'

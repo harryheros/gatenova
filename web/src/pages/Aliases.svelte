@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { labels } from '../lib/labels'
   import { app, saveCandidate, clone, fieldErr, ask, toast, readOnly } from '../lib/store.svelte'
   import type { Alias, FieldError } from '../lib/types'
@@ -51,7 +52,7 @@
 
 <div class="page">
   <div class="page-head">
-    <div><h1>Aliases</h1><p>Named groups of addresses or ports to use in rules, port forwards, and policy routes.</p></div>
+    <div><h1><PageMark />Aliases</h1><p>Named groups of addresses or ports to use in rules, port forwards, and policy routes.</p></div>
     {#if !readOnly()}
       <div class="actions"><button class="btn primary" onclick={() => open(null, -1)}><Icon name="plus" size={16} />Add alias</button></div>
     {/if}

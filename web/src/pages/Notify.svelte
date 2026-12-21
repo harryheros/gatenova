@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { untrack } from 'svelte'
   import { app, saveCandidate, clone, fieldErr, uid, readOnly, toast } from '../lib/store.svelte'
   import { post } from '../lib/api'
@@ -51,7 +52,7 @@
 
 <div class="page">
   <div class="page-head">
-    <div><h1>Notifications</h1><p>Alert delivery and remote syslog forwarding.</p></div>
+    <div><h1><PageMark />Notifications</h1><p>Alert delivery and remote syslog forwarding.</p></div>
   </div>
   <div class="stack">
     {#if !anyChannel}<div class="callout"><Icon name="info" /><div>No alerts are sent until you enable email or add a webhook below.</div></div>{/if}

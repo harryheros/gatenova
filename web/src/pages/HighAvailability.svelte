@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { onMount, untrack } from 'svelte'
   import { api, ApiError } from '../lib/api'
   import { clock } from '../lib/format'
@@ -138,7 +139,7 @@
 <div class="page">
   <div class="page-head">
     <div>
-      <h1>High Availability</h1>
+      <h1><PageMark />High Availability</h1>
       <p>Two nodes share virtual IPs. When the MASTER fails, the other node takes them over.</p>
     </div>
     {#if !readOnly() && runningHA?.enabled}

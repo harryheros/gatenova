@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { labels } from '../lib/labels'
   import { app, saveCandidate, clone, fieldErr, uid, ask, readOnly, toast } from '../lib/store.svelte'
   import { get, post } from '../lib/api'
@@ -65,7 +66,7 @@
 
 <div class="page">
   <div class="page-head">
-    <div><h1>Dynamic DNS</h1><p>Keep a hostname pointed at your WAN IPv4 address when your ISP changes it.</p></div>
+    <div><h1><PageMark />Dynamic DNS</h1><p>Keep a hostname pointed at your WAN IPv4 address when your ISP changes it.</p></div>
     {#if !readOnly()}<div class="actions"><button class="btn primary" onclick={() => open(null, -1)}><Icon name="plus" size={16} />Add hostname</button></div>{/if}
   </div>
   <div class="card table-wrap">

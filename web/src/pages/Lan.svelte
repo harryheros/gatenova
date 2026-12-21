@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { app, readOnly, saveCandidate, clone, fieldErr, ask } from '../lib/store.svelte'
   import { get } from '../lib/api'
   import type { LAN, NIC, FieldError, Device, Role } from '../lib/types'
@@ -93,7 +94,7 @@
 
 <div class="page">
   <div class="page-head">
-    <div><h1>LAN</h1><p>Local networks, bridged switch ports, and VLANs.</p></div>
+    <div><h1><PageMark />LAN</h1><p>Local networks, bridged switch ports, and VLANs.</p></div>
     {#if !readOnly()}<div class="actions"><button class="btn primary" onclick={() => (picking = true)}><Icon name="plus" size={16} />Add network</button></div>{/if}
   </div>
   {#if nicsFailed}<div class="callout warn"><Icon name="alert" /><div>GateNova's network ports could not be read. Reload the page to try again.</div></div>{/if}

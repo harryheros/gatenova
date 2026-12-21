@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { labels } from '../lib/labels'
   import { app, saveCandidate, clone, fieldErr, uid, ask, readOnly } from '../lib/store.svelte'
   import type { FieldError, PolicyRoute } from '../lib/types'
@@ -81,7 +82,7 @@
 
 <div class="page">
   <div class="page-head">
-    <div><h1>Policy Routes</h1><p>Steer outbound IPv4 traffic from specific networks, hosts, or ports through a chosen WAN or WireGuard tunnel. Rules are checked top to bottom; first match wins.</p></div>
+    <div><h1><PageMark />Policy Routes</h1><p>Steer outbound IPv4 traffic from specific networks, hosts, or ports through a chosen WAN or WireGuard tunnel. Rules are checked top to bottom; first match wins.</p></div>
     {#if !readOnly()}
       <div class="actions"><button class="btn primary" disabled={!gateways.length} onclick={() => open(null, -1)}><Icon name="plus" size={16} />Add policy</button></div>
     {/if}

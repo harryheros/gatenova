@@ -1,0 +1,25 @@
+/* The two layers lib/optical.ts draws for the dark glass theme, and what steps
+   aside while they show. data-smooth: the theme is on; data-labgl: the page's
+   background is drawn; data-sidepaint: with the side menu's part of it;
+   data-heropaint: the healthy banner is drawn. Where one is missing, the
+   gradients in refinement.css show. */
+#lightcanvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; display: none; }
+html[data-labgl] #lightcanvas { display: block; }
+html[data-labgl] body::before { display: none; }
+
+/* Nothing but a smooth gradient lies behind these: blurring it costs and shows nothing. */
+html[data-smooth][data-glass="on"] main :is(.hero-banner, .cmd-card, .traffic) { backdrop-filter: none; }
+
+html[data-sidepaint][data-labgl][data-theme="dark"] aside { background: transparent; backdrop-filter: none; }
+html[data-sidepaint][data-labgl][data-theme="dark"] aside::before,
+html[data-sidepaint][data-labgl][data-theme="dark"] aside::after { display: none; }
+
+.gn-glowpaint { position: absolute; left: -1px; top: -1px; width: calc(100% + 2px); height: calc(100% + 2px); border-radius: inherit; z-index: -1; pointer-events: none; }
+html:not([data-heropaint]) .gn-glowpaint { visibility: hidden; }
+html:root[data-heropaint][data-smooth][data-glass="on"][data-theme="dark"] main .hero-banner:not(.warn):not(.bad) {
+  background: none; border-color: transparent;
+  box-shadow: 0 36px 70px -36px #000410f2, 0 4px 12px #0006145c, 0 0 44px -22px #34d399d9;
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .gn-glowpaint, #lightcanvas { display: none !important; }
+}

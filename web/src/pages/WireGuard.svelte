@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { untrack } from 'svelte'
   import { labels } from '../lib/labels'
   import { app, saveCandidate, clone, fieldErr, uid, ask, toast, readOnly } from '../lib/store.svelte'
@@ -131,7 +132,7 @@
 
 <div class="page">
   <div class="page-head">
-    <div><h1>WireGuard VPN</h1><p>Reach your network from anywhere, or link another office's network to this one.</p></div>
+    <div><h1><PageMark />WireGuard VPN</h1><p>Reach your network from anywhere, or link another office's network to this one.</p></div>
     {#if wg.enabled}
       <div class="actions">
         <button class="btn" disabled={readOnly()} onclick={addSite}><Icon name="routing" size={16} />Add site</button>
@@ -188,7 +189,7 @@
           {#each wg.peers as p, i}
             {@const st = stateOf(p)}
             <tr class:off={!p.enabled}>
-              <td><Toggle checked={p.enabled} disabled={readOnly()} onchange={(v) => toggle(i, v)} /></td>
+              <td><Toggle checked={p.enabled} ariaLabel={`Enable ${p.name}`} disabled={readOnly()} onchange={(v) => toggle(i, v)} /></td>
               <td><b>{p.name}</b> <span class="badge">{p.kind === 'site' ? 'Site' : 'Device'}</span></td>
               <td class="mono">{[p.address, ...p.networks].filter(Boolean).join(', ')}</td>
               <td><span class="badge {st.cls}">{st.text}</span></td>

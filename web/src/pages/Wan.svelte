@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { app, saveCandidate, clone, fieldErr, ask, refreshStatus, readOnly } from '../lib/store.svelte'
   import { get } from '../lib/api'
   import { typeLabel, since, bps } from '../lib/format'
@@ -80,7 +81,7 @@
 
 <div class="page">
   <div class="page-head">
-    <div><h1>WAN</h1><p>Internet connections. Configure failover and load balancing under <a href="#/routing/gateways">Routing › Gateways</a>.</p></div>
+    <div><h1><PageMark />WAN</h1><p>Internet connections. Configure failover and load balancing under <a href="#/routing/gateways">Routing › Gateways</a>.</p></div>
     <div class="actions"><button class="btn primary" disabled={readOnly()} onclick={() => open(null, -1)}><Icon name="plus" size={16} />Add WAN</button></div>
   </div>
 

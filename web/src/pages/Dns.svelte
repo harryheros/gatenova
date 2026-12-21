@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { untrack } from 'svelte'
   import { labels } from '../lib/labels'
   import { app, readOnly, saveCandidate, clone, fieldErr, toast, refreshStatus } from '../lib/store.svelte'
@@ -82,7 +83,7 @@
 </script>
 
 <div class="page">
-  <div class="page-head"><div><h1>DNS</h1><p>Local hostnames, DNS filtering, DNSSEC validation, and encrypted upstream DNS.</p></div></div>
+  <div class="page-head"><div><h1><PageMark />DNS</h1><p>Local hostnames, DNS filtering, DNSSEC validation, and encrypted upstream DNS.</p></div></div>
 
   <section class="card card-pad stack">
     <div class="field"><span class="label">Upstream DNS</span>
@@ -120,7 +121,7 @@
   <section class="card card-pad stack">
     <div class="fb">
       <Toggle bind:checked={dns.filter.enabled} disabled={readOnly()} label="Block malicious domains, trackers, and ads" />
-      <span class="hint">Filters DNS queries locally with zero-latency NXDOMAIN responses. Works with both plain and encrypted upstream DNS.</span>
+      <span class="hint">GateNova answers blocked names itself, with NXDOMAIN. Works with plain and encrypted upstream DNS.</span>
     </div>
     {#if dns.filter.enabled}
       <div class="presets">

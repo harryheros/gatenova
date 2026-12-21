@@ -1,4 +1,5 @@
 import type { FieldError } from './types'
+import { patient } from './retry'
 
 export const DEMO = import.meta.env.VITE_DEMO === '1'
 
@@ -39,6 +40,8 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
 }
 
 export const get = <T>(p: string) => api<T>('GET', p)
+/** For values a page keeps refreshing: one lost request is no outage. */
+export const poll = <T>(p: string) => patient(() => get<T>(p))
 export const post = <T>(p: string, b?: unknown) => api<T>('POST', p, b ?? {})
 export const put = <T>(p: string, b: unknown) => api<T>('PUT', p, b)
 

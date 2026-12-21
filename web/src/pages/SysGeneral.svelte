@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { untrack } from 'svelte'
   import { app, saveCandidate, clone, fieldErr, readOnly } from '../lib/store.svelte'
   import { encryptedLabel } from '../lib/dns'
@@ -39,7 +40,7 @@
 </script>
 
 <div class="page">
-  <div class="page-head"><div><h1>General</h1><p>Hostname, time zone, upstream DNS, and performance.</p></div></div>
+  <div class="page-head"><div><h1><PageMark />General</h1><p>Hostname, time zone, upstream DNS, and performance.</p></div></div>
   <div class="card card-pad stack">
     <div class="grid3">
       <div class="field"><label for="h">Hostname</label><input id="h" class="input" bind:value={s.hostname} disabled={readOnly()} class:invalid={fieldErr(errs, 'system.hostname')} /><span class="err">{fieldErr(errs, 'system.hostname')}</span></div>

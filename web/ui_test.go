@@ -519,3 +519,212 @@ func TestBackdropFilterInEveryBrowser(t *testing.T) {
 		}
 	}
 }
+
+// The page background's drawn layer has the side menu's glow in it, so it is
+// drawn again when the menu comes and goes: signing in left the menu without
+// it until the window was resized, and signing out left its strip across the
+// sign-in page. The banner is not repainted at every step of a resize.
+func TestDrawnLightFollowsThePage(t *testing.T) {
+	o := readSrc(t, "src/lib/optical.ts")
+	if !strings.Contains(o, "if (document.querySelector('aside') !== drawnMenu) schedule()") {
+		t.Error("the background is not drawn again when the side menu comes or goes")
+	}
+	if !strings.Contains(o, "settle = window.setTimeout(paintBanner, painted ? 140 : 0)") {
+		t.Error("the banner is repainted while its size is still changing")
+	}
+	if !strings.Contains(readSrc(t, "src/main.ts"), "initOptical()") {
+		t.Error("the drawn light is never started")
+	}
+}
+
+// The painted banner covers every pixel and keeps the words on it readable:
+// 4.5:1 for the page's text colour where they start.
+func TestBannerPaint(t *testing.T) {
+	got := node(t, `
+		import { readFileSync } from 'node:fs'
+		import { registerHooks } from 'node:module'
+		registerHooks({ resolve: (s, c, next) => next(s === './noise' ? './noise.ts' : s, c) })
+		globalThis.document = { documentElement: {}, createElement: () => ({}) }
+		globalThis.matchMedia = () => ({})
+		const { bannerPixels } = await import('./src/lib/optical.ts')
+		const lum = ([r, g, b]) => [r, g, b].map(v => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((a, v, i) => a + v * [.2126, .7152, .0722][i], 0)
+		const w = 1128, h = 94, px = bannerPixels(w, h, w, h, 16), at = (x, y) => px.subarray((x + y * w) * 4, (x + y * w) * 4 + 4)
+		const page = [4, 97, 128] // the brightest spot of the background
+		let worst = 99
+		for (let y = 50; y < 74; y++) for (let x = 88; x < 200; x++) {
+			const [r, g, b, a] = at(x, y), k = a / 255
+			worst = Math.min(worst, (lum([241, 246, 255]) + .05) / (lum([r, g, b].map((v, i) => v * k + page[i] * (1 - k))) + .05))
+		}
+		console.log(px.length === w * h * 4, at(w >> 1, h >> 1)[3] > 150, worst >= 4.5 ? 'readable' : worst.toFixed(2))`)
+	if got != "true true readable" {
+		t.Error(got)
+	}
+}
+
+// Menus and search results lie over the page and must hide it: as glass
+// cards they let the dashboard's text show through their own.
+func TestFloatingMenusAreSolid(t *testing.T) {
+	app := readSrc(t, "src/app.css")
+	if !strings.Contains(app, ".menu.card, .hits.card, .drop.card { --card-fill: var(--float-fill); }") {
+		t.Error("menus and search results do not use the solid fill")
+	}
+	fills := regexp.MustCompile(`--float-fill: ([^;]+);`).FindAllStringSubmatch(app, -1)
+	if len(fills) != 3 {
+		t.Errorf("%d solid fills, want one for the light theme and two for the dark (chosen, and by system)", len(fills))
+	}
+	for _, f := range fills {
+		if strings.Contains(f[1], "rgba") || strings.Contains(f[1], "transparent") {
+			t.Errorf("the solid fill %s lets the page through", f[1])
+		}
+	}
+	for _, m := range regexp.MustCompile(`main \.card:not\(([^)]*)\)`).FindAllStringSubmatch(readSrc(t, "src/glass.css"), -1) {
+		if strings.Contains(m[1], ".menu") && !(strings.Contains(m[1], ".hits") && strings.Contains(m[1], ".drop")) {
+			t.Errorf("glass.css turns search results or drop-down menus into glass: :not(%s)", m[1])
+		}
+	}
+}
+
+// A rule in the shared stylesheets for a dark background must outrank the
+// component's own ":root[data-theme='dark'] .x.svelte-hash"; written as
+// html[...][...] .x it lost without a word and never applied.
+func TestDarkGlowsOutrankTheComponents(t *testing.T) {
+	css := readSrc(t, "src/refinement.css")
+	for _, sel := range []string{"aside::before", "aside::after", ".cmd-topo", ".cmd-card", ".wrap::before", "main .hero-banner:not(.warn):not(.bad)"} {
+		if !strings.Contains(css, `html:root[data-smooth][data-glass="on"][data-theme="dark"] `+sel+"{") {
+			t.Errorf("refinement.css: the rule for %s is outranked by the component's own", sel)
+		}
+	}
+	// "not (a feature the browser does not know)" is false: Safari and
+	// Firefox would drop the block.
+	for _, f := range []string{"src/app.css", "src/glass.css", "src/refinement.css", "src/optical.css"} {
+		if regexp.MustCompile(`@media[^{]*not \(prefers-reduced-transparency`).MatchString(readSrc(t, f)) {
+			t.Errorf("%s: a rule under \"not (prefers-reduced-transparency)\" is lost where the feature is unknown", f)
+		}
+	}
+}
+
+// One lost request is asked again before a page says that something is
+// unavailable; an answer, an error included, is final. Signing out is no
+// outage either.
+func TestOneLostRequestIsNoOutage(t *testing.T) {
+	got := node(t, `
+		const { patient } = await import('./src/lib/retry.ts')
+		const run = async (...answers) => {
+			let n = 0
+			const ask = async () => { const a = answers[n++]; if (typeof a === 'number') throw Object.assign(new Error('x'), { status: a }); return a }
+			const r = await patient(ask, 1).catch(e => 'failed ' + e.status)
+			return r + ' after ' + n
+		}
+		console.log([await run('ok'), await run(0, 'ok'), await run(0, 0, 'ok'), await run(500, 'ok'), await run(401, 'ok')].join(', '))`)
+	if got != "ok after 1, ok after 2, failed 0 after 2, failed 500 after 1, failed 401 after 1" {
+		t.Error(got)
+	}
+	store := readSrc(t, "src/lib/store.svelte.ts")
+	if !strings.Contains(store, "await poll<Status>('/v1/status')") || !strings.Contains(store, "app.statusFailed = app.auth.authenticated") {
+		t.Error("the status poll reports an outage after one lost request, or after signing out")
+	}
+}
+
+// While the status cannot be read, no card shows the last rates as current,
+// and the map keeps the last known devices rather than counting none.
+func TestDashboardWithoutStatus(t *testing.T) {
+	d := readSrc(t, "src/pages/Dashboard.svelte")
+	if strings.Contains(d, "devicesFailed ? [] : devices") {
+		t.Error("the map shows 0 devices when the device list cannot be read")
+	}
+	card := d[strings.Index(d, `<section class="card traffic"`):]
+	card = card[:strings.Index(card, "</section>")]
+	for _, m := range regexp.MustCompile(`\{(?:bps|splitRate)\(now\.[rt]x\)`).FindAllString(card, -1) {
+		t.Errorf("the traffic card shows %s} while the status is unavailable", m)
+	}
+}
+
+// Glass or Classic can be chosen on a phone too, where the drawer stands in
+// for the account menu.
+func TestSurfaceChoiceOnPhones(t *testing.T) {
+	for _, f := range []string{"src/components/Sidebar.svelte", "src/components/Topbar.svelte"} {
+		if s := readSrc(t, f); !strings.Contains(s, `aria-label="Surface"`) || !strings.Contains(s, "setGlass(glass)") {
+			t.Errorf("%s lacks the choice between Glass and Classic", f)
+		}
+	}
+}
+
+// A phone held upright shows the same five states in the banner as one held
+// sideways, small enough for one row, and the map's card has its icon like
+// every card below it.
+func TestPhoneBannerAndMapHeader(t *testing.T) {
+	d := readSrc(t, "src/pages/Dashboard.svelte")
+	if strings.Contains(d, ".hb-chips {display:none}") {
+		t.Error("the banner hides its states on an upright phone")
+	}
+	narrow := d[strings.Index(d, "  @media (max-width: 640px) {\n    .hero-banner"):]
+	narrow = narrow[:strings.Index(narrow, "\n  }\n")]
+	if !strings.Contains(narrow, ".hb-chips { width: 100%; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));") {
+		t.Error("the five states do not share one row on an upright phone")
+	}
+	chips := d[strings.Index(d, `<div class="hb-chips">`):]
+	chips = chips[:strings.Index(chips, "</section>")]
+	if n, icons := strings.Count(chips, `class="chip`), strings.Count(chips, "<Icon "); n != 5 || icons != n {
+		t.Errorf("%d states with %d icons, want 5 with one each", n, icons)
+	}
+	head := d[strings.Index(d, `<section class="card phone-map">`):]
+	head = head[:strings.Index(head, "</div>")]
+	if !strings.Contains(head, `<span class="hic"><SectionIcon name="lan" /></span>`) {
+		t.Error("the map's card has no icon on a phone")
+	}
+	// Dark wells would cut holes in the banner's light: they are for a wide one.
+	if !strings.Contains(d, "@media (min-width: 641px) { :global(:root[data-theme='dark']) .chip { background: rgba(12, 30, 64") {
+		t.Error("the states are dark wells on an upright phone")
+	}
+	// The banner is lifted over what follows; its shadow must not fall on it.
+	if !strings.Contains(readSrc(t, "src/glass.css"), "main .hero-banner:not(.warn,.bad) ~ * {position:relative}") {
+		t.Error("the banner's shadow dims the heading of the card below it")
+	}
+	if !strings.Contains(d, ".phone-map + .cmd-card {margin-bottom:12px}") {
+		t.Error("the opened map touches the card below it")
+	}
+	got := node(t, `
+		const { durationShort } = await import('./src/lib/format.ts')
+		console.log([42, 90, 3661, 51720, 225120, 9 * 86400, 400 * 86400].map(durationShort).join(', '))`)
+	if got != "42s, 1m, 1h 1m, 14h 22m, 2d 14h, 9d 0h, 400d" {
+		t.Error(got)
+	}
+}
+
+// The number of firewall rules is said in the banner and in Core Services;
+// the figures under the map count what is opened to the internet instead.
+func TestMapFiguresDoNotRepeatTheBanner(t *testing.T) {
+	d := readSrc(t, "src/pages/Dashboard.svelte")
+	rail := d[strings.Index(d, `<div class="kpi-rail">`):]
+	rail = rail[:strings.Index(rail, "</section>")]
+	if strings.Contains(rail, "s.firewall.rules") {
+		t.Error("the figures under the map repeat the banner's rule count")
+	}
+	if !strings.Contains(rail, `href="#/firewall/forward"`) || !strings.Contains(rail, "{s.firewall.port_forwards}") {
+		t.Error("the figures under the map lack the port forwards")
+	}
+}
+
+// The interface says what can be checked, once, and in one set of words: no
+// speed it cannot measure, no praise for a list, on and off for what is on
+// and off.
+func TestPlainWording(t *testing.T) {
+	files, _ := filepath.Glob("src/*/*.svelte")
+	boast := regexp.MustCompile(`(?i)zero-latency|few false positives|blazing|seamless|effortless|ultra-fast|world-class`)
+	for _, f := range files {
+		if m := boast.FindString(readSrc(t, f)); m != "" {
+			t.Errorf("%s says %q, which nothing on the page can show", f, m)
+		}
+	}
+	d := readSrc(t, "src/pages/Dashboard.svelte")
+	for _, state := range []string{"DNSSEC", "Threat feeds", "DNS filtering"} {
+		if !strings.Contains(d, "'"+state+" on' : '"+state+" off'") {
+			t.Errorf("Protection Settings does not say %s on or off", state)
+		}
+	}
+	metrics := d[strings.Index(d, `<div class="net-metrics">`):]
+	metrics = metrics[:strings.Index(metrics, "{/if}")]
+	if strings.Contains(metrics, "WAN links up") {
+		t.Error("the line's quality repeats the number of WAN links")
+	}
+}

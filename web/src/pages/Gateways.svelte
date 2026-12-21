@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { labels } from '../lib/labels'
   import { untrack } from 'svelte'
   import { app, saveCandidate, clone, fieldErr, refreshStatus, readOnly, ask, toast } from '../lib/store.svelte'
@@ -81,7 +82,7 @@
 </script>
 
 <div class="page">
-  <div class="page-head"><div><h1>Gateways</h1><p>Configure multi-WAN failover, load balancing, and link health monitoring.</p></div></div>
+  <div class="page-head"><div><h1><PageMark />Gateways</h1><p>Configure multi-WAN failover, load balancing, and link health monitoring.</p></div></div>
 
   <div class="card card-pad stack">
     <div class="modes" role="radiogroup" aria-label="Multi-WAN mode">
@@ -107,7 +108,7 @@
             <td><b>{w.name}</b><div class="muted sm">{typeLabel[w.type]} · {s?.ifname ?? w.device}</div></td>
             <td>{#if !w.enabled}<span class="badge">Disabled</span>{:else if s?.disconnected}<span class="badge">Disconnected</span>{:else if s?.state === 'up'}<span class="badge green">{s.active ? 'In use' : 'Backup'}</span><div class="muted sm">up {since(s.since)}</div>{:else if s?.state === 'down'}<span class="badge red">Down</span><div class="muted sm">{since(s.since)}</div>{:else if s?.state === 'connecting'}<span class="badge amber">Connecting</span>{:else}<span class="badge amber">{s?.state ?? 'Not applied'}</span>{/if}</td>
             <td class="mono">{s?.state === 'up' ? s.latency_ms.toFixed(1) + ' ms' : '—'}</td>
-            <td class="mono">{s && !s.disconnected ? s.loss_pct.toFixed(0) + '%' : '—'}</td>
+            <td class="mono">{s && !s.disconnected ? lossPct(s.loss_pct) : '—'}</td>
             <td class="sm">{#if s}↓ {bps(s.rx_bps)}<br />↑ {bps(s.tx_bps)}{/if}</td>
             <td>{#if mw.mode === 'failover'}<input class="input narrow" type="number" min="1" aria-label={`${w.name} priority`} bind:value={w.priority} disabled={readOnly()} class:invalid={fieldErr(errs, `wans[${i}].priority`)} /><span class="err">{fieldErr(errs, `wans[${i}].priority`)}</span>
               {:else}<input class="input narrow" type="number" min="1" max="100" aria-label={`${w.name} weight`} bind:value={w.weight} disabled={readOnly()} class:invalid={fieldErr(errs, `wans[${i}].weight`)} /><div class="muted sm">{w.enabled && total ? Math.round((Number(w.weight) / total) * 100) : 0}%</div><span class="err">{fieldErr(errs, `wans[${i}].weight`)}</span>{/if}</td>

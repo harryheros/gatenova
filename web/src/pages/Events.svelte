@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { labels } from '../lib/labels'
   import { get, post } from '../lib/api'
   import { app, refreshStatus, readOnly, toast, ask } from '../lib/store.svelte'
@@ -88,7 +89,7 @@
 
 <div class="page">
   <div class="page-head">
-    <div><h1>Events &amp; Audit Log</h1><p>{tab === 'events' ? 'Events since the last restart.' : 'Persistent record of sign-ins, account changes, and configuration actions.'}</p></div>
+    <div><h1><PageMark />Events &amp; Audit Log</h1><p>{tab === 'events' ? 'Events since the last restart.' : 'Persistent record of sign-ins, account changes, and configuration actions.'}</p></div>
     <div class="actions">
       {#if tab === 'events'}
         <div class="seg" role="group" aria-label="Filter events"><button type="button" class:on={level === 'all'} onclick={() => (level = 'all')}>All</button><button type="button" class:on={level === 'warn'} onclick={() => (level = 'warn')}>Warnings &amp; errors</button></div>

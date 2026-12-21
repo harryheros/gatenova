@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app, applyChanges, discardChanges, reapplySettings, logout, go, ask, toast } from '../lib/store.svelte'
   import { post } from '../lib/api'
-  import { duration, bps } from '../lib/format'
+  import { duration, bps, lossPct } from '../lib/format'
   import Icon from './Icon.svelte'
   import Modal from './Modal.svelte'
   import Logo from './Logo.svelte'
@@ -9,7 +9,7 @@
   import TopMenu from './TopMenu.svelte'
   import { chipsThatFit } from '../lib/chart'
   import { tick } from 'svelte'
-  import { theme, setTheme, setLayout, type ThemePref, type LayoutPref } from '../lib/theme.svelte'
+  import { theme, setTheme, setGlass, setLayout, type ThemePref, type LayoutPref } from '../lib/theme.svelte'
 
   let showChanges = $state(false)
   let menu = $state(false)
@@ -73,7 +73,7 @@
     <div class="wans wide" class:fill={!top} bind:this={box} bind:clientWidth={boxW}>
       {#if !top}<div class="measure" aria-hidden="true">{#each allWans as w}<span class="wan">{@render chip(w)}</span>{/each}</div>{/if}
       {#each wans as w}
-        <a class="wan" href="#/routing/gateways" title="{w.name}: {w.state}{w.ipv4 ? ' · ' + w.ipv4 : ''} · down {bps(w.rx_bps)}, up {bps(w.tx_bps)}{w.state === 'up' ? ` · ${w.latency_ms.toFixed(1)} ms, jitter ${w.jitter_ms.toFixed(1)} ms, loss ${w.loss_pct.toFixed(0)}%` : ''}">
+        <a class="wan" href="#/routing/gateways" title="{w.name}: {w.state}{w.ipv4 ? ' · ' + w.ipv4 : ''} · down {bps(w.rx_bps)}, up {bps(w.tx_bps)}{w.state === 'up' ? ` · ${w.latency_ms.toFixed(1)} ms, jitter ${w.jitter_ms.toFixed(1)} ms, loss ${lossPct(w.loss_pct)}` : ''}">
           {@render chip(w)}
         </a>
       {/each}
@@ -100,6 +100,11 @@
         <div class="appear" role="radiogroup" aria-label="Appearance">
           {#each modes as [m, ic, label]}
             <button role="radio" aria-checked={theme.pref === m} class:on={theme.pref === m} onclick={() => setTheme(m)}><Icon name={ic} size={15} /><span>{label}</span></button>
+          {/each}
+        </div>
+        <div class="appear" role="radiogroup" aria-label="Surface">
+          {#each [true, false] as glass}
+            <button role="radio" aria-checked={theme.glass === glass} class:on={theme.glass === glass} onclick={() => setGlass(glass)}>{glass ? 'Glass' : 'Classic'}</button>
           {/each}
         </div>
         <div class="appear lay" role="radiogroup" aria-label="Menu">
@@ -201,7 +206,7 @@
   .user:hover { background: var(--card-2); }
   .avatar { width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--border-2); display: grid; place-items: center; color: var(--muted); }
   .menu-wrap { position: relative; }
-  .menu { position: absolute; right: 0; top: calc(100% + 8px); width: 264px; padding: 6px; z-index: 40; box-shadow: var(--shadow-lg); animation: drop .12s ease-out; }
+  .menu { position: absolute; right: 0; top: calc(100% + 8px); width: min(264px, 90vw); max-height: calc(100dvh - 90px); overflow-y: auto; padding: 6px; z-index: 40; box-shadow: var(--shadow-lg); animation: drop .12s ease-out; }
   @keyframes drop { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
   @media (prefers-reduced-motion: reduce) { .menu { animation: none; } }
   .mlabel { padding: 6px 10px 6px; font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--dim); }

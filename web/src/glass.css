@@ -1,0 +1,165 @@
+/* Load after app.css. Opt in with data-glass="on" on <html>. */
+@supports (background: color-mix(in srgb, white 50%, transparent)) {
+@media screen and (forced-colors: none) {
+html[data-glass="on"] {
+  --wash: radial-gradient(ellipse at 14% 27%,#b4e6fb,transparent 50%),
+          radial-gradient(ellipse at 92% 32%,#cad4ff,transparent 53%),
+          radial-gradient(ellipse at 54% 95%,#b3e9f2,transparent 52%),#edf4ff;
+  --pane: linear-gradient(126deg,#ffffffde,#ffffff99 54%,#ffffffcc);
+  --rim: #ffffffdb;
+  --gleam: #fff;
+  --veil: #f6fbffbd;
+  --depth: #1f54821c;
+  /* Text on tinted glass: a step darker here, a step lighter in the dark. */
+  --accent-text: #025c8e;
+  --frost: blur(16px) saturate(125%);
+}
+html[data-glass="on"][data-theme="dark"] {
+  --wash: radial-gradient(ellipse at 9% 20%,#046180,transparent 47%),
+          radial-gradient(ellipse at 90% 38%,#3c4084,transparent 47%),
+          radial-gradient(ellipse at 50% 110%,#105992,transparent 54%),#061632;
+  --pane: linear-gradient(125deg,#5494c934,#071d40ad 54%,#101c3fa8);
+  --veil: #061936cc;
+  --rim: #bbdeff42;
+  --gleam: #e5f9ff38;
+  --depth: #000b2459;
+  --muted: #cfdaef;
+  --dim: #c1cee6;
+}
+html[data-glass="on"] body::before {background:var(--wash)}
+html[data-glass="on"] :is(header.top,aside) {
+  background:var(--veil);
+  backdrop-filter:blur(24px) saturate(140%);
+}
+html[data-glass="on"] main .card:not(.warn,.bad,.issues,.modal,.menu,.hits,.drop,.backdrop *) {
+  --card-fill: var(--pane);
+  --card-edge: linear-gradient(transparent,transparent);
+  border:1px solid var(--rim);
+  box-shadow: inset 0 1px 0 var(--gleam), inset 1px 0 0 var(--rim), 0 12px 32px -9px var(--depth);
+}
+html[data-glass="on"] main :is(.hero-banner,.cmd-card,.traffic):not(.warn,.bad) {
+  backdrop-filter:var(--frost);
+}
+html[data-glass="on"] main .card:not(.modal):has(table) {--card-fill:linear-gradient(color-mix(in srgb,var(--card) 88%,transparent),color-mix(in srgb,var(--card) 88%,transparent));}
+@media(max-width:760px) {
+  html[data-glass="on"] {--frost:none}
+}
+}
+}
+@media (prefers-reduced-transparency:reduce), (prefers-contrast:more) {
+  html[data-glass="on"] { --frost:none }
+  html[data-glass="on"] body::before {background:var(--bg)}
+  html[data-glass="on"] :is(header.top,aside,main .card:not(.warn,.bad,.issues,.modal,.menu,.hits,.drop,.backdrop *)) {
+    background:var(--card);backdrop-filter:none;box-shadow:none;border-color:var(--border)
+  }
+}
+
+/* Keep navigation independent of the changing backdrop. */
+@media screen and (forced-colors:none) {
+  html[data-glass="on"][data-theme="dark"] aside {
+    background:linear-gradient(175deg,#081c3df5,#061632f5);
+    border-right-color:#8dbaff25;
+  }
+  html[data-glass="on"][data-theme="dark"] aside::after {opacity:.42}
+  html[data-glass="on"][data-theme="light"] aside {background:#f4f8fffa}
+  html[data-glass="on"] :is(.hb-chips a.chip,.svc,.rail-item,.mnav a,.seg button,.appear button,.drow) {
+    transition:transform .28s cubic-bezier(.22,1.35,.4,1),background-color .2s,box-shadow .25s;
+  }
+  html[data-glass="on"] :is(.seg,.appear) button.on {
+    box-shadow:inset 0 1px 0 #ffffff50,0 2px 8px #03152e1c;
+  }
+  @media(prefers-reduced-motion:no-preference) {
+    html[data-glass="on"] :is(.hb-chips a.chip,.svc,.rail-item,.mnav a,.seg button,.appear button,.drow):active {
+      transform:scale(.969); transition-duration:.095s;
+    }
+    html[data-glass="on"] :is(.hb-chips a.chip,.svc,.rail-item,.drow):active {
+      background-image:radial-gradient(100px at var(--gx,50%) var(--gy,50%),var(--glow-touch),transparent);
+    }
+    @media(hover:hover) and (pointer:fine) {
+      html[data-glass="on"] :is(.hb-chips a.chip,.svc,.rail-item,.drow):hover {
+        background-image:radial-gradient(130px at var(--gx,50%) var(--gy,50%),var(--glow-touch),transparent);
+        box-shadow:inset 0 1px 0 var(--gleam),0 5px 15px -6px var(--depth);
+      }
+    }
+  }
+}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more) {
+  html[data-glass="on"][data-theme] aside {background:var(--card)}
+}
+@media (prefers-reduced-motion:reduce) {
+  html[data-glass="on"] :is(.hb-chips a.chip,.svc,.rail-item,.mnav a,.seg button,.appear button,.drow,.btn) {
+    transition:none; transform:none;
+  }
+}
+
+/* Keep menu selection backgrounds intact under the moving highlight. */
+@media screen and (forced-colors:none) and (prefers-reduced-motion:no-preference) {
+  html[data-glass="on"] {
+    & .page-head { animation: pulse-enter .19s ease-out }
+    & :is(.menu.card,.hits.card,.drop.card,aside .sub) { animation:pulse-enter .15s ease-out }
+    & .modal.card { animation-duration:.19s; animation-timing-function:cubic-bezier(.2,.8,.25,1) }
+    & .tabs button {border-radius:10px 10px 0 0;transition:color .15s,background-color .15s}
+    & .tabs button.on {background-color:color-mix(in srgb,var(--accent) 10%,transparent)}
+    & .tg .track {box-shadow:inset 0 1px 3px #00122633}
+    & .tg .knob {transition:transform .24s cubic-bezier(.2,1.35,.4,1),width .14s}
+    & .tg:not(.disabled):active .knob {width:20px}
+    & .tg:not(.disabled):active input:checked + .track .knob {transform:translateX(12px)}
+    & :is(.tabs button,aside .item,.tmenu .tm,.tmenu .drop a,.hits button,.appear button,header.top .wan,header.top .user) {
+      position:relative;
+      &::before {
+        content:"";pointer-events:none;position:absolute;inset:0;border-radius:inherit;
+        background:radial-gradient(105px at var(--gx,50%) var(--gy,50%),var(--glow-touch),transparent);
+        opacity:0;transition:opacity .18s;
+      }
+      @media (hover:hover) and (pointer:fine) {
+        &:hover::before {opacity:.72}
+      }
+      &:active::before {opacity:1}
+    }
+  }
+}
+@keyframes pulse-enter {
+  from {opacity:0;translate:0 4px}
+}
+@media(prefers-reduced-motion:reduce) {
+  html[data-glass="on"] :is(.tg .track,.tg .knob) {transition:none}
+}
+
+/* Keep one row lit. Paint below labels and track only along the row. */
+@media screen and (forced-colors:none) and (prefers-reduced-motion:no-preference) {
+  html[data-glass="on"][data-theme] aside nav .item {
+    isolation:isolate;
+    transition:color .14s,border-color .14s,box-shadow .14s;
+  }
+  html[data-glass="on"][data-theme] aside nav .item::before {
+    z-index:-1;
+    background:radial-gradient(105px at var(--gx,50%) 50%,var(--glow-touch),transparent);
+    transition:none;
+  }
+  @media (hover:hover) and (pointer:fine) {
+    html[data-glass="on"][data-theme] aside nav .item:hover::before {
+      opacity:.42;
+      transition:opacity .09s ease-out;
+    }
+  }
+}
+
+/* A fixed high-frequency tile breaks up band edges without animating noise.
+   Leave type, graphs, active controls and the mobile pulse untouched. */
+@media screen and (forced-colors:none) and (prefers-contrast:no-preference) {
+  html[data-glass="on"][data-theme="dark"] {
+    --dither: url('./dither.png');
+    --grain-step:128px;
+  }
+  @media(min-resolution:1.5dppx) {
+    html[data-glass="on"][data-theme="dark"] {--grain-step:64px}
+  }
+  @media(min-resolution:2.5dppx) {
+    html[data-glass="on"][data-theme="dark"] {--grain-step:42.6667px}
+  }
+  /* The painted fill (optical.css) lies behind the banner's own content. */
+  html[data-glass="on"][data-theme="dark"] main .hero-banner:not(.warn,.bad) {isolation:isolate;position:relative}
+  /* That lifts it over the cards that follow, and its shadow would dim their
+     headings: they are lifted too, and come later. */
+  html[data-glass="on"][data-theme="dark"] main .hero-banner:not(.warn,.bad) ~ * {position:relative}
+}

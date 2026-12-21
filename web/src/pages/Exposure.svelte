@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { labels } from '../lib/labels'
   import { get } from '../lib/api'
   import { protoLabel } from '../lib/format'
@@ -21,7 +22,7 @@
 
 <div class="page">
   <div class="page-head">
-    <div><h1>Internet Exposure</h1><p>Live audit of every port, rule, and service reachable from the internet.</p></div>
+    <div><h1><PageMark />Internet Exposure</h1><p>Live audit of every port, rule, and service reachable from the internet.</p></div>
     <div class="actions"><button type="button" class="btn" disabled={loading} onclick={load}><Icon name="refresh" size={15} />Re-scan</button></div>
   </div>
   {#if loading}

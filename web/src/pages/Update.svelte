@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { untrack } from 'svelte'
   import { app, toast, ask, saveCandidate, readOnly, fieldErr, refreshStatus } from '../lib/store.svelte'
   import { get, post, api, upload } from '../lib/api'
@@ -97,7 +98,7 @@
 </script>
 
 <div class="page">
-  <div class="page-head"><div><h1>Update &amp; Power</h1><p>Updates are written to a second system slot. If a new version fails to start, the previous one starts instead.</p></div></div>
+  <div class="page-head"><div><h1><PageMark />Update &amp; Power</h1><p>Updates are written to a second system slot. If a new version fails to start, the previous one starts instead.</p></div></div>
   <div class="cols">
     <div class="stack main">
       <div class="card card-pad stack">

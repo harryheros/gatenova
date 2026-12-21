@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageMark from '../components/PageMark.svelte'
   import { labels } from '../lib/labels'
   import { get, post } from '../lib/api'
   import { app, readOnly, saveCandidate, clone, fieldErr, uid, ask, toast } from '../lib/store.svelte'
@@ -181,7 +182,7 @@
 
 <div class="page">
   <div class="page-head">
-    <div><h1>Firewall Rules</h1><p>Rules apply to traffic entering an interface, top to bottom. The first match wins.</p></div>
+    <div><h1><PageMark />Firewall Rules</h1><p>Rules apply to traffic entering an interface, top to bottom. The first match wins.</p></div>
     <div class="actions">
       <button class="btn" onclick={openTest}><Icon name="search" size={15} />Test match</button>
       {#if !readOnly()}
