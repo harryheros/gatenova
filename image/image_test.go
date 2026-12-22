@@ -248,3 +248,30 @@ func TestBootStatusAndISOInstallerEntries(t *testing.T) {
 		t.Error("iso/mkiso.sh still uses legacy RNBOOT volume label")
 	}
 }
+
+// The release is built only from tested code, with tools that cannot change
+// under it: every action is pinned to a commit, mkosi to a commit, and the
+// release runs the whole of CI (unit, kernel and network-namespace tests)
+// before it builds.
+func TestReleaseIsPinnedAndTested(t *testing.T) {
+	pinned := regexp.MustCompile(`^\s*(?:-\s+)?uses:\s+[\w.-]+/[\w.-]+@[0-9a-f]{40}\s+# v\d`)
+	for _, f := range []string{"../.github/workflows/ci.yml", "../.github/workflows/release.yml"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, l := range strings.Split(string(b), "\n") {
+			if strings.Contains(l, "uses:") && !strings.Contains(l, "uses: ./") && !pinned.MatchString(l) {
+				t.Errorf("%s:%d: not pinned to a commit: %s", f, i+1, strings.TrimSpace(l))
+			}
+			if strings.Contains(l, "github.com/systemd/mkosi@") && !regexp.MustCompile(`mkosi@[0-9a-f]{40}`).MatchString(l) {
+				t.Errorf("%s:%d: mkosi not pinned to a commit", f, i+1)
+			}
+		}
+	}
+	ci, _ := os.ReadFile("../.github/workflows/ci.yml")
+	rel, _ := os.ReadFile("../.github/workflows/release.yml")
+	if !strings.Contains(string(ci), "workflow_call:") || !strings.Contains(string(rel), "uses: ./.github/workflows/ci.yml") || !strings.Contains(string(rel), "needs: ci") {
+		t.Error("the release does not wait for CI")
+	}
+}

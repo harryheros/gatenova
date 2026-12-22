@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Status, Device, Config, WANStatus } from '../lib/types'
   import { bps } from '../lib/format'
+  import { roleOf } from '../lib/net'
   import SectionIcon from './SectionIcon.svelte'
   import Logo from './Logo.svelte'
 
@@ -43,7 +44,7 @@
     const cfgLan = config?.lans.find(c => c.id === l.id)
     const count = devices.filter(d => d.online && d.lan === l.id).length
     const role = cfgLan?.role ?? 'trusted'
-    const icon = role === 'guest' ? 'globe' : role === 'iot' ? 'system' : 'lan'
+    const icon = roleOf(role).icon
     const roleLabel = role === 'guest' ? 'Guest' : role === 'iot' ? 'IoT' : role === 'custom' ? 'Custom' : 'Trusted'
     return { ...l, role, roleLabel, count, icon }
   }))
@@ -143,7 +144,7 @@
     <div class="group lans">
       {#each lanList as l, i}
         <a class="node lan" href="#/status/devices" style={at(lx[i], Y.lan, lanW)}>
-          <span class="ic"><SectionIcon name={l.icon} size={l.icon === 'globe' ? 19 : 17} /></span>
+          <span class="ic"><SectionIcon name={l.icon} size={17} /></span>
           <span class="txt">
             <span class="hd"><b>{l.name}</b><span class="tag role">{l.roleLabel}</span></span>
             <span class="sub">{l.count} {l.count === 1 ? 'device' : 'devices'} · <span class="mono">{l.address}</span></span>

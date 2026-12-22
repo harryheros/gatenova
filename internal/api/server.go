@@ -350,6 +350,8 @@ func (s *Server) Handler() http.Handler {
 				s.recordAudit(r, acct, "firewall_counters_reset", result, "")
 			case origPath == "/v1/firewall/feeds/refresh":
 				s.recordAudit(r, acct, "threat_feeds_refresh", result, "")
+			case origPath == "/v1/firewall/countries/refresh":
+				s.recordAudit(r, acct, "country_lists_refresh", result, "")
 			case origPath == "/v1/system/reset-failed":
 				s.recordAudit(r, acct, "service_reset", result, "")
 			case origPath == "/v1/system/reboot":
@@ -544,11 +546,28 @@ func redactResponse(res *http.Response) error {
 }
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(v); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
-		return false
+	return decodeN(w, r, v, 4096)
+}
+
+// decodeN reads exactly one JSON value of at most limit bytes. Unknown
+// fields are allowed: pages send back read-only fields they were given
+// (has_token), and a page from before an update may still be open.
+func decodeN(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	err := dec.Decode(v)
+	if err == nil && dec.Decode(&struct{}{}) != io.EOF {
+		err = errors.New("more than one JSON value")
 	}
-	return true
+	var tooBig *http.MaxBytesError
+	switch {
+	case err == nil:
+		return true
+	case errors.As(err, &tooBig):
+		writeJSON(w, 413, map[string]string{"error": "Request too large."})
+	default:
+		writeJSON(w, 400, map[string]string{"error": "bad request"})
+	}
+	return false
 }
 
 func needHeader(w http.ResponseWriter, r *http.Request) bool {
@@ -822,8 +841,7 @@ func (s *Server) handleTLSSet(w http.ResponseWriter, r *http.Request) {
 		Cert string `json:"cert"`
 		Key  string `json:"key"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 2*maxPEMSize+4096)).Decode(&body); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "Invalid certificate upload payload."})
+	if !decodeN(w, r, &body, 2*maxPEMSize+4096) {
 		return
 	}
 	info, err := s.certs.install([]byte(body.Cert), []byte(body.Key))
@@ -881,7 +899,12 @@ func (s *Server) handleACMERenew(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	writeJSON(w, 200, s.audit.list(limit, r.URL.Query().Get("q")))
+	list := s.audit.list(limit, r.URL.Query().Get("q"))
+	if r.URL.Query().Get("meta") == "1" { // the web interface; tokens get the bare list
+		writeJSON(w, 200, map[string]any{"entries": list, "unsaved": s.audit.unsaved()})
+		return
+	}
+	writeJSON(w, 200, list)
 }
 
 func (s *Server) handleTokens(w http.ResponseWriter, r *http.Request) {

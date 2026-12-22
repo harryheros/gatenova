@@ -330,7 +330,7 @@ func logActionForRule(rule string, byID map[string]string) string {
 		return act
 	}
 	switch rule {
-	case "default-drop", "wan-spoofed", "wan-reserved", "wan-ip-options", "wan-private", "guest-isolated", "mgmt-blocked", "quarantined", "threat-feed":
+	case "default-drop", "wan-spoofed", "wan-reserved", "wan-ip-options", "wan-private", "guest-isolated", "mgmt-blocked", "quarantined", "threat-feed", "country":
 		return "block"
 	}
 	return ""

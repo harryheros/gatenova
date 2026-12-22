@@ -365,6 +365,13 @@ func (a *Agent) Handler() http.Handler {
 		info, err := a.RefreshThreatFeeds()
 		respond(w, err, info)
 	})
+	m.HandleFunc("GET /v1/firewall/countries", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, a.CountryStatus())
+	})
+	m.HandleFunc("POST /v1/firewall/countries/refresh", func(w http.ResponseWriter, r *http.Request) {
+		info, err := a.RefreshCountries()
+		respond(w, err, info)
+	})
 	m.HandleFunc("POST /v1/dns/filter/refresh", func(w http.ResponseWriter, r *http.Request) {
 		info, err := a.RefreshBlocklists()
 		respond(w, err, info)
@@ -613,7 +620,8 @@ type LANStatus struct {
 type FirewallInfo struct {
 	Rules        int    `json:"rules"`
 	PortForwards int    `json:"port_forwards"`
-	Blocked      uint64 `json:"blocked"`
+	Blocked      uint64 `json:"blocked"`       // since the rules were last loaded
+	BlockedToday uint64 `json:"blocked_today"` // since local midnight
 	Offload      bool   `json:"offload"`
 }
 
@@ -684,6 +692,10 @@ func (a *Agent) Status() Status {
 		}
 	}
 	st.Firewall = FirewallInfo{Rules: enabledRules, PortForwards: enabledPF, Blocked: a.stats.Blocked(a.sys), Offload: cfg.System.FlowOffload}
+	st.Firewall.BlockedToday = a.usage.BlockedToday()
+	if a.sys.DryRun() { // no usage loop runs
+		st.Firewall.BlockedToday = st.Firewall.Blocked * 3
+	}
 	st.QoS.Lines = []string{}
 	for _, w := range cfg.EnabledWANs() {
 		if w.QoS.Enabled {

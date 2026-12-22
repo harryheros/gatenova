@@ -3,6 +3,7 @@ package api
 import (
 	"bufio"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,9 @@ import (
 	"time"
 )
 
+// maxAuditEntries is how many entries are kept on disk and listed; older
+// ones make way for new ones. Every entry also goes to the journal, so
+// remote syslog keeps a copy of all of them off the box.
 const maxAuditEntries = 2000
 
 // AuditEntry is one persistent administrative or authentication record.
@@ -28,6 +32,7 @@ type auditLog struct {
 	path    string
 	mu      sync.Mutex
 	entries []AuditEntry
+	failed  error // the last write to disk, until one works again
 }
 
 func newAuditLog(dir string) *auditLog {
@@ -68,34 +73,46 @@ func (al *auditLog) record(e AuditEntry) {
 	if e.Via == "" {
 		e.Via = "web"
 	}
+	slog.Info("audit", "user", e.User, "role", e.Role, "ip", e.IP, "via", e.Via, "action", e.Action, "outcome", e.Outcome, "detail", e.Detail)
 	al.mu.Lock()
 	defer al.mu.Unlock()
 	al.entries = append(al.entries, e)
-	if len(al.entries) > maxAuditEntries {
-		al.entries = al.entries[len(al.entries)-maxAuditEntries:]
-		al.rewriteLocked()
-		return
-	}
 	if al.path == "" {
 		return
 	}
-	_ = os.MkdirAll(filepath.Dir(al.path), 0o700)
+	var err error
+	if len(al.entries) > maxAuditEntries {
+		al.entries = al.entries[len(al.entries)-maxAuditEntries:]
+		err = al.rewriteLocked()
+	} else {
+		err = al.appendLocked(e)
+	}
+	if err != nil {
+		slog.Error("audit log not saved", "err", err)
+	}
+	al.failed = err
+}
+
+func (al *auditLog) appendLocked(e AuditEntry) error {
+	if err := os.MkdirAll(filepath.Dir(al.path), 0o700); err != nil {
+		return err
+	}
 	b, err := json.Marshal(e)
 	if err != nil {
-		return
+		return err
 	}
 	f, err := os.OpenFile(al.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
-		return
+		return err
 	}
-	_, _ = f.Write(append(b, '\n'))
-	_ = f.Close()
+	if _, err := f.Write(append(b, '\n')); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }
 
-func (al *auditLog) rewriteLocked() {
-	if al.path == "" {
-		return
-	}
+func (al *auditLog) rewriteLocked() error {
 	var buf strings.Builder
 	for _, e := range al.entries {
 		if b, err := json.Marshal(e); err == nil {
@@ -103,7 +120,17 @@ func (al *auditLog) rewriteLocked() {
 			buf.WriteByte('\n')
 		}
 	}
-	_ = writeFileSync(al.path, []byte(buf.String()), 0o600)
+	return writeFileSync(al.path, []byte(buf.String()), 0o600)
+}
+
+// unsaved says why the last entry could not be written to disk, or "".
+func (al *auditLog) unsaved() string {
+	al.mu.Lock()
+	defer al.mu.Unlock()
+	if al.failed == nil {
+		return ""
+	}
+	return al.failed.Error()
 }
 
 // list returns entries newest first, optionally filtered by substring query.

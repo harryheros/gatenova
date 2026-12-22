@@ -5,9 +5,10 @@
   import { get, post } from '../lib/api'
   import type { Device, FieldError, UsageHistory } from '../lib/types'
   import Icon from '../components/Icon.svelte'
+  import SectionIcon from '../components/SectionIcon.svelte'
   import Modal from '../components/Modal.svelte'
   import UsageBars from '../components/UsageBars.svelte'
-  import { kind, ipNum, deviceName, stateName } from '../lib/devices'
+  import { kind, byAddress, deviceName, stateName } from '../lib/devices'
 
   import DeviceSnapshot from '../components/DeviceSnapshot.svelte'
   let selected = $state<Device | null>(null)
@@ -40,12 +41,11 @@
   const manyLANs = $derived(app.rs!.candidate.lans.length > 1)
   const lanName = (id: string) => app.rs!.candidate.lans.find(l => l.id === id)?.name ?? id
 
-  const safeIpNum = (ip: string) => ip ? ipNum(ip) : Number.MAX_SAFE_INTEGER
   const shown = $derived(
     devices
       .filter(d => filter === 'all' || (filter === 'online') === d.online)
       .filter(d => !q || [d.hostname, d.vendor, d.ip, d.mac, ...(d.ipv6 ?? [])].some(v => v?.toLowerCase().includes(q.toLowerCase())))
-      .sort((a, b) => order === 'usage' ? used(b) - used(a) : rank[b.state] - rank[a.state] || safeIpNum(a.ip) - safeIpNum(b.ip))
+      .sort((a, b) => order === 'usage' ? used(b) - used(a) || byAddress(a, b) : byAddress(a, b))
   )
   const onlineCount = $derived(devices.filter(d => d.online).length)
   // Pausing internet takes effect at once: no Apply.
@@ -94,7 +94,6 @@
     }, currently ? `${label} released from quarantine. Apply changes to restore access.` : `${label} quarantined. Apply changes to block it.`)
     if (fe.length) { toast('err', fe[0].message) }
   }
-  const rank: Record<Device['state'], number> = { active: 2, idle: 1, offline: 0 }
   // What each state means, shown on hover.
   const stateHelp: Record<Device['state'], string> = {
     active: 'Responded to GateNova or moved traffic in the last few minutes',
@@ -157,7 +156,7 @@
   <div class="card mlist">
     {#each shown as d (d.lan + "/" + d.mac + "/" + d.ip)}
       <button class="mrow" class:gone={!d.online} onclick={() => selected = d}>
-        <span class="dic"><Icon name={kind(d)} size={18} /></span>
+        <span class="dic"><SectionIcon name={kind(d)} size={19} /></span>
         <span class="mtxt">
           <span class="dn">{deviceName(d)}{#if isQuarantined(d)} <span class="badge red">Quarantined</span>{:else if d.paused} <span class="badge amber">Paused</span>{:else if isNew(d)} <span class="badge blue">New</span>{/if}</span>
           <span class="ms"><span class="dot {d.state}" title={stateHelp[d.state]}></span><span class="mono">{addr(d)}</span>{#if d.static}<span class="fx" title="Fixed address" aria-label="Fixed address"><Icon name="pin" size={11} /></span>{/if}{#if d.hostname && d.vendor}<span class="vd">· {d.vendor}</span>{/if}</span>
@@ -178,7 +177,7 @@
           <tr class:gone={!d.online}>
             <td>
               <div class="dev">
-                <span class="dic"><Icon name={kind(d)} size={18} /></span>
+                <span class="dic"><SectionIcon name={kind(d)} size={19} /></span>
                 <div>
                   <div class="dn"><button class="device-link" onclick={() => selected = d}>{deviceName(d)}</button>{#if isQuarantined(d)} <span class="badge red">Quarantined</span>{:else if d.paused} <span class="badge amber" title={d.paused_until ? `Until ${pausedUntil(d)}` : 'Until resumed'}>Paused</span>{:else if isNew(d)} <span class="badge blue" title={`First seen ${new Date(d.first_seen! * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`}>New</span>{/if}</div>
                   <div class="ds"><span class="dot {d.state}" title={stateHelp[d.state]}></span><span title={stateHelp[d.state]}>{stateName(d)}</span>{#if d.static}<span class="fx" title="Always gets this address"><Icon name="pin" size={11} />Fixed</span>{/if}</div>

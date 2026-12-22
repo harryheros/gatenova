@@ -520,6 +520,7 @@ func (c *Config) validate(saved bool) error {
 		}
 	}
 	c.validateThreatFeeds(v)
+	c.validateCountries(v)
 
 	routerAddrs := map[netip.Addr]bool{}
 	for i := range c.LANs {
@@ -808,6 +809,45 @@ const (
 	maxThreatFeedLists  = 8
 	maxThreatAllowedIPs = 200
 )
+
+var reCountryCode = regexp.MustCompile(`^[A-Z]{2}$`)
+
+func (c *Config) validateCountries(v *validator) {
+	cb := &c.Firewall.Countries
+	if !cb.Enabled {
+		return
+	}
+	if cb.Mode != CountryBlock && cb.Mode != CountryAllow {
+		v.add("firewall.countries.mode", "Choose to block the listed countries or allow only them")
+	}
+	if len(cb.Codes) == 0 {
+		v.add("firewall.countries.codes", "Choose at least one country")
+	}
+	for i, code := range cb.Codes {
+		if !reCountryCode.MatchString(code) {
+			v.add(fmt.Sprintf("firewall.countries.codes[%d]", i), "Enter a two-letter country code, e.g. DE")
+		}
+	}
+	if cb.Mirror != "" && !publicHTTPS(cb.Mirror) {
+		v.add("firewall.countries.mirror", "Enter a valid public https:// address")
+	}
+}
+
+// publicHTTPS reports whether raw is an https address on a public host.
+func publicHTTPS(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || strings.ContainsAny(raw, " \t\r\n") {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" || host == "localhost" || strings.HasSuffix(host, ".local") {
+		return false
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return !(ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified())
+	}
+	return true
+}
 
 func (c *Config) validateThreatFeeds(v *validator) {
 	tf := &c.Firewall.ThreatFeeds

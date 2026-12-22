@@ -2,7 +2,7 @@
 
 > A modern firewall and network operating system for x86 machines and virtual machines, managed from the browser.
 
-[![Version](https://img.shields.io/badge/version-v1.3.3-blue.svg)](https://github.com/harryheros/gatenova/releases)
+[![Version](https://img.shields.io/badge/version-v1.3.4-blue.svg)](https://github.com/harryheros/gatenova/releases)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](#license)
 [![Platform](https://img.shields.io/badge/platform-x86--64%20UEFI-lightgrey.svg)](#install)
 [![CI](https://github.com/harryheros/gatenova/actions/workflows/ci.yml/badge.svg)](https://github.com/harryheros/gatenova/actions/workflows/ci.yml)
@@ -39,7 +39,7 @@ On first boot GateNova creates its settings partition from the free disk space, 
 | Multi-WAN | Failover or weighted balancing; 7 days of line quality |
 | Networks | LANs and VLANs with trusted, IoT, guest or custom access |
 | IPTV | Provider's TV VLAN bridged to a port for the set-top box |
-| Firewall | Rules and schedules, rule tester, threat feeds, quarantine |
+| Firewall | Rules, schedules, threat feeds, country blocking, quarantine |
 | Port forwarding | Presets, NAT loopback; UPnP and NAT-PMP per network |
 | DHCP and DNS | Fixed IPs, relay, encrypted DNS, DNSSEC, threat/ad filtering |
 | WireGuard | Phones by QR code, site-to-site, VPN policy gateway |
@@ -90,8 +90,8 @@ make dev              # dry-run agent and UI at http://127.0.0.1:8080
 make demo             # static UI with simulated data (web/dist-demo)
 sudo test/netns-e2e.sh build/novad
 sudo test/networkd-check.sh build/novad
-sudo make image iso VERSION=1.3.3
-make vm-images release-assets VERSION=1.3.3
+sudo make image iso VERSION=1.3.4
+make vm-images release-assets VERSION=1.3.4
 ```
 
 `make image` points updates at this repository's latest release; set `GN_UPDATE_URL` to use another server. [test/qemu/run.py](test/qemu/run.py) explains how to run the QEMU test.
@@ -110,6 +110,6 @@ test/              end-to-end tests in namespaces and in QEMU
 
 ## License
 
-[GNU Affero General Public License v3.0](./LICENSE): free for any use, including commercial. If you modify GateNova and offer it to others, over a network or in a device, you must make your modified source available to them. For other terms, such as closed-source products built on GateNova, see [COMMERCIAL.md](./COMMERCIAL.md) or ask at [novaod.com/licensing](https://novaod.com/licensing). Contributions are welcome under the [contributor license agreement](./CONTRIBUTING.md). The disk image contains Debian packages under their own licenses: [docs/SOURCES.md](docs/SOURCES.md). The GateNova name and logo are not licensed under the AGPL: [assets/brand/README.md](assets/brand/README.md).
+[GNU Affero General Public License v3.0](./LICENSE): free for any use, including commercial. If you modify GateNova and offer it to others, over a network or in a device, you must make your modified source available to them. For other terms, such as closed-source products built on GateNova, see [COMMERCIAL.md](./COMMERCIAL.md) or ask at [novaod.com/licensing](https://novaod.com/licensing). Contributions are welcome under the [contributor license agreement](./CONTRIBUTING.md). The disk image contains Debian packages under their own licenses: [docs/SOURCES.md](docs/SOURCES.md). The country lists behind country blocking are IPNova data under CC BY-NC-SA 4.0: free for personal use, while business use needs a license ([THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)). The GateNova name and logo are not licensed under the AGPL: [assets/brand/README.md](assets/brand/README.md).
 
 Part of the [Nova infrastructure toolkit](https://github.com/harryheros).

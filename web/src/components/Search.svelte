@@ -5,6 +5,7 @@
   import { pages, keywords } from '../lib/nav'
   import type { Device } from '../lib/types'
   import Icon from './Icon.svelte'
+  import SectionIcon from './SectionIcon.svelte'
 
   // compact: a search button that opens the box over the bar (top menu
   // layout on narrower screens).
@@ -69,7 +70,7 @@
       {#each hits as h, i}
         <li role="option" aria-selected={i === sel}>
           <button class:sel={i === sel} onmousedown={(e) => { e.preventDefault(); pick(h) }} onmouseenter={() => (sel = i)}>
-            <Icon name={h.kind === 'page' ? 'chevron' : 'devices'} size={14} /><span class="l">{h.label}</span><span class="d">{h.detail}</span>
+            {#if h.kind === 'page'}<Icon name="chevron" size={14} />{:else}<SectionIcon name="devices" size={15} />{/if}<span class="l">{h.label}</span><span class="d">{h.detail}</span>
           </button>
         </li>
       {:else}

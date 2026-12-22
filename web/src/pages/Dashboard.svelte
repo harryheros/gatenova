@@ -178,9 +178,9 @@
           <SectionIcon name="key" size={17} />
           <div><span>VPN</span><b class={wgActive ? 'ok' : 'muted'}>{wgActive ? `${wgPeers} ${wgPeers === 1 ? 'peer' : 'peers'}` : 'Off'}</b></div>
         </a>
-        <a class="chip" href="#/services/qos">
-          <SectionIcon name="gauge" size={17} />
-          <div><span>QoS</span><b class={s.qos.enabled ? 'ok' : 'muted'}>{s.qos.enabled ? 'On' : 'Off'}</b></div>
+        <a class="chip" href="#/status/log" title={`${s.firewall.blocked_today.toLocaleString()} ${s.firewall.blocked_today === 1 ? 'packet' : 'packets'} blocked today`}>
+          <SectionIcon name="blocked" size={17} />
+          <div><span>Blocked<i class="today">&nbsp;today</i></span><b>{compact(s.firewall.blocked_today)}</b></div>
         </a>
         <div class="chip uptime">
           <SectionIcon name="clock" size={17} />
@@ -239,9 +239,9 @@
               <span class="rk">Port Forwards</span>
               <span class="rv">{s.firewall.port_forwards}</span>
             </a>
-            <a class="rail-item" href="#/status/log">
-              <span class="rk">Blocked Packets</span>
-              <span class="rv accent">{compact(s.firewall.blocked)}</span>
+            <a class="rail-item" href="#/diagnostics">
+              <span class="rk">Connections</span>
+              <span class="rv accent">{compact(s.system.conntrack)}</span>
             </a>
           </div>
         </div>
@@ -342,7 +342,7 @@
                 <span class="et">{clock(e.time)}</span>
               </li>
             {:else}
-              {#if !eventsLoaded && !eventsFailed}<li class="quiet">Loading events…</li>{:else if !eventsFailed}<li class="quiet"><Icon name="clock" size={17}/><span>No recent events<br/>Uptime · {duration(s.system.uptime_sec)}</span></li>{/if}
+              {#if !eventsLoaded && !eventsFailed}<li class="quiet">Loading events…</li>{:else if !eventsFailed}<li class="quiet"><SectionIcon name="clock" size={17}/><span>No recent events<br/>Uptime · {duration(s.system.uptime_sec)}</span></li>{/if}
             {/each}
           </ul>
         </section>
@@ -390,7 +390,7 @@
           </a>
           <a class="svc" href="#/services/qos">
             <span class="sic"><SectionIcon name="gauge" size={19} /></span>
-            <b>QoS</b>
+            <b>Shaper</b>
             <small class={s.qos.enabled ? 'ok' : 'muted'}>{s.qos.enabled ? 'CAKE on' : 'Off'}</small>
           </a>
           <a class="svc" href="#/interfaces/lan">
@@ -525,6 +525,7 @@
   .chip div { display: flex; flex-direction: column; line-height: 1.15; }
   .chip span { font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .05em; font-weight: 600; }
   .chip b { font-size: 14px; font-weight: 650; }
+  .chip i { font-style: normal; }
   .chip.uptime { background: var(--field); }
   @media (min-width: 1001px) {
     :global(html:not([data-layout='top'])) .chip.uptime { display: none; }
@@ -688,6 +689,7 @@
       background: color-mix(in srgb, var(--card-2) 62%, transparent); border-color: var(--border);
     }
     .chip div { display: contents; }
+    .chip .today { display: none; } /* in the tile's title */
     .chip :global(svg) { width: 12.5px; height: 12.5px; opacity: .85; }
     .chip span { font-size: clamp(9px, 2.35vw, 10.5px); line-height: 1.25; font-weight: 500; letter-spacing: 0; text-transform: none; }
     .chip b { flex: 0 0 100%; min-width: 0; text-align: center; font-size: clamp(10px, 2.7vw, 12px); line-height: 1.25; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -39,6 +39,7 @@
     'mgmt-blocked': 'Management port protected',
     'quarantined': 'Quarantined device',
     'threat-feed': 'Threat IP feed',
+    'country': 'Country blocking',
   }
   const rulesByID = $derived(new Map((app.rs?.running.firewall.rules ?? []).map(r => [r.id, r])))
   const ruleName = (id: string) => {

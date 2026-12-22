@@ -180,21 +180,7 @@ func formatThreatPrefix(p netip.Prefix) string {
 }
 
 func buildThreatNftScript(v4, v6 []string) string {
-	var b strings.Builder
-	b.WriteString("flush set inet gatenova threat_v4\n")
-	b.WriteString("flush set inet gatenova threat_v6\n")
-	writeBatches := func(setName string, items []string) {
-		for i := 0; i < len(items); i += threatBatchSize {
-			end := i + threatBatchSize
-			if end > len(items) {
-				end = len(items)
-			}
-			fmt.Fprintf(&b, "add element inet gatenova %s { %s }\n", setName, strings.Join(items[i:end], ", "))
-		}
-	}
-	writeBatches("threat_v4", v4)
-	writeBatches("threat_v6", v6)
-	return b.String()
+	return setScript("threat_v4", "threat_v6", v4, v6)
 }
 
 func readCachedList(sys System, path string) []string {

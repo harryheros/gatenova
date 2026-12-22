@@ -100,7 +100,7 @@ func TestScriptedMotionHonoursReducedMotion(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil || found < 3 {
+	if err != nil || found < 2 { // TopDevices and the dashboard
 		t.Fatalf("%v; %d animated components found", err, found)
 	}
 }
@@ -152,6 +152,17 @@ func TestSectionIcons(t *testing.T) {
 	}
 	if used < 20 {
 		t.Errorf("found only %d section icons", used)
+	}
+	// Names chosen in code: the kind of a device and the role of a network.
+	kinds := regexp.MustCompile(`, '(\w+)'\],?\n`).FindAllStringSubmatch(readSrc(t, "src/lib/devices.ts"), -1)
+	roles := regexp.MustCompile(`icon: '(\w+)'`).FindAllStringSubmatch(readSrc(t, "src/lib/net.ts"), -1)
+	if len(kinds) < 10 || len(roles) < 3 {
+		t.Fatalf("found %d kinds of device and %d roles", len(kinds), len(roles))
+	}
+	for _, m := range append(append(kinds, roles...), []string{"", "devices"}) {
+		if !marks[m[1]] {
+			t.Errorf("no section icon named %q for a device or network", m[1])
+		}
 	}
 	d := readSrc(t, "src/pages/Dashboard.svelte")
 	for _, tiles := range []string{`class="chip`, `class="sic"`} {
@@ -252,6 +263,51 @@ func TestButtonLight(t *testing.T) {
 	}
 	if !strings.Contains(css, "--glow-primary: rgba(255, 255, 255, 0.3);") {
 		t.Error("the light theme's primary button washes out its white label")
+	}
+}
+
+// A device with no name of its own and no known maker shows its MAC
+// address, as most routers do, and the list in address order is in the
+// order of the addresses alone: 192.168.1.2 before 192.168.1.10, whether
+// the device is active, idle or offline.
+func TestDeviceNamesAndOrder(t *testing.T) {
+	got := node(t, `
+		const { deviceName, byAddress } = await import('./src/lib/devices.ts')
+		const d = (o) => ({ hostname: '', vendor: '', mac: 'aa:bb:cc:dd:ee:ff', ip: '', state: 'active', ...o })
+		const names = [d({ hostname: 'nas' }), d({ vendor: 'Intel' }), d({ vendor: 'Private MAC' }), d({}), d({ mac: '' })].map(deviceName)
+		const list = [d({ ip: '192.168.1.10' }), d({ ip: '192.168.1.2', state: 'offline' }), d({ ip: '' }), d({ ip: '10.0.0.5', state: 'idle' }), d({ ip: '192.168.1.3' })]
+		console.log(JSON.stringify([names, list.sort(byAddress).map(x => x.ip)]))
+	`)
+	want := `[["nas","Intel","aa:bb:cc:dd:ee:ff","aa:bb:cc:dd:ee:ff","Unknown device"],["10.0.0.5","192.168.1.2","192.168.1.3","192.168.1.10",""]]`
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+// The banner shows what the firewall blocked today in place of the traffic
+// shaper, which most connections never need; the shaper keeps its tile
+// among the services, under the name the menu gives it.
+func TestBannerBlockedToday(t *testing.T) {
+	d := readSrc(t, "src/pages/Dashboard.svelte")
+	chips := between(t, d, `<div class="hb-chips">`, `</section>`)
+	if !strings.Contains(chips, "compact(s.firewall.blocked_today)") || strings.Contains(chips, "QoS") {
+		t.Error("the banner does not show today's blocked packets in place of QoS")
+	}
+	if strings.Contains(d, "<b>QoS</b>") || !strings.Contains(d, "<b>Shaper</b>") {
+		t.Error("the services tile is not named after the Traffic Shaper")
+	}
+}
+
+// Svelte drops the space at the start of an element's text, so a word
+// split around an inline element ran together ("BlockedToday"): the space
+// goes in as &nbsp; or {' '}.
+func TestNoLeadingSpaceInInlineText(t *testing.T) {
+	re := regexp.MustCompile(`[A-Za-z]<(i|span|b|em|strong|small)\b[^>]*> [A-Za-z]`)
+	files, _ := filepath.Glob("src/*/*.svelte")
+	for _, f := range files {
+		if m := re.FindString(readSrc(t, f)); m != "" {
+			t.Errorf("%s: %q loses its space", filepath.Base(f), m)
+		}
 	}
 }
 
@@ -612,8 +668,8 @@ func TestUIPolishRegressions(t *testing.T) {
 	if log := readSrc(t, "src/pages/FirewallLog.svelte"); !strings.Contains(log, "Block IP") || !strings.Contains(log, "/v1/firewall/log/clear") {
 		t.Error("FirewallLog.svelte must support live filtering, Block IP, and clearing view")
 	}
-	if ev := readSrc(t, "src/pages/Events.svelte"); !strings.Contains(ev, "/v1/events/clear") || !strings.Contains(ev, "Append-only") {
-		t.Error("Events.svelte must support clearing live events while marking audit log append-only")
+	if ev := readSrc(t, "src/pages/Events.svelte"); !strings.Contains(ev, "/v1/events/clear") || !strings.Contains(ev, "Cannot be edited") || !strings.Contains(ev, "{#if unsaved}") {
+		t.Error("Events.svelte must support clearing live events, mark the audit log as not editable and say when it cannot be saved")
 	}
 }
 

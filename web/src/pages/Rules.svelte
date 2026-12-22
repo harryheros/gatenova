@@ -6,6 +6,7 @@
   import { protoLabel, compact, bytes } from '../lib/format'
   import type { Rule, FieldError, FirewallStats, RuleCounter, RuleMatchResult } from '../lib/types'
   import Icon from '../components/Icon.svelte'
+  import SectionIcon from '../components/SectionIcon.svelte'
   import Modal from '../components/Modal.svelte'
   import Tabs from '../components/Tabs.svelte'
   import Toggle from '../components/Toggle.svelte'
@@ -216,7 +217,7 @@
   </section>
 
   <Tabs {tabs} bind:active={tab} />
-  <div class="posture"><Icon name="firewall" size={14} /><span>{zonePosture}</span></div>
+  <div class="posture"><SectionIcon name="firewall" size={15} /><span>{zonePosture}</span></div>
 
   <div class="card table-wrap">
     <table class="t tcards" use:labels>

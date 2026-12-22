@@ -333,6 +333,10 @@ func parseFirewallStats(out string) FirewallStats {
 			add(st.System, "threat-feed", pkts, b)
 			st.DefaultDrop.Packets += pkts
 			st.DefaultDrop.Bytes += b
+		case comment == "country:in" || comment == "country:out":
+			add(st.System, "country", pkts, b)
+			st.DefaultDrop.Packets += pkts
+			st.DefaultDrop.Bytes += b
 		case comment == "anti-lockout":
 			add(st.System, "anti-lockout", pkts, b)
 		case strings.HasPrefix(comment, "essential:"):
@@ -409,7 +413,9 @@ func (s *Stats) FirewallStats(sys System, cfg *config.Config) FirewallStats {
 		}
 		return st
 	}
-	out, err := sys.Run("nft", "list", "table", "inet", "gatenova")
+	// -t leaves out the elements of sets: the threat and country lists run
+	// to hundreds of thousands of lines.
+	out, err := sys.Run("nft", "-t", "list", "table", "inet", "gatenova")
 	if err != nil {
 		return FirewallStats{Rules: map[string]RuleCounter{}, Forwards: map[string]RuleCounter{}, System: map[string]RuleCounter{}}
 	}
@@ -429,7 +435,8 @@ func (s *Stats) ResetFirewallStats(sys System) error {
 	return err
 }
 
-// Blocked returns packets dropped by built-in policies and WAN guard since boot.
+// Blocked returns the packets dropped by built-in policies, WAN guard and
+// the threat and country lists since the rules were last loaded.
 func (s *Stats) Blocked(sys System) uint64 {
 	if sys.DryRun() {
 		s.mu.Lock()
@@ -438,7 +445,7 @@ func (s *Stats) Blocked(sys System) uint64 {
 		s.mu.Unlock()
 		return v
 	}
-	out, err := sys.Run("nft", "list", "table", "inet", "gatenova")
+	out, err := sys.Run("nft", "-t", "list", "table", "inet", "gatenova")
 	if err != nil {
 		return 0
 	}

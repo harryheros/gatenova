@@ -17,6 +17,7 @@ func extrasFull(t *testing.T) *config.Config {
 		{ID: "off", Enabled: false, Destination: "10.52.0.0/16", Gateway: "192.168.1.3"},
 	}
 	c.UPnP = config.UPnP{Enabled: true, WAN: "wan2", LANs: []string{"lan", "iot"}}
+	c.Firewall.Countries = config.Countries{Enabled: true, Mode: config.CountryAllow, Codes: []string{"DE"}, Outbound: true}
 	c.Normalize()
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)

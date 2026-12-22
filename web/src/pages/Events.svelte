@@ -12,6 +12,7 @@
   let tab = $state<'events' | 'audit'>('events')
   let rows = $state<EventItem[]>([])
   let audit = $state<AuditEntry[]>([])
+  let unsaved = $state('') // why the audit log cannot be written to disk
   let loading = $state(true)
   let auditLoading = $state(false)
   let clearing = $state(false)
@@ -46,7 +47,7 @@
   async function clearEvents() {
     const ok = await ask(
       'Clear live events',
-      'Clear the in-memory live events list? The persistent audit log is never cleared and will record this action.',
+      'Clear the in-memory live events list? The audit log is not cleared and will record this action.',
       'Clear events',
       false,
     )
@@ -66,7 +67,9 @@
   async function loadAudit() {
     auditLoading = true
     try {
-      audit = await get<AuditEntry[]>('/auth/audit?limit=500' + (query.trim() ? '&q=' + encodeURIComponent(query.trim()) : ''))
+      const r = await get<{ entries: AuditEntry[]; unsaved: string }>('/auth/audit?meta=1&limit=500' + (query.trim() ? '&q=' + encodeURIComponent(query.trim()) : ''))
+      audit = r.entries
+      unsaved = r.unsaved
     } catch { /* ignore */ }
     finally { auditLoading = false }
   }
@@ -97,7 +100,7 @@
           <button type="button" class="btn ghost" disabled={clearingEvents || !rows.length} onclick={clearEvents}><Icon name="trash" size={15} />{clearingEvents ? 'Clearing…' : 'Clear'}</button>
         {/if}
       {:else}
-        <span class="badge immutable" title="Audit log entries are append-only and cannot be deleted from the web interface"><Icon name="lock" size={12} />Append-only</span>
+        <span class="badge immutable" title="No one can edit or delete entries. The last 2,000 are kept here; with remote syslog on, every entry is also sent to your log server."><Icon name="lock" size={12} />Cannot be edited</span>
         <button class="btn" disabled={!audit.length} onclick={exportCSV}><Icon name="download" size={15} />Export CSV</button>
       {/if}
     </div>
@@ -149,6 +152,9 @@
       <input class="input search" type="search" placeholder="Filter by user, action, IP, or outcome…" bind:value={query} aria-label="Filter audit log" />
       <button class="btn" onclick={loadAudit}><Icon name="refresh" size={15} />Refresh</button>
     </div>
+    {#if unsaved}
+      <div class="callout warn"><Icon name="alert" /><span>The audit log could not be saved to disk ({unsaved}). New entries are listed until GateNova restarts, and go to remote syslog if it is on.</span></div>
+    {/if}
     <div class="card table-wrap">
       {#if auditLoading && !audit.length}
         <div class="empty">Loading audit log…</div>

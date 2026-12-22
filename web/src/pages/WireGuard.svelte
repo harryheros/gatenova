@@ -8,6 +8,7 @@
   import type { FieldError, WGPeer, WGStatus, WGKeys } from '../lib/types'
   import { nextFree, localNetworks, deviceConfig, qrPath } from '../lib/wg'
   import Icon from '../components/Icon.svelte'
+  import SectionIcon from '../components/SectionIcon.svelte'
   import Modal from '../components/Modal.svelte'
   import Toggle from '../components/Toggle.svelte'
 
@@ -143,7 +144,7 @@
 
   {#if !wg.enabled}
     <div class="card off">
-      <span class="big"><Icon name="lock" size={28} /></span>
+      <span class="big"><SectionIcon name="key" size={28} /></span>
       <h3>WireGuard is off</h3>
       <p class="muted">Turn it on to connect phones and laptops to your network over the internet, encrypted. Each device gets a QR code to scan with the WireGuard app.</p>
       <button class="btn primary" disabled={readOnly()} onclick={turnOn}>Turn on WireGuard</button>

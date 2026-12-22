@@ -128,6 +128,13 @@ func RenderNft(c *config.Config, st *NftState) string {
 			setDecl(w, "threat_allow_v6", "ipv6_addr", "interval", true, threatAllow6)
 		}
 	}
+	// The country lists are loaded into these sets by the agent, after the
+	// table (see internal/agent/countries.go).
+	countries := CountryBlocking(c)
+	if countries {
+		setDecl(w, "country_v4", "ipv4_addr", "interval", true, nil)
+		setDecl(w, "country_v6", "ipv6_addr", "interval", true, nil)
+	}
 
 	// Aliases become named sets so rules stay short and readable in
 	// `nft list ruleset`.
@@ -346,6 +353,14 @@ func RenderNft(c *config.Config, st *NftState) string {
 		}
 		w(2, "iifname @lan_ifs ip6 daddr @threat_v6%s counter drop comment \"threat-feed:out\"", ex6)
 	}
+	if countries && c.Firewall.Countries.Mode == config.CountryBlock && c.Firewall.Countries.Outbound {
+		for _, m := range []string{"ip daddr @country_v4", "ip6 daddr @country_v6"} {
+			if logDefault {
+				w(2, "iifname @lan_ifs %s %s log prefix \"gn:country \" level info", m, defaultDropLogRate)
+			}
+			w(2, "iifname @lan_ifs %s counter drop comment \"country:out\"", m)
+		}
+	}
 	for _, pf := range c.PortForwards {
 		if !pf.Enabled || !wanEnabled(c, pf.WAN) {
 			continue
@@ -432,6 +447,21 @@ func RenderNft(c *config.Config, st *NftState) string {
 			w(2, "ip6 saddr @threat_v6%s %s log prefix \"gn:threat-feed \" level info", ex6, defaultDropLogRate)
 		}
 		w(2, "ip6 saddr @threat_v6%s counter drop comment \"threat-feed:in\"", ex6)
+	}
+	if countries {
+		// Allowing only some countries keeps private and link-local
+		// sources: they are in no country (an ISP's modem, a management
+		// network on the WAN side).
+		match := []string{"ip saddr @country_v4", "ip6 saddr @country_v6"}
+		if c.Firewall.Countries.Mode == config.CountryAllow {
+			match = []string{"ip saddr != @country_v4 ip saddr != @private4", "ip6 saddr != @country_v6 ip6 saddr != { fc00::/7, fe80::/10 }"}
+		}
+		for _, m := range match {
+			if logDefault {
+				w(2, "%s %s log prefix \"gn:country \" level info", m, defaultDropLogRate)
+			}
+			w(2, "%s counter drop comment \"country:in\"", m)
+		}
 	}
 	w(1, "}")
 	b.WriteByte('\n')
@@ -936,6 +966,11 @@ func nftPort(p string) string {
 		return "@p_" + strings.TrimPrefix(p, "alias:")
 	}
 	return p
+}
+
+// CountryBlocking reports whether the ruleset has the country sets.
+func CountryBlocking(c *config.Config) bool {
+	return c.Firewall.Countries.Enabled && len(c.Firewall.Countries.Codes) > 0
 }
 
 func setDecl(w func(int, string, ...any), name, typ, flags string, autoMerge bool, elems []string) {

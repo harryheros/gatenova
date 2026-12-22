@@ -217,7 +217,7 @@ func TestNftKernelAccepts(t *testing.T) {
 	for _, variant := range []struct {
 		offload bool
 		load    func(*testing.T) *config.Config
-	}{{true, loadFull}, {false, loadFull}, {true, wgFull}, {true, extrasFull}, {true, allFeatures}, {false, allFeatures}, {true, iptvFull}, {false, iptvFull}} {
+	}{{true, loadFull}, {false, loadFull}, {true, wgFull}, {true, extrasFull}, {false, extrasFull}, {true, allFeatures}, {false, allFeatures}, {true, iptvFull}, {false, iptvFull}} {
 		offload := variant.offload
 		c := variant.load(t)
 		c.System.FlowOffload = offload
@@ -456,6 +456,7 @@ func allFeatures(t *testing.T) *config.Config {
 	c.Firewall.ThreatFeeds = config.ThreatFeeds{Enabled: true, Malware: true, Scanners: true,
 		AllowedIPs: []string{"203.0.113.7", "198.51.100.0/24", "2001:db8::/32"}}
 	c.Firewall.Quarantined = []string{"aa:bb:cc:dd:ee:ff"}
+	c.Firewall.Countries = config.Countries{Enabled: true, Mode: config.CountryBlock, Codes: []string{"KP", "RU"}, Outbound: true}
 	c.HA = config.HA{Enabled: true, Role: config.HARolePrimary, SyncInterface: "lan", PeerAddress: "192.168.1.2",
 		SharedSecret: "0123456789abcdef0123", Preempt: true,
 		VirtualIPs: []config.HAVirtualIP{{Interface: "lan", Address: "192.168.1.254/24"}}}

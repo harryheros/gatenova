@@ -33,7 +33,7 @@ func ifacePrefixes(name string) []netip.Prefix {
 
 // matchLive collects what the rule match lookup needs beyond the
 // configuration: the router's current addresses, its WAN networks, the
-// IPv6 prefixes on each LAN, and the threat feed lists.
+// IPv6 prefixes on each LAN, the threat feed lists and the country lists.
 func (a *Agent) matchLive(cfg *config.Config) *gen.MatchLive {
 	live := &gen.MatchLive{LANNets6: map[string][]netip.Prefix{}}
 	if a.sys.DryRun() {
@@ -65,6 +65,11 @@ func (a *Agent) matchLive(cfg *config.Config) *gen.MatchLive {
 		allowed := parsePrefixes(tf.AllowedIPs)
 		live.Threat = func(x netip.Addr) bool {
 			return containsAddr(listed, x) && !containsAddr(allowed, x)
+		}
+	}
+	if gen.CountryBlocking(cfg) {
+		if sel, err := a.readCountries(cfg.Firewall.Countries.Codes); err == nil {
+			live.CountryIn, live.CountryOut = countryChecks(sel, cfg.Firewall.Countries)
 		}
 	}
 	return live

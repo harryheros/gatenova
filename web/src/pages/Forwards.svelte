@@ -6,6 +6,7 @@
   import { protoLabel } from '../lib/format'
   import type { PortForward, Device, FieldError } from '../lib/types'
   import Icon from '../components/Icon.svelte'
+  import SectionIcon from '../components/SectionIcon.svelte'
   import Modal from '../components/Modal.svelte'
   import Toggle from '../components/Toggle.svelte'
 
@@ -59,7 +60,7 @@
 
   {#if c.port_forwards.length === 0}
     <div class="card empty">
-      <Icon name="firewall" size={34} />
+      <SectionIcon name="firewall" size={34} />
       <h4>No port forwards configured</h4>
       <p>Inbound traffic is blocked by default. Add a port forward only for services that need external access.</p>
       {#if !readOnly()}<button class="btn primary" onclick={() => open(null, -1)}><Icon name="plus" size={16} />Add port forward</button>{/if}

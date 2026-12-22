@@ -67,6 +67,9 @@ func Diff(a, b *Config) []Change {
 	if !reflect.DeepEqual(a.Firewall.ThreatFeeds, b.Firewall.ThreatFeeds) {
 		add("firewall_feeds", "Threat IP feed settings")
 	}
+	if !reflect.DeepEqual(a.Firewall.Countries, b.Firewall.Countries) {
+		add("firewall_countries", "Country blocking settings")
+	}
 	diffByID(a.PortForwards, b.PortForwards, func(p PortForward) string { return p.ID }, func(p PortForward) string { return p.Name },
 		func(kind, name string) { add("forward", "%s port forward \"%s\"", kind, name) })
 	if !reflect.DeepEqual(a.Management, b.Management) {

@@ -38,11 +38,12 @@
   import Iptv from './pages/Iptv.svelte'
   import Notify from './pages/Notify.svelte'
   import ThreatFeeds from './pages/ThreatFeeds.svelte'
+  import Countries from './pages/Countries.svelte'
 
   const routes: Record<string, any> = {
     '/': Dashboard,
     '/interfaces/wan': Wan, '/interfaces/lan': Lan, '/interfaces/iptv': Iptv,
-    '/firewall/rules': Rules, '/firewall/forward': Forwards, '/firewall/aliases': Aliases, '/firewall/threats': ThreatFeeds, '/firewall/exposure': Exposure,
+    '/firewall/rules': Rules, '/firewall/forward': Forwards, '/firewall/aliases': Aliases, '/firewall/threats': ThreatFeeds, '/firewall/countries': Countries, '/firewall/exposure': Exposure,
     '/services/dhcp': Dhcp, '/services/dns': Dns, '/services/qos': Qos,
     '/vpn/wireguard': WireGuard,
     '/routing/gateways': Gateways, '/routing/policy': PolicyRoutes, '/routing/static': Routes,

@@ -1,7 +1,7 @@
 # GateNova build. Needs Go 1.27+ (see go.mod) and Node 20.19+ / 22+; `make image` also needs mkosi
 # (v25+) and root, `make vm-images` needs qemu-img, `make release-assets`
 # needs xz.
-VERSION       ?= 1.3.3
+VERSION       ?= 1.3.4
 GN_UPDATE_URL ?= https://github.com/harryheros/gatenova/releases/latest/download/
 MKOSI         ?= mkosi
 # Public key that updates must be signed with (gpg --export), and for
@@ -12,7 +12,7 @@ MKOSI_FLAGS   ?=
 OUT           := image/mkosi.output
 GOFLAGS_REL   := -trimpath -ldflags "-s -w -X main.version=$(VERSION)"
 
-.PHONY: all web novad check test demo dev oui image vm-images iso release-assets clean
+.PHONY: all web novad check test demo dev oui countries image vm-images iso release-assets clean
 
 all: novad
 
@@ -53,12 +53,25 @@ oui:
 	go run ./internal/oui/update build/oui/package/index.json \
 		"$$(node -p "require('./build/oui/package/package.json').version")" internal/oui/vendors.txt
 
+# The country lists for country blocking: IPNova's data branch (only the
+# lists, meta.json and SHA256SUMS), checked against both and packed into one
+# file for the image. The data is IPNova's, under CC BY-NC-SA 4.0 (see
+# THIRD_PARTY_NOTICES.md), so it goes into the image, never this repository.
+IPNOVA_REPO ?= https://github.com/harryheros/ipnova
+countries: build/countries.txt.gz
+build/countries.txt.gz:
+	rm -rf build/ipnova
+	git clone --quiet --depth 1 --branch data --filter=blob:none --no-checkout $(IPNOVA_REPO) build/ipnova
+	cd build/ipnova && git sparse-checkout set --no-cone /SHA256SUMS /meta.json /country/ && git checkout --quiet data
+	go run ./internal/countries/build build/ipnova $@
+
 # The binary and the update URL go in through a generated extra tree, so the
 # source tree is never modified.
-image: novad
+image: novad build/countries.txt.gz
 	rm -rf build/image-extra
 	install -D -m 0755 build/novad build/image-extra/usr/bin/novad
 	install -D -m 0644 -t build/image-extra/usr/share/doc/gatenova LICENSE THIRD_PARTY_NOTICES.md docs/SOURCES.md
+	install -D -m 0644 build/countries.txt.gz build/image-extra/usr/share/gatenova/countries.txt.gz
 	@if [ -f "$(GN_UPDATE_KEY)" ]; then \
 		install -D -m 0644 "$(GN_UPDATE_KEY)" build/image-extra/etc/systemd/import-pubring.gpg; \
 	else \

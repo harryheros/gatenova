@@ -1,5 +1,18 @@
 # GateNova Changelog
 
+## 1.3.4 (2026-12-22)
+
+Country blocking, the day's blocked count, and stricter checks on what GateNova accepts and how it is released. Going back to 1.3.3 from the boot menu keeps every setting except country blocking.
+
+- **Country blocking**: Firewall › Country Blocking keeps new connections from chosen countries out, or lets only chosen countries in, by where their address blocks are registered, and can also stop devices on your networks from reaching those countries. Replies to connections your devices make are never touched, and private sources on the WAN side are never blocked. The lists are IPNova's, taken from the five internet registries and nothing else, and come with each GateNova version. With updates on, GateNova checks once a day for newer lists of the chosen countries, from jsDelivr and then GitHub or from a copy you name; every list must match IPNova's checksums and counts, and a large list that shrinks by half is refused, so a damaged copy never opens a country up. The rule tester and the firewall log know about it. The lists are free for personal use; business use needs an IPNova license.
+- **Blocked today**: the banner shows how many packets the firewall has blocked since midnight, in place of the QoS state, and opens the firewall log. The count carries on when the rules are reloaded or GateNova restarts. Core Services calls the traffic shaper *Shaper*, and the column beside the map shows open connections.
+- **Devices**: the list is in order of address, so 192.168.1.2 comes before 192.168.1.10, and a device with no name or known maker shows its MAC address instead of *Unknown device*.
+- **Icons**: device kinds, network roles, the gateway modes and empty pages use the two-tone icons of the menu. Six old icons nothing used any more are gone.
+- **Audit log**: described as it works: no one can edit or delete entries, the last 2,000 are kept, and every entry also goes to the system journal, so remote syslog keeps all of them. If the file cannot be written, Events says so.
+- **Requests**: every request body must be a single JSON value within its size limit. A larger one is answered *Request too large* instead of being read cut off.
+- **Releases**: the build tools are pinned to exact commits, and a release is built only after the full test suite, kernel and network namespace tests included, has passed on the tagged commit.
+- **Phone**: on pages with three figures in a strip, such as Internet Exposure, lines divide all three again.
+
 ## 1.3.3 (2026-12-21)
 
 Corrections to the interface. The settings file is that of 1.3.2, so going back from the boot menu keeps every setting.

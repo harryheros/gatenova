@@ -9,7 +9,7 @@ export const nav: Group[] = [
   { label: 'Firewall', icon: 'firewall', tint: 'indigo', items: [
     { label: 'Rules', path: '/firewall/rules' }, { label: 'Port Forwards', path: '/firewall/forward' },
     { label: 'Aliases', path: '/firewall/aliases' }, { label: 'Threat Feeds', path: '/firewall/threats' },
-    { label: 'Internet Exposure', path: '/firewall/exposure' } ] },
+    { label: 'Country Blocking', path: '/firewall/countries' }, { label: 'Internet Exposure', path: '/firewall/exposure' } ] },
   { label: 'Services', icon: 'services', tint: 'indigo', items: [
     { label: 'DHCP Server', path: '/services/dhcp' }, { label: 'DNS', path: '/services/dns' }, { label: 'Traffic Shaper', path: '/services/qos' },
     { label: 'Dynamic DNS', path: '/services/ddns' }, { label: 'UPnP', path: '/services/upnp' } ] },
@@ -41,6 +41,7 @@ export const keywords: Record<string, string> = {
   '/firewall/forward': 'nat open port dnat',
   '/firewall/aliases': 'groups hosts ports ip subnet',
   '/firewall/threats': 'threat feeds blocklist reputation spamhaus drop cins scanners botnet malware',
+  '/firewall/countries': 'country countries geoip geo-ip geoblocking region nation ipnova allow only',
   '/firewall/exposure': 'open ports reachable internet',
   '/services/dhcp': 'lease fixed address static reservation dns server relay options ntp tftp pxe',
   '/services/dns': 'upstream resolver forwarder hosts rebinding encrypted dot doh tls https dnssec quad9 cloudflare dnsnova filter blocklist malware phishing ads',

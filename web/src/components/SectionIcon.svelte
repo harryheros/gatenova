@@ -70,6 +70,71 @@
     update: [
       'M20.4 11.2A8.5 8.5 0 0 0 5.6 6.4M3.6 12.8a8.5 8.5 0 0 0 14.8 4.8',
       'M5 2.8v4h4M19 21.2v-4h-4'
+    ],
+    // Kinds of device, network roles and modes.
+    phone: [
+      'M8.5 2.5h7a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2Z',
+      'M10.8 18.2h2.4'
+    ],
+    laptop: [
+      'M6.2 5h11.6a1.2 1.2 0 0 1 1.2 1.2V15H5V6.2A1.2 1.2 0 0 1 6.2 5Z',
+      'M2.8 18.6h18.4'
+    ],
+    desktop: [
+      'M5 3.8h14a2 2 0 0 1 2 2v8.4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5.8a2 2 0 0 1 2-2Z',
+      'M9 20.4h6M12 16.2v4.2'
+    ],
+    tv: [
+      'M4.8 5h14.4a1.8 1.8 0 0 1 1.8 1.8v8.4a1.8 1.8 0 0 1-1.8 1.8H4.8A1.8 1.8 0 0 1 3 15.2V6.8A1.8 1.8 0 0 1 4.8 5Z',
+      'M8.5 21l1.3-4M15.5 21l-1.3-4'
+    ],
+    gamepad: [
+      'M7.6 7.4h8.8a4.6 4.6 0 0 1 4.6 4.6v2a3.6 3.6 0 0 1-6.4 2.2l-.9-1.1h-3.4l-.9 1.1A3.6 3.6 0 0 1 3 14v-2a4.6 4.6 0 0 1 4.6-4.6Z',
+      'M7.6 10.4v3.2M6 12h3.2M15.6 11h.01M17.6 13h.01'
+    ],
+    printer: [
+      'M5 9h14a2 2 0 0 1 2 2v6H3v-6a2 2 0 0 1 2-2Z',
+      'M7 9V3.5h10V9M7 14h10v6.5H7Z'
+    ],
+    camera: [
+      'M4.2 7.8h3l1.6-2.4h6.4l1.6 2.4h3a1.2 1.2 0 0 1 1.2 1.2v9a1.2 1.2 0 0 1-1.2 1.2H4.2A1.2 1.2 0 0 1 3 18V9a1.2 1.2 0 0 1 1.2-1.2Z',
+      'M12 16.6a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z'
+    ],
+    speaker: [
+      'M8 2.5h8a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2Z',
+      'M12 17.6a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM12 6.6h.01'
+    ],
+    server: [
+      'M5 3.5h14A1.5 1.5 0 0 1 20.5 5v4a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 9V5A1.5 1.5 0 0 1 5 3.5ZM5 13.5h14a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19v-4A1.5 1.5 0 0 1 5 13.5Z',
+      'M7.5 7h.01M7.5 17h.01M11 7h5.5M11 17h5.5'
+    ],
+    chip: [
+      'M8 6.5h8A1.5 1.5 0 0 1 17.5 8v8a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 16V8A1.5 1.5 0 0 1 8 6.5Z',
+      'M10 3v3.5M14 3v3.5M10 17.5V21M14 17.5V21M3 10h3.5M3 14h3.5M17.5 10H21M17.5 14H21'
+    ],
+    user: [
+      'M12 12.4a4.2 4.2 0 1 0 0-8.4 4.2 4.2 0 0 0 0 8.4Z',
+      'M4.6 20.5a7.4 7.4 0 0 1 14.8 0'
+    ],
+    home: [
+      'M4 10.4 12 3.8l8 6.6V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19Z',
+      'M10 20.5v-5h4v5'
+    ],
+    tag: [
+      'M4.5 3.5H12l8.5 8.5-8.5 8.5L3.5 12V4.5a1 1 0 0 1 1-1Z',
+      'M8.5 9.6a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2Z'
+    ],
+    failover: [
+      'M7.5 20V4M3.5 8l4-4 4 4',
+      'M16.5 4v16M12.5 16l4 4 4-4'
+    ],
+    blocked: [
+      'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z',
+      'M5.8 5.8l12.4 12.4'
+    ],
+    custom: [
+      'M3.5 7h4.3M12.2 7h8.3M3.5 17h10.3M18.2 17h2.3',
+      'M10 9.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4ZM16 19.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4Z'
     ]
   }
   const mark = $derived(marks[name] ?? marks.dashboard)
@@ -77,7 +142,7 @@
 
 <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
   stroke-width={name === 'globe' ? 1.6 : 1.75} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-  <path d={mark[0]} fill="currentColor" fill-opacity={['services','routing','status','clock','lan','update'].includes(name) ? 0 : .12}/>
+  <path d={mark[0]} fill="currentColor" fill-opacity={['services','routing','status','clock','lan','update','failover','custom'].includes(name) ? 0 : .12}/>
   <path d={mark[1]} class="detail" stroke-width={name === 'globe' ? 1.15 : 2} fill="currentColor" fill-opacity={['dashboard','services','lan','devices','system'].includes(name) ? .38 : 0}/>
 </svg>
 

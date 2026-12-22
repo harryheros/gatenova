@@ -62,6 +62,11 @@ type Usage struct {
 	lastPoll  time.Time
 	lastPrune time.Time
 	goneIDs   map[uint64]time.Time
+	// blocked is what the firewall dropped today, added up from samples of
+	// its drop counters (blockedSeen is the last one this process took).
+	blocked     uint64
+	blockedSeen uint64
+	sampled     bool
 }
 
 func newUsage(path string) *Usage {
@@ -237,7 +242,33 @@ func (u *Usage) rolloverLocked(now time.Time, loc *time.Location, macs map[strin
 		u.days = u.days[len(u.days)-historyDays:]
 	}
 	u.today = map[string]UsageCounter{}
+	u.blocked = 0
 	u.day = d
+}
+
+// countBlocked adds what the firewall's drop counters gained since the last
+// sample. The counters start again from zero whenever the rules are
+// reloaded, so a smaller value is all new.
+func (u *Usage) countBlocked(n uint64) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	switch {
+	case !u.sampled:
+		u.sampled = true
+	case n >= u.blockedSeen:
+		u.blocked += n - u.blockedSeen
+	default:
+		u.blocked += n
+	}
+	u.blockedSeen = n
+}
+
+// BlockedToday is the number of packets the firewall dropped since local
+// midnight.
+func (u *Usage) BlockedToday() uint64 {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.blocked
 }
 
 func (u *Usage) hourRolloverLocked(h int64, macs map[string]string) {
@@ -397,11 +428,12 @@ type usageFile struct {
 	HourStart int64                   `json:"hour_start,omitempty"`
 	Hour      map[string]UsageCounter `json:"hour,omitempty"`
 	Hours     []usageHour             `json:"hours,omitempty"`
+	Blocked   uint64                  `json:"blocked,omitempty"`
 }
 
 func (u *Usage) save() error {
 	u.mu.Lock()
-	b, _ := json.Marshal(usageFile{Day: u.day, Today: u.today, Days: u.days, HourStart: u.hourStart, Hour: u.hour, Hours: u.hours})
+	b, _ := json.Marshal(usageFile{Day: u.day, Today: u.today, Days: u.days, HourStart: u.hourStart, Hour: u.hour, Hours: u.hours, Blocked: u.blocked})
 	u.mu.Unlock()
 	return atomicWrite(u.path, b, 0o600)
 }
@@ -417,7 +449,7 @@ func (u *Usage) load() error {
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.day, u.days = f.Day, f.Days
+	u.day, u.days, u.blocked = f.Day, f.Days, f.Blocked
 	if f.Today != nil {
 		u.today = f.Today
 	}
@@ -454,6 +486,7 @@ func (a *Agent) usageLoop() {
 			macs[d.IP] = d.MAC
 		}
 		a.usage.rollover(now, loc, macs)
+		a.usage.countBlocked(a.stats.Blocked(a.sys))
 		out, err := a.sys.Run("conntrack", "-L", "-o", "extended,id")
 		if err == nil {
 			var list []ctEntry

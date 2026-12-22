@@ -18,6 +18,14 @@ licensed commercially (see COMMERCIAL.md).
 The disk image is made of Debian packages, which keep their own licenses
 (many of them GPL): see docs/SOURCES.md for the list and their source code.
 
+The disk image also carries IPNova's country lists, used by country
+blocking. They are data, not part of GateNova or of novad, and are not
+under a permissive license: see "IPNova country lists" below.
+
+| Data | Version | License | Where |
+|---|---|---|---|
+| IPNova country lists | the week the image was built | CC BY-NC-SA 4.0 | /usr/share/gatenova/countries.txt.gz |
+
 When a dependency is added or updated, update this file (tests check
 that every Go module and every package the web interface depends on is
 listed).
@@ -133,3 +141,22 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+## IPNova country lists
+
+IPNova, Copyright (c) 2026 Harry (https://github.com/harryheros/ipnova),
+licensed under the Creative Commons Attribution-NonCommercial-ShareAlike
+4.0 International License: https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+The lists show the country an address block is registered in, taken from
+the delegation files of APNIC, ARIN, RIPE NCC, LACNIC and AFRINIC and
+nothing else (IPNova's global dataset, 4.3.0 and later; GateNova refuses
+older lists). They include IPNova's RFC 5737 canaries, which never route.
+
+Changes: GateNova puts the lists of all countries into one gzip file
+(internal/countries) and leaves the blocks themselves as IPNova publishes
+them. That file is shared under the same license.
+
+Non-commercial use, such as in a home, is allowed under that license.
+Commercial use, including use inside a company, needs IPNova's written
+permission: https://novaod.com/licensing or licensing@novaod.com.

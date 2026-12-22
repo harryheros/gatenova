@@ -63,14 +63,6 @@ func ListNICs() []NIC {
 	return out
 }
 
-func DetectNICs() []string {
-	var names []string
-	for _, n := range ListNICs() {
-		names = append(names, n.Name)
-	}
-	return names
-}
-
 func readTrim(p string) string {
 	b, err := os.ReadFile(p)
 	if err != nil {

@@ -5,6 +5,7 @@
   import type { LAN, NIC, FieldError, Device, Role } from '../lib/types'
   import { ifName, roles, roleOf } from '../lib/net'
   import Icon from '../components/Icon.svelte'
+  import SectionIcon from '../components/SectionIcon.svelte'
   import Modal from '../components/Modal.svelte'
   import Toggle from '../components/Toggle.svelte'
 
@@ -104,7 +105,7 @@
       {@const r = roleOf(l.role)}
       <div class="card lcard">
         <div class="ltop">
-          <span class="ic r-{l.role}"><Icon name={l.vlan ? 'tag' : 'lan'} size={22} /></span>
+          <span class="ic r-{l.role}"><SectionIcon name={l.vlan ? 'tag' : 'lan'} size={22} /></span>
           <div class="grow"><div class="nm">{l.name}</div><div class="muted small mono">{ifName(l)}</div></div>
           <span class="badge {r.badge}">{r.label}</span>
         </div>
@@ -133,7 +134,7 @@
     <div class="roles">
       {#each roles as r}
         <button class="role" onclick={() => open(null, -1, r.id)}>
-          <span class="ic r-{r.id}"><Icon name={r.icon} size={20} /></span>
+          <span class="ic r-{r.id}"><SectionIcon name={r.icon} size={20} /></span>
           <span><b>{r.label}</b><span class="muted">{r.blurb}</span></span>
           <Icon name="chevron" size={16} />
         </button>

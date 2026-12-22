@@ -7,6 +7,7 @@
   import { kind } from '../lib/devices'
   import type { Device } from '../lib/types'
   import Icon from './Icon.svelte'
+  import SectionIcon from './SectionIcon.svelte'
 
   let { d, scale }: { d: Device; scale: number } = $props()
   const motion = () => ({ duration: prefersReducedMotion.current ? 0 : 300, easing: cubicOut })
@@ -18,9 +19,9 @@
   const txPct = $derived(Math.min(100 - rxPct, Math.max(0, (tx.current / denom) * 100)))
 </script>
 
-<span class="dic"><Icon name={kind(d)} size={17} /></span>
+<span class="dic"><SectionIcon name={kind(d)} size={18} /></span>
 <div class="who">
-  <div class="nm"><b title={d.hostname ? `${d.hostname} · ${d.ip}` : d.vendor ? `${d.vendor} · ${d.mac}` : d.mac}>{d.hostname || (d.vendor && d.vendor !== 'Private MAC' ? `${d.vendor} (${d.ip})` : d.ip)}</b>
+  <div class="nm"><b title={d.hostname ? `${d.hostname} · ${d.ip}` : d.vendor ? `${d.vendor} · ${d.mac}` : d.mac}>{d.hostname || (d.vendor && d.vendor !== 'Private MAC' ? `${d.vendor} (${d.ip})` : d.ip || d.mac)}</b>
     <span class="rt"><span class="d">↓ {bps(rx.current)}</span><span class="u">↑ {bps(tx.current)}</span></span></div>
   <div class="bar" aria-hidden="true">
     <i style="width:{rxPct + txPct}%"></i>

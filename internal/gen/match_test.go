@@ -76,6 +76,18 @@ func TestRuleMatchWithLiveState(t *testing.T) {
 			"guest": {netip.MustParsePrefix("2001:db8:4a1:30::/64")},
 		},
 		Threat: func(a netip.Addr) bool { return a == netip.MustParseAddr("203.0.113.66") },
+		CountryIn: func(a netip.Addr) string {
+			if a == netip.MustParseAddr("198.51.100.77") {
+				return "Registered in a blocked country."
+			}
+			return ""
+		},
+		CountryOut: func(a netip.Addr) string {
+			if a == netip.MustParseAddr("198.51.100.77") {
+				return "Registered in a blocked country."
+			}
+			return ""
+		},
 	}
 	for _, tc := range []struct {
 		name    string
@@ -92,6 +104,8 @@ func TestRuleMatchWithLiveState(t *testing.T) {
 		{"trusted IPv6 to guest", MatchRequest{Interface: "lan", Protocol: "tcp", Source: "2001:db8:4a1:1::10", Destination: "2001:db8:4a1:30::10", DestPort: 22}, "pass", "lan-any"},
 		{"LAN to a threat feed address", MatchRequest{Interface: "lan", Protocol: "tcp", Source: "192.168.1.50", Destination: "203.0.113.66", DestPort: 443}, "block", "Threat feed"},
 		{"threat feed source on the WAN", MatchRequest{Interface: "wan2", Protocol: "udp", Source: "203.0.113.66", Destination: "198.51.100.20", DestPort: 51820}, "block", "Threat feed"},
+		{"blocked country on the WAN", MatchRequest{Interface: "wan2", Protocol: "udp", Source: "198.51.100.77", Destination: "198.51.100.20", DestPort: 51820}, "block", "Country blocking"},
+		{"LAN to a blocked country", MatchRequest{Interface: "lan", Protocol: "tcp", Source: "192.168.1.50", Destination: "198.51.100.77", DestPort: 443}, "block", "Country blocking"},
 	} {
 		res, err := TestRuleMatchLive(c, live, tc.req)
 		if err != nil || res.Verdict != tc.verdict || (res.MatchedBy != tc.by && res.RuleID != tc.by) {

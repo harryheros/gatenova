@@ -122,7 +122,7 @@ export interface Config {
   multiwan: { mode: 'failover' | 'balance'; interval_sec: number; fail_count: number }
   lans: LAN[]
   dns: DNSConfig
-  firewall: { aliases: Alias[]; rules: Rule[]; log_default_drop?: boolean; quarantined?: string[]; threat_feeds?: ThreatFeeds }
+  firewall: { aliases: Alias[]; rules: Rule[]; log_default_drop?: boolean; quarantined?: string[]; threat_feeds?: ThreatFeeds; countries?: Countries }
   port_forwards: PortForward[]
   management: { https_port: number; allow_lans: string[]; confirm_seconds: number; ssh?: SSHSettings }
   wireguard: WireGuard
@@ -282,7 +282,7 @@ export interface Status {
   }
   wans: WANStatus[]
   lans: { id: string; name: string; ifname: string; address: string; dhcp: boolean; dhcp_relay?: boolean; ipv6: string[]; rx_bps: number; tx_bps: number }[]
-  firewall: { rules: number; port_forwards: number; blocked: number; offload: boolean }
+  firewall: { rules: number; port_forwards: number; blocked: number; blocked_today: number; offload: boolean }
   qos: { enabled: boolean; lines: string[] }
   ipv6: { enabled: boolean; wan: string; prefix: string[] }
   dns: { upstream: string; servers: string[]; isp?: string[]; dnssec: boolean; encrypted?: EncryptedStatus; filter?: DNSFilterStatus }
@@ -336,6 +336,27 @@ export interface ThreatFeeds {
   scanners: boolean
   custom_lists: string[]
   allowed_ips: string[]
+}
+export interface Countries {
+  enabled: boolean
+  mode: 'block' | 'allow'
+  codes: string[]
+  outbound: boolean
+  update: boolean
+  mirror?: string
+}
+export interface CountryStatus {
+  enabled: boolean
+  available: string[]
+  version?: string
+  date?: string
+  online: boolean
+  ipv4: number
+  ipv6: number
+  missing?: string[]
+  blocked: number
+  checked?: string
+  error?: string
 }
 export interface ThreatFeedStatus {
   enabled: boolean

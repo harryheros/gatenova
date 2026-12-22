@@ -61,6 +61,11 @@ type MatchLive struct {
 	WANNets   []netip.Prefix
 	LANNets6  map[string][]netip.Prefix
 	Threat    func(netip.Addr) bool
+	// CountryIn and CountryOut say why country blocking stops a new
+	// connection from the internet, or a LAN device's connection out
+	// ("" when it does not).
+	CountryIn  func(src netip.Addr) string
+	CountryOut func(dst netip.Addr) string
 	// Scheduled rules are on or off as at Now (GateNova's local time),
 	// unless Scheduled says otherwise for a rule: what the firewall holds.
 	Now       time.Time
@@ -167,6 +172,11 @@ func TestRuleMatchLive(c *config.Config, live *MatchLive, req MatchRequest) (Mat
 				Detail:    "The source address is on an enabled threat feed list.",
 			}, nil
 		}
+		if live != nil && live.CountryIn != nil {
+			if why := live.CountryIn(src); why != "" {
+				return MatchResult{Verdict: "block", MatchedBy: "Country blocking", Detail: why}, nil
+			}
+		}
 		if c.WireGuard.Enabled && isSelf && proto == "udp" && req.DestPort == c.WireGuard.ListenPort {
 			return MatchResult{
 				Verdict:   "pass",
@@ -216,6 +226,11 @@ func TestRuleMatchLive(c *config.Config, live *MatchLive, req MatchRequest) (Mat
 				MatchedBy: "Threat feed",
 				Detail:    "The destination address is on an enabled threat feed list.",
 			}, nil
+		}
+		if live != nil && live.CountryOut != nil && !isSelf {
+			if why := live.CountryOut(dst); why != "" {
+				return MatchResult{Verdict: "block", MatchedBy: "Country blocking", Detail: why}, nil
+			}
 		}
 		if isSelf && mgmtAllowed && webPort {
 			return MatchResult{

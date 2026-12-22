@@ -229,6 +229,33 @@ type Firewall struct {
 	// ThreatFeeds automatically downloads and enforces external IP/CIDR
 	// threat intelligence blocklists at the firewall layer.
 	ThreatFeeds ThreatFeeds `json:"threat_feeds"`
+	// Countries blocks connections by the country an address block is
+	// registered in (IPNova's lists, see internal/countries).
+	Countries Countries `json:"countries"`
+}
+
+type CountryMode string
+
+const (
+	CountryBlock CountryMode = "block" // the listed countries cannot connect in
+	CountryAllow CountryMode = "allow" // only the listed countries can connect in
+)
+
+// Countries holds the country blocking settings.
+type Countries struct {
+	Enabled bool        `json:"enabled"`
+	Mode    CountryMode `json:"mode"`
+	// Codes are ISO 3166 country codes, two capital letters.
+	Codes []string `json:"codes"`
+	// Outbound also keeps LAN devices from reaching the listed countries
+	// (block mode only).
+	Outbound bool `json:"outbound"`
+	// Update fetches new lists every week; without it the lists are the
+	// ones built into the installed GateNova version.
+	Update bool `json:"update"`
+	// Mirror is a copy of IPNova's data branch to fetch from instead of
+	// the default sources, for networks that cannot reach them.
+	Mirror string `json:"mirror,omitempty"`
 }
 
 // ThreatFeeds holds settings for automated threat intelligence IP feeds.
@@ -556,6 +583,7 @@ func (c *Config) Normalize() {
 	}
 	c.Firewall.Quarantined = cleanQ
 	c.Firewall.ThreatFeeds.normalize()
+	c.Firewall.Countries.normalize()
 	c.HA.normalize()
 	fillLists(reflect.ValueOf(c).Elem())
 }
@@ -576,6 +604,27 @@ func (t *ThreatFeeds) normalize() {
 	}
 	t.CustomLists = clean(t.CustomLists)
 	t.AllowedIPs = clean(t.AllowedIPs)
+}
+
+func (cb *Countries) normalize() {
+	if cb.Mode == "" {
+		cb.Mode = CountryBlock
+	}
+	codes := []string{}
+	seen := map[string]bool{}
+	for _, raw := range cb.Codes {
+		s := strings.ToUpper(strings.TrimSpace(raw))
+		if s != "" && !seen[s] {
+			seen[s] = true
+			codes = append(codes, s)
+		}
+	}
+	sort.Strings(codes)
+	cb.Codes = codes
+	cb.Mirror = strings.TrimSpace(cb.Mirror)
+	if cb.Mirror != "" && !strings.HasSuffix(cb.Mirror, "/") {
+		cb.Mirror += "/"
+	}
 }
 
 func boolPtr(v bool) *bool { return &v }
@@ -641,6 +690,7 @@ func Default(nics []string) *Config {
 			LogDefaultDrop: boolPtr(true),
 			Quarantined:    []string{},
 			ThreatFeeds:    ThreatFeeds{CustomLists: []string{}, AllowedIPs: []string{}},
+			Countries:      Countries{Mode: CountryBlock, Codes: []string{}},
 		},
 		PortForwards: []PortForward{},
 		Management:   Management{HTTPSPort: 443, AllowLANs: []string{"lan"}, ConfirmSeconds: 60},

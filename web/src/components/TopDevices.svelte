@@ -10,6 +10,7 @@
   import type { Device } from '../lib/types'
   import Icon from './Icon.svelte'
   import RateRow from './RateRow.svelte'
+  import { deviceName } from '../lib/devices'
 
   import DeviceSnapshot from './DeviceSnapshot.svelte'
   let selected = $state<Device | null>(null)
@@ -45,7 +46,7 @@
               <RateRow {d} scale={scale.current} />
             {:else}
               <span class="dot green"></span>
-              <span class="quiet-name">{d.hostname || d.vendor || d.mac}</span>
+              <span class="quiet-name">{deviceName(d)}</span>
               <span class="muted">{d.ip || d.ipv6?.[0] || d.lan}</span>
             {/if}
           </button>

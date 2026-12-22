@@ -17,9 +17,10 @@ const rules: [RegExp, string][] = [
 // doorbell ("ring"), and "Panasonic" no NAS.
 const vendorRules: [RegExp, string][] = rules.map(([r, k]) => [new RegExp(`\\b(?:${r.source})\\b`), k])
 
-/** Display label for a device: hostname, hardware vendor, or Unknown device. */
+/** Display label for a device: its hostname, else its card's maker, else
+ *  its MAC address, as most routers show it. */
 export function deviceName(d: Device): string {
-  return d.hostname || (d.vendor && d.vendor !== 'Private MAC' ? d.vendor : '') || 'Unknown device'
+  return d.hostname || (d.vendor && d.vendor !== 'Private MAC' ? d.vendor : '') || d.mac || 'Unknown device'
 }
 
 /** "Active", "Idle" or "Offline". */
@@ -47,3 +48,10 @@ export function groupLabel(g: ReturnType<typeof group>, n: number): string {
 }
 
 export const ipNum = (ip: string) => ip.split('.').reduce((n, x) => n * 256 + (Number(x) || 0), 0)
+
+/** Sorts devices by IPv4 address, 192.168.1.2 before 192.168.1.10; those
+ *  without one come last. */
+export function byAddress(a: Device, b: Device): number {
+  const n = (d: Device) => d.ip && !d.ip.includes(':') ? ipNum(d.ip) : Number.MAX_SAFE_INTEGER
+  return n(a) - n(b)
+}

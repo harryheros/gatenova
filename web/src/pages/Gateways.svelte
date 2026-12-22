@@ -7,6 +7,7 @@
   import type { FieldError, QualityHistory } from '../lib/types'
   import { get, post } from '../lib/api'
   import Icon from '../components/Icon.svelte'
+  import SectionIcon from '../components/SectionIcon.svelte'
   import QualityChart from '../components/QualityChart.svelte'
   import { wanTag } from '../lib/net'
 
@@ -87,9 +88,9 @@
   <div class="card card-pad stack">
     <div class="modes" role="radiogroup" aria-label="Multi-WAN mode">
       <button type="button" role="radio" aria-checked={mw.mode === 'failover'} class="mode" class:on={mw.mode === 'failover'} disabled={readOnly()} onclick={() => (mw.mode = 'failover')}>
-        <Icon name="arrows" size={22} /><b>Failover</b><span>Use the highest-priority healthy WAN. Switch only when it goes down.</span></button>
+        <SectionIcon name="failover" size={22} /><b>Failover</b><span>Use the highest-priority healthy WAN. Switch only when it goes down.</span></button>
       <button type="button" role="radio" aria-checked={mw.mode === 'balance'} class="mode" class:on={mw.mode === 'balance'} disabled={readOnly()} onclick={() => (mw.mode = 'balance')}>
-        <Icon name="routing" size={22} /><b>Load balance</b><span>Distribute new connections across healthy WANs by weight.</span></button>
+        <SectionIcon name="routing" size={22} /><b>Load balance</b><span>Distribute new connections across healthy WANs by weight.</span></button>
     </div>
     <div class="grid2">
       <div class="field"><label for="iv">Check interval (seconds)</label><input id="iv" class="input" type="number" min="1" max="60" bind:value={mw.interval_sec} disabled={readOnly()} class:invalid={fieldErr(errs, 'multiwan.interval_sec')} /><span class="err">{fieldErr(errs, 'multiwan.interval_sec')}</span></div>

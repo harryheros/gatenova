@@ -14,16 +14,21 @@ permissions:
   attestations: write
 
 jobs:
+  # Everything CI tests, on the tagged commit, must pass first.
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   image:
+    needs: ci
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
           cache: npm
@@ -34,7 +39,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends bubblewrap systemd-boot systemd-ukify \
             erofs-utils dosfstools mtools zstd xz-utils qemu-utils debian-archive-keyring python3-pefile \
             xorriso fdisk binutils
-          sudo python3 -m pip install --break-system-packages "git+https://github.com/systemd/mkosi@v25.3"
+          sudo python3 -m pip install --break-system-packages "git+https://github.com/systemd/mkosi@54c625c380ef5500f17460981a3c67b109b6a847" # v25.3
       - name: test
         run: make check
       - name: image
@@ -45,8 +50,9 @@ jobs:
           case "$v" in
             *[!0-9A-Za-z.+~_-]*|"") echo "invalid release tag: $TAG" >&2; exit 1 ;;
           esac
-          # Build novad unprivileged before invoking sudo for mkosi.
-          make novad VERSION="$v"
+          # Build novad and fetch the country lists unprivileged before
+          # invoking sudo for mkosi.
+          make novad countries VERSION="$v"
           sudo env "PATH=$PATH" make image VERSION="$v"
           sudo env "PATH=$PATH" make vm-images VERSION="$v"
           sudo env "PATH=$PATH" make iso VERSION="$v"
@@ -71,7 +77,7 @@ jobs:
       - name: attest
         # proves each file was built by this workflow from this tag's
         # commit: a file swapped later, with its checksum, fails the check
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-path: build/release/gatenova-*
       - name: upload

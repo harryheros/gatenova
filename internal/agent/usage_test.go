@@ -294,3 +294,37 @@ func TestUsageHoursAcrossFallBack(t *testing.T) {
 		t.Errorf("Kolkata hour starts at %s", got)
 	}
 }
+
+// The dashboard counts what the firewall dropped today. Its counters start
+// again from zero whenever the rules are reloaded, so it adds up what they
+// gain between samples, and starts again at local midnight.
+func TestBlockedToday(t *testing.T) {
+	loc := time.UTC
+	day1 := time.Date(2026, 12, 21, 10, 0, 0, 0, loc)
+	u := newUsage(filepath.Join(t.TempDir(), "usage.json"))
+	u.rollover(day1, loc, nil)
+	for _, n := range []uint64{100, 150, 30, 45} { // reloaded after 150
+		u.countBlocked(n)
+	}
+	if got := u.BlockedToday(); got != 50+30+15 {
+		t.Fatalf("blocked today = %d, want 95", got)
+	}
+	if err := u.save(); err != nil {
+		t.Fatal(err)
+	}
+	v := newUsage(u.path) // the agent restarted
+	if err := v.load(); err != nil {
+		t.Fatal(err)
+	}
+	v.rollover(day1.Add(time.Hour), loc, nil)
+	v.countBlocked(500) // a new process starts from what it sees
+	v.countBlocked(510)
+	if got := v.BlockedToday(); got != 105 {
+		t.Fatalf("after a restart: %d, want 105", got)
+	}
+	v.rollover(day1.Add(14*time.Hour), loc, nil) // past midnight
+	v.countBlocked(530)
+	if got := v.BlockedToday(); got != 20 {
+		t.Fatalf("the next day: %d, want 20", got)
+	}
+}

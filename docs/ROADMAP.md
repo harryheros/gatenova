@@ -14,10 +14,10 @@ GateNova started as a modern, immutable firewall and network operating system bu
 The `v1.x` series establishes a dependable, enterprise-ready gateway core:
 
 - Immutable A/B system image with signed updates, automatic rollback, and guided UEFI installation.
-- Stateful per-zone firewall with live hit counters, built-in WAN guard, rate-limited drop telemetry, rule match testing, active connection termination, one-click device quarantine, and automated threat IP feeds.
+- Stateful per-zone firewall with live hit counters, built-in WAN guard, rate-limited drop telemetry, rule match testing, active connection termination, one-click device quarantine, automated threat IP feeds, and country blocking.
 - Multi-WAN failover and weighted load balancing, ordered policy-based routing (WAN and WireGuard VPN gateways with kill-switch support), CAKE traffic shaping, and IPv6 prefix delegation.
 - Active/Standby High Availability with unicast VRRP virtual IPs and AES-256-GCM encrypted live configuration sync.
-- Enterprise administration: RBAC, 2FA, custom and ACME DNS-01 TLS certificates, scoped API tokens, immutable audit logs, encrypted backups with diff preview, remote syslog, webhooks, and Prometheus `/metrics`.
+- Enterprise administration: RBAC, 2FA, custom and ACME DNS-01 TLS certificates, scoped API tokens, an audit log no one can edit (copied to remote syslog), encrypted backups with diff preview, remote syslog, webhooks, and Prometheus `/metrics`.
 
 ---
 

@@ -467,8 +467,9 @@ pre.out { margin: 0; padding: 16px; background: var(--code-bg); border: 1px soli
   .kpi .kv { font-size: 16px; }
   .kpi .ks { white-space: normal; }
   .kpi-strip.cols3 { grid-template-columns: minmax(0, 1fr); }
-  .kpi-strip.cols3 .kpi { border-left: 0; border-top: 1px solid var(--border); }
-  .kpi-strip.cols3 .kpi:first-child { border-top: 0; }
+  /* as specific as the rules for 900 px above, so these win */
+  .kpi-strip.cols3 .kpi:nth-child(n) { border-left: 0; }
+  .kpi-strip.cols3 .kpi:nth-child(n+2) { border-top: 1px solid var(--border); }
 }
 
 /* Icon tiles: a white symbol on a coloured rounded square, as in system

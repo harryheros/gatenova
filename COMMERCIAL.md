@@ -15,8 +15,10 @@ Anything the AGPL allows, which includes commercial use:
 - modify it, as long as everyone who receives your modified version, or
   uses it over a network, can get its source code under the AGPL.
 
-A company that is happy with those terms never needs a commercial license.
-Paying is not about being a business; it is about wanting other terms.
+A company that is happy with those terms never needs a commercial license
+for GateNova. Paying is not about being a business; it is about wanting
+other terms. The one exception is data, not code: the country lists behind
+country blocking (below).
 
 ## When a commercial license helps
 
@@ -35,6 +37,16 @@ fleets, longer support for a version, and features built for you.
 The commercial license covers GateNova's own code. The Debian packages in
 the disk image keep their own licenses whatever license you hold for
 GateNova (docs/SOURCES.md).
+
+## Country lists
+
+Country blocking uses IPNova's country lists, which the disk image carries.
+They are not GateNova code and keep their own license, CC BY-NC-SA 4.0
+(THIRD_PARTY_NOTICES.md): free for personal and other non-commercial use.
+A company that turns on country blocking needs an IPNova commercial
+license, from the same contact below; a GateNova commercial license
+includes one only where it says so. Everything else in GateNova works
+without the lists.
 
 ## Contact
 

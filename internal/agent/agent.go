@@ -51,6 +51,7 @@ type Agent struct {
 	dnsProxy    *dnsProxyState
 	blocklists  *blocklistState
 	threatFeeds *threatFeedState
+	country     *countryState
 	ha          *haState
 	captureMu   sync.Mutex
 	fwLogMu     sync.Mutex
@@ -81,7 +82,7 @@ type pendingConfirm struct {
 }
 
 func New(sys System, version string) *Agent {
-	a := &Agent{sys: sys, store: &store{sys: sys}, Version: version, bootTime: time.Now(), ddns: &ddnsState{last: map[string]DDNSStatus{}}, notify: newNotifier(), syslog: &syslogState{}, usage: newUsage(UsagePath), quality: newQuality(QualityPath), dnsProxy: &dnsProxyState{}, blocklists: &blocklistState{}, threatFeeds: &threatFeedState{}, ha: newHAState(), upd: newUpdater(), sched: newSchedules(), pause: newPauses(PausePath), known: newKnownDevices(KnownPath), newDeviceKick: make(chan struct{}, 1)}
+	a := &Agent{sys: sys, store: &store{sys: sys}, Version: version, bootTime: time.Now(), ddns: &ddnsState{last: map[string]DDNSStatus{}}, notify: newNotifier(), syslog: &syslogState{}, usage: newUsage(UsagePath), quality: newQuality(QualityPath), dnsProxy: &dnsProxyState{}, blocklists: &blocklistState{}, threatFeeds: &threatFeedState{}, country: &countryState{}, ha: newHAState(), upd: newUpdater(), sched: newSchedules(), pause: newPauses(PausePath), known: newKnownDevices(KnownPath), newDeviceKick: make(chan struct{}, 1)}
 	if sys.DryRun() {
 		a.notify.deliver = func(_ config.Notify, _, ch string, m message) error {
 			slog.Info("dry-run notification", "channel", ch, "title", m.Title)
@@ -219,6 +220,7 @@ func (a *Agent) Boot() error {
 		return err
 	}
 	a.loadThreatSetsFromDisk(a.running)
+	a.loadCountrySets(a.running)
 	a.schedulesApplied(a.running, true)
 	a.pausesLoaded()
 	a.applied = out
@@ -242,6 +244,7 @@ func (a *Agent) Start() {
 	go a.dnsWatchLoop()
 	go a.blocklistLoop()
 	go a.threatFeedLoop()
+	go a.countryLoop()
 	go a.haLoop()
 	go a.updateLoop()
 	go a.scheduleLoop()
@@ -591,6 +594,7 @@ func (a *Agent) applyLocked(cfg *config.Config, force bool) ([]string, error) {
 			return nil, fmt.Errorf("firewall load failed: %w", err)
 		}
 		a.loadThreatSetsFromDisk(cfg)
+		a.loadCountrySets(cfg)
 		a.pausesLoaded()
 		nftLoaded = true
 		markApplied("nft")
@@ -769,6 +773,7 @@ func (a *Agent) applyLocked(cfg *config.Config, force bool) ([]string, error) {
 	a.applyUpdateSource(cfg.Update)
 	a.applyDNSFilter(cfg)
 	a.applyThreatFeeds(cfg)
+	a.applyCountries(cfg)
 	a.applyHA(cfg)
 	a.reassertDisconnected(cfg)
 	return reloaded, nil
@@ -807,6 +812,7 @@ func (a *Agent) startServices(out *gen.Output) {
 	a.applyUpdateSource(a.running.Update)
 	a.applyDNSFilter(a.running)
 	a.applyThreatFeeds(a.running)
+	a.applyCountries(a.running)
 	a.applyHA(a.running)
 }
 
