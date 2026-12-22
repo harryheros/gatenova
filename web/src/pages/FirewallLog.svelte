@@ -5,6 +5,7 @@
   import { clock } from '../lib/format'
   import { app, toast, ask, readOnly, saveCandidate, uid } from '../lib/store.svelte'
   import type { LogEntry } from '../lib/types'
+  import { countryName } from '../lib/countries'
   import Icon from '../components/Icon.svelte'
   import Toggle from '../components/Toggle.svelte'
 
@@ -16,10 +17,19 @@
   let proto = $state<'all' | 'TCP' | 'UDP' | 'ICMP'>('all')
   let actFilter = $state<'all' | 'block' | 'pass'>('all')
   const logDefaultsOn = $derived(app.rs?.candidate.firewall.log_default_drop ?? true)
+  // Countries are this viewer's choice, kept in this browser.
+  const CC_KEY = 'gatenova.logCountries'
+  let showCC = $state((() => { try { return localStorage.getItem(CC_KEY) === 'on' } catch { return false } })())
+  function setCC(v: boolean) {
+    showCC = v
+    try { localStorage.setItem(CC_KEY, v ? 'on' : 'off') } catch { /* this session only */ }
+    load(true)
+  }
+  const ccOf = (code?: string) => (showCC && code ? code : '')
 
   async function load(silent = false) {
     if (!silent) loading = true
-    try { rows = await get<LogEntry[]>('/v1/firewall/log') }
+    try { rows = await get<LogEntry[]>(showCC ? '/v1/firewall/log?countries=1' : '/v1/firewall/log') }
     catch (e) { if (!silent) toast('err', (e as Error).message) }
     finally { loading = false }
   }
@@ -84,7 +94,8 @@
       if (actFilter === 'block' && act === 'pass') return false
       if (actFilter === 'pass' && act !== 'pass') return false
       if (!t) return true
-      return [r.src, r.dst, r.sport, r.dport, r.in, r.out, ifaceName(r.in), ifaceName(r.out), r.proto, r.rule, ruleName(r.rule), actionMeta[act].label]
+      const cc = [ccOf(r.src_cc), ccOf(r.dst_cc)].filter(Boolean)
+      return [r.src, r.dst, r.sport, r.dport, r.in, r.out, ifaceName(r.in), ifaceName(r.out), r.proto, r.rule, ruleName(r.rule), actionMeta[act].label, ...cc, ...cc.map(countryName)]
         .some(v => v?.toLowerCase().includes(t))
     })
   })
@@ -94,7 +105,7 @@
     for (const r of rows) if (r.src) m.set(r.src, (m.get(r.src) ?? 0) + 1)
     let best = '', n = 0
     for (const [k, v] of m) if (v > n) { best = k; n = v }
-    return { ip: best, n }
+    return { ip: best, n, cc: ccOf(rows.find(r => r.src === best)?.src_cc) }
   })
   const topPort = $derived.by(() => {
     const m = new Map<string, number>()
@@ -198,7 +209,7 @@
     <div class="kpi">
       <span class="kk">Top source</span>
       <span class="kv mono">{topSrc.ip || '—'}</span>
-      {#if topSrc.n}<span class="ks">{topSrc.n} {topSrc.n === 1 ? 'entry' : 'entries'}</span>{/if}
+      {#if topSrc.n}<span class="ks">{topSrc.n} {topSrc.n === 1 ? 'entry' : 'entries'}{topSrc.cc ? ` · ${countryName(topSrc.cc)}` : ''}</span>{/if}
     </div>
     <div class="kpi">
       <span class="kk">Top destination port</span>
@@ -227,10 +238,14 @@
         <button type="button" class:on={proto === id} onclick={() => (proto = id as typeof proto)}>{label}</button>
       {/each}
     </div>
-    {#if !readOnly()}
-      <div class="log-toggle"><Toggle checked={logDefaultsOn} label="Log default blocks" onchange={toggleLogDefaults} /></div>
-    {/if}
+    <div class="log-toggle">
+      <Toggle checked={showCC} label="Countries" onchange={setCC} />
+      {#if !readOnly()}<Toggle checked={logDefaultsOn} label="Log default blocks" onchange={toggleLogDefaults} />{/if}
+    </div>
   </div>
+  {#if showCC}
+    <p class="muted small ccnote">A country is where an address block is registered, by IPNova's lists. Free for personal use; business use needs a license: <a href="https://novaod.com/licensing" target="_blank" rel="noopener noreferrer">novaod.com/licensing</a>.</p>
+  {/if}
 
   <div class="card table-wrap">
     <table class="t tcards" use:labels>
@@ -243,8 +258,8 @@
             <td><span class="badge {act.cls}">{act.label}</span></td>
             <td><b>{ruleName(r.rule)}</b></td>
             <td class="mono">{ifaceName(r.in)}{r.out ? ' → ' + ifaceName(r.out) : ''}</td>
-            <td class="mono">{r.src}{r.sport ? ':' + r.sport : ''}</td>
-            <td class="mono">{r.dst}{r.dport ? ':' + r.dport : ''}</td>
+            <td class="mono nowrap">{r.src}{r.sport ? ':' + r.sport : ''}{#if ccOf(r.src_cc)}<span class="cc" title={countryName(r.src_cc!)}>{r.src_cc}</span>{/if}</td>
+            <td class="mono nowrap">{r.dst}{r.dport ? ':' + r.dport : ''}{#if ccOf(r.dst_cc)}<span class="cc" title={countryName(r.dst_cc!)}>{r.dst_cc}</span>{/if}</td>
             <td><span class="badge">{r.proto}</span></td>
             {#if !readOnly()}
               <td class="actions">
@@ -269,7 +284,13 @@
   .search { position: relative; flex: 1 1 240px; max-width: 380px; }
   .search :global(svg) { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--dim); pointer-events: none; }
   .search .input { padding-left: 34px; }
-  .log-toggle { margin-left: auto; }
+  .log-toggle { margin-left: auto; display: flex; gap: 18px; flex-wrap: wrap; }
+  .ccnote { margin: -6px 0 14px; }
+  .ccnote a { color: var(--accent-text); }
+  .cc {
+    display: inline-block; margin-left: 7px; padding: 0 5px; border-radius: 4px; vertical-align: 1px;
+    font: 600 10.5px/16px var(--font); letter-spacing: 0.02em; color: var(--muted); background: var(--field); border: 1px solid var(--border);
+  }
   .block-btn { color: var(--red-text); }
   .block-btn:hover:not(:disabled) { background: var(--red-soft); color: var(--red-text); }
   @media (max-width: 640px) { .search { max-width: none; flex-basis: 100%; } .log-toggle { margin-left: 0; } }

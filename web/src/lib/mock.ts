@@ -176,7 +176,7 @@ const needsConfirm = (c: Change[]) => c.some(x => ['wan', 'lan', 'rule', 'alias'
 function state(): RouterState {
   const changes = diff(running, candidate)
   return {
-    running: clone(running), candidate: clone(candidate), changes, needs_confirm: needsConfirm(changes), version: '1.3.4',
+    running: clone(running), candidate: clone(candidate), changes, needs_confirm: needsConfirm(changes), version: '1.3.5',
     confirm_seconds: confirmWindow(running, candidate),
     confirm: confirm ? { deadline: new Date(confirm.deadline).toISOString(), seconds: confirm.seconds, changes: confirm.changes } : undefined,
   }
@@ -328,6 +328,29 @@ function liveDevices(): Device[] {
 
 let staged: { version: string; size: number; uploaded: string; signed: boolean } | null = null
 let blocked = 1184
+// The log's sources and where IPNova 4.3.0 says they are registered, as in
+// novad's dry run.
+const logSources: [string, string][] = [['89.248.165.50', 'NL'], ['61.177.172.10', 'CN'], ['162.142.125.10', 'US'], ['45.155.205.33', 'RU'], ['193.32.162.9', 'RO'], ['141.98.11.5', 'LT']]
+
+function threatSizes() {
+  const tf = running.firewall.threat_feeds
+  if (!tf?.enabled) return { ipv4: 0, ipv6: 0 }
+  return {
+    ipv4: (tf.malware ? 1380 : 0) + (tf.scanners ? 14820 : 0) + tf.custom_lists.length * 650,
+    ipv6: ((tf.malware ? 1 : 0) + (tf.scanners ? 1 : 0) + tf.custom_lists.length) * 42,
+  }
+}
+
+// Today's drops by hour, as novad's dry run spreads them: busier at night.
+function blockedHours(total: number): number[] {
+  const now = new Date().getHours()
+  const w = Array.from({ length: 24 }, (_, h) => h > now ? 0 : 3 + (h * 7 + 5) % 6 + (h < 6 ? 4 : 0))
+  const sum = w.reduce((a, b) => a + b, 0)
+  const out = w.map(x => Math.floor(total * x / sum))
+  out[now] += total - out.reduce((a, b) => a + b, 0)
+  return out.slice(0, now + 1)
+}
+
 function status(): Status {
   const last = sec[sec.length - 1]
   blocked += Math.floor(Math.random() * 3)
@@ -335,7 +358,7 @@ function status(): Status {
   const ips: Record<string, string> = { wan1: '203.0.113.45', wan2: '100.64.12.34', wan3: '192.0.2.10' }
   const balance = running.multiwan.mode === 'balance'
   return {
-    system: { hostname: running.system.hostname, version: '1.3.4', uptime_sec: Math.floor((Date.now() - started) / 1000), cpu_pct: Math.round(30 + Math.random() * 60) / 10, cpus: 4, mem_total: 8 * 1024 ** 3, mem_used: 612 * 1024 ** 2, load1: 0.12, temp_c: 41 + Math.random() * 2, conntrack: 1834 + Math.floor(Math.random() * 40), conntrack_max: 262144, kernel: '6.12.48-amd64', dry_run: true },
+    system: { hostname: running.system.hostname, version: '1.3.5', uptime_sec: Math.floor((Date.now() - started) / 1000), cpu_pct: Math.round(30 + Math.random() * 60) / 10, cpus: 4, mem_total: 8 * 1024 ** 3, mem_used: 612 * 1024 ** 2, load1: 0.12, temp_c: 41 + Math.random() * 2, conntrack: 1834 + Math.floor(Math.random() * 40), conntrack_max: 262144, kernel: '6.12.48-amd64', dry_run: true },
     wans: running.wans.map(w => {
       const down = heldWANs.has(w.id), connecting = (connectingWANs.get(w.id) ?? 0) > Date.now()
       const live = running.wans.filter(x => x.enabled && !heldWANs.has(x.id))
@@ -354,7 +377,7 @@ function status(): Status {
       }
     }),
     lans: running.lans.map(l => ({ id: l.id, name: l.name, ifname: ifName(l), address: l.address, dhcp: l.dhcp.enabled && l.dhcp.mode !== 'relay', dhcp_relay: l.dhcp.enabled && l.dhcp.mode === 'relay', ipv6: l.ipv6.enabled ? ['2001:db8:4a1::1/64'] : [], rx_bps: last.tx, tx_bps: last.rx })),
-    firewall: { rules: running.firewall.rules.filter(r => r.enabled).length, port_forwards: running.port_forwards.filter(p => p.enabled).length, blocked, blocked_today: blocked + 2650, offload: running.system.flow_offload },
+    firewall: { rules: running.firewall.rules.filter(r => r.enabled).length, port_forwards: running.port_forwards.filter(p => p.enabled).length, blocked, blocked_today: blocked + 2650, blocked_hours: blockedHours(blocked + 2650), threat_ranges: (({ ipv4, ipv6 }) => ipv4 + ipv6)(threatSizes()), offload: running.system.flow_offload },
     qos: { enabled: running.wans.some(w => w.enabled && w.qos.enabled), lines: running.wans.filter(w => w.enabled && w.qos.enabled).map(w => `${w.name} ${w.qos.download_mbps}/${w.qos.upload_mbps} Mbps`) },
     ipv6: { enabled: running.wans.some(w => w.enabled && w.ipv6.enabled), wan: running.wans.find(w => w.ipv6.enabled)?.name ?? '', prefix: ['2001:db8:4a1::/56'] },
     dns: mockDNS(),
@@ -380,10 +403,19 @@ const jitterOf = (h: number[]) => {
   return n ? Math.round(sum / n * 10) / 10 : 0
 }
 
+// About ShieldNova's sizes, as novad's dry run counts them.
+function filterStatus() {
+  const f = running.dns.filter
+  if (!f?.enabled) return undefined
+  const rules = (f.malware ? 1202 : 0) + (f.ads ? 141 : 0) + 650 * f.custom_lists.length + f.blocked_domains.length
+  return { enabled: true, rules, blocked: 1482, updated: new Date(Date.now() - 3 * 3600e3).toISOString(), top_blocked: [{ domain: 'telemetry.adnetwork.example', count: 412 }] }
+}
+
 function mockDNS(): Status['dns'] {
   const d = running.dns
   const isp = ['203.0.113.53', '203.0.113.54']
-  if (d.upstream !== 'encrypted') return { upstream: d.upstream, servers: d.upstream === 'auto' ? isp : d.servers, isp, dnssec: d.dnssec }
+  const filter = filterStatus()
+  if (d.upstream !== 'encrypted') return { upstream: d.upstream, servers: d.upstream === 'auto' ? isp : d.servers, isp, dnssec: d.dnssec, filter }
   let servers = presetServers(d)
   if (!servers.length) {
     servers = d.encrypted.servers.map(s => {
@@ -394,7 +426,7 @@ function mockDNS(): Status['dns'] {
   }
   const now = Date.now()
   servers = servers.map((s, i) => ({ ...s, state: 'ok' as const, latency_ms: Math.round((14 + 3 * i + Math.random() * 2) * 10) / 10, answers: Math.round(18342 / (i * 40 + 1)), last_ok: new Date(now - (i * 40 + 2) * 1000).toISOString() }))
-  return { upstream: 'encrypted', servers: servers.map(s => s.host), isp, dnssec: d.dnssec, encrypted: { state: 'ok' as const, fallback: d.encrypted.fallback, servers, encrypted: 18342, clear: 0, failed: 0 } }
+  return { upstream: 'encrypted', servers: servers.map(s => s.host), isp, dnssec: d.dnssec, filter, encrypted: { state: 'ok' as const, fallback: d.encrypted.fallback, servers, encrypted: 18342, clear: 0, failed: 0 } }
 }
 
 function json(status: number, body: unknown): Response {
@@ -565,10 +597,7 @@ export async function mockFetch(method: string, path: string, body: any): Promis
       })
     }
     case 'GET /v1/state': return json(200, state())
-    case 'POST /v1/dns/filter/refresh': {
-      const f = running.dns.filter
-      return json(200, { enabled: Boolean(f?.enabled), rules: f?.enabled ? 48210 : 0, blocked: 1482, updated: new Date().toISOString(), top_blocked: [{ domain: 'telemetry.adnetwork.example', count: 412 }] })
-    }
+    case 'POST /v1/dns/filter/refresh': return json(200, filterStatus() ?? { enabled: false, rules: 0, blocked: 0 })
     case 'PUT /v1/candidate': {
       const c = body as Config
       const errs = []
@@ -735,13 +764,17 @@ export async function mockFetch(method: string, path: string, body: any): Promis
           action: 'block' as const,
           in: isLan ? 'br-lan' : 'enp1s0',
           out: isLan ? (rule === 'guest-isolated' ? 'vl-guest' : 'enp1s0') : '',
-          src: isLan ? `192.168.1.${100 + (i * 7) % 40}` : (rule === 'wan-spoofed' ? '192.168.1.55' : `185.199.${110 + (i % 4)}.${12 + i * 9}`),
+          src: isLan ? `192.168.1.${100 + (i * 7) % 40}` : (rule === 'wan-spoofed' ? '192.168.1.55' : rule === 'wan-private' ? '10.0.0.138' : logSources[i % logSources.length][0]),
           dst: isLan ? (rule === 'guest-isolated' ? '10.30.0.14' : `198.51.100.${20 + i}`) : '203.0.113.45',
           proto: i % 4 === 0 ? 'UDP' : 'TCP',
           sport: String(40000 + i * 13),
           dport: rule === 'r-block-telnet' ? '23' : [445, 22, 3389, 8080][i % 4].toString(),
         }
       }).filter(r => !fwLogClearedAt || new Date(r.time).getTime() >= fwLogClearedAt)
+      if (q.get('countries') === '1') {
+        const cc = (a: string) => logSources.find(s => s[0] === a)?.[1]
+        return json(200, sample.map(r => ({ ...r, src_cc: cc(r.src), dst_cc: cc(r.dst) })))
+      }
       return json(200, sample)
     }
     case 'POST /v1/firewall/log/clear': fwLogClearedAt = Date.now(); return json(200, { ok: true })
@@ -809,15 +842,13 @@ export async function mockFetch(method: string, path: string, body: any): Promis
     case 'POST /v1/firewall/feeds/refresh': {
       const tf = running.firewall.threat_feeds
       if (!tf?.enabled) return json(200, { enabled: false, ipv4: 0, ipv6: 0, blocked: 0 })
-      const ipv4 = (tf.malware ? 1380 : 0) + (tf.scanners ? 14820 : 0) + tf.custom_lists.length * 650
-      const ipv6 = ((tf.malware ? 1 : 0) + (tf.scanners ? 1 : 0) + tf.custom_lists.length) * 42
-      return json(200, { enabled: true, ipv4, ipv6, blocked: 86, updated: new Date().toISOString() })
+      return json(200, { enabled: true, ...threatSizes(), blocked: 86, updated: new Date().toISOString() })
     }
     case 'GET /v1/firewall/countries':
     case 'POST /v1/firewall/countries/refresh': {
       const cb = running.firewall.countries
       const on = !!cb?.enabled && cb.codes.length > 0
-      const base = { available: mockCountries, version: '4.2.2', date: '2026-12-21T08:55:22Z', online: false, blocked: 0, ipv4: 0, ipv6: 0 }
+      const base = { available: mockCountries, version: '4.3.0', date: '2026-12-22T12:42:15Z', online: false, blocked: 0, ipv4: 0, ipv6: 0 }
       if (!on) return json(200, { ...base, enabled: false })
       const size = (c: string) => mockCountrySizes[c] ?? 180 + (c.charCodeAt(0) * 7 + c.charCodeAt(1)) % 400
       const ipv4 = cb.codes.reduce((n, c) => n + size(c), 0)
@@ -853,8 +884,8 @@ export async function mockFetch(method: string, path: string, body: any): Promis
         virtual_ips: ha.virtual_ips,
       })
     }
-    case 'GET /v1/system/update': return json(200, { current: '1.3.4', available: running.update.offline || mockInstalled ? '' : '1.3.5', installed: mockInstalled || undefined, output: '', supported: true, offline: running.update.offline, source: running.update.url, staged: staged ?? undefined })
-    case 'POST /v1/system/update': mockInstalled = '1.3.5'; addEvent('success', 'GateNova 1.3.5 installed; reboot to switch to it'); return json(200, { output: 'Installed 1.3.5.' })
+    case 'GET /v1/system/update': return json(200, { current: '1.3.5', available: running.update.offline || mockInstalled ? '' : '1.3.6', installed: mockInstalled || undefined, output: '', supported: true, offline: running.update.offline, source: running.update.url, staged: staged ?? undefined })
+    case 'POST /v1/system/update': mockInstalled = '1.3.6'; addEvent('success', 'GateNova 1.3.6 installed; reboot to switch to it'); return json(200, { output: 'Installed 1.3.5.' })
     case 'POST /v1/system/update/upload': {
       const m = /^gatenova-(\d[\w.+~-]*)\.update$/.exec(body?.name ?? '')
       if (!m) return json(422, { error: 'this is not a GateNova update file (gatenova-<version>.update)' })

@@ -43,7 +43,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-var version = "1.3.4"
+var version = "1.3.5"
 
 var defaultSock = "/run/gatenova/agent.sock"
 

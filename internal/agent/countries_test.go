@@ -265,3 +265,32 @@ func TestCountryScript(t *testing.T) {
 		t.Errorf("script:\n%s", s)
 	}
 }
+
+// Asked for, the log says where public addresses are registered, from the
+// built-in lists; the lists are read once.
+func TestFirewallLogCountries(t *testing.T) {
+	d := &Dry{Root: t.TempDir()}
+	l := &countries.Lists{Version: "4.3.0", Date: time.Now(), Codes: []string{"NL", "US"},
+		V4: map[string][]string{"NL": {"89.248.160.0/20"}, "US": {"162.142.124.0/23"}}, V6: map[string][]string{}}
+	var buf bytes.Buffer
+	if err := l.Write(&buf); err != nil {
+		t.Fatal(err)
+	}
+	_ = d.WriteFile(countries.SnapshotPath, buf.Bytes(), 0o644)
+	a := New(liveDry{d}, "test")
+	entries := []LogEntry{
+		{Src: "89.248.165.50", Dst: "198.51.100.7"},
+		{Src: "192.168.1.20", Dst: "162.142.125.10"},
+		{Src: "fe80::1", Dst: "ff02::1"},
+	}
+	a.markCountries(entries)
+	if entries[0].SrcCC != "NL" || entries[0].DstCC != "" || entries[1].SrcCC != "" || entries[1].DstCC != "US" || entries[2].SrcCC != "" {
+		t.Fatalf("%+v", entries)
+	}
+	_ = d.Remove(countries.SnapshotPath)
+	e := []LogEntry{{Src: "162.142.125.10"}}
+	a.markCountries(e)
+	if e[0].SrcCC != "US" {
+		t.Error("the lists were read again, not kept")
+	}
+}

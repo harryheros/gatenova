@@ -321,6 +321,10 @@ type LogEntry struct {
 	Proto  string `json:"proto"`
 	Sport  string `json:"sport"`
 	Dport  string `json:"dport"`
+	// SrcCC and DstCC: where a public address is registered, when the log
+	// is asked for countries.
+	SrcCC string `json:"src_cc,omitempty"`
+	DstCC string `json:"dst_cc,omitempty"`
 }
 
 var reLog = regexp.MustCompile(`^(\S+) .*\bgn:(\S+) (.*)$`)
@@ -364,7 +368,13 @@ func (a *Agent) FirewallLog(limit int) []LogEntry {
 			}
 			rule := demoRules[i%len(demoRules)]
 			inIf, outIf := "eth0", ""
-			src, dst := "185.199.110."+strconv.Itoa(12+i*9), "203.0.113.45"
+			src, dst := demoLogSources[i%len(demoLogSources)].addr, "203.0.113.45"
+			switch rule { // the guards drop what may not come from the internet
+			case "wan-spoofed":
+				src = "192.168.1.55"
+			case "wan-private":
+				src = "10.0.0.138"
+			}
 			if rule == "iot-no-lan" || rule == "guest-isolated" {
 				inIf, outIf = "eth5", "br-lan"
 				src, dst = "10.20.0."+strconv.Itoa(50+i), "192.168.1.10"

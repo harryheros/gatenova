@@ -67,6 +67,10 @@ type Usage struct {
 	blocked     uint64
 	blockedSeen uint64
 	sampled     bool
+	// blockedHours splits today's drops by local hour; blockedHour is the
+	// hour now.
+	blockedHours [24]uint64
+	blockedHour  int
 }
 
 func newUsage(path string) *Usage {
@@ -227,6 +231,7 @@ func (u *Usage) rollover(now time.Time, loc *time.Location, macs map[string]stri
 
 func (u *Usage) rolloverLocked(now time.Time, loc *time.Location, macs map[string]string) {
 	u.hourRolloverLocked(hourStart(now, loc), macs)
+	u.blockedHour = now.In(loc).Hour()
 	d := now.In(loc).Format("2006-01-02")
 	if u.day == "" {
 		u.day = d
@@ -243,6 +248,7 @@ func (u *Usage) rolloverLocked(now time.Time, loc *time.Location, macs map[strin
 	}
 	u.today = map[string]UsageCounter{}
 	u.blocked = 0
+	u.blockedHours = [24]uint64{}
 	u.day = d
 }
 
@@ -252,15 +258,26 @@ func (u *Usage) rolloverLocked(now time.Time, loc *time.Location, macs map[strin
 func (u *Usage) countBlocked(n uint64) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	var add uint64
 	switch {
 	case !u.sampled:
 		u.sampled = true
 	case n >= u.blockedSeen:
-		u.blocked += n - u.blockedSeen
+		add = n - u.blockedSeen
 	default:
-		u.blocked += n
+		add = n
 	}
+	u.blocked += add
+	u.blockedHours[u.blockedHour] += add
 	u.blockedSeen = n
+}
+
+// BlockedHours is today's drops by local hour, from midnight to the
+// current hour, which is the last.
+func (u *Usage) BlockedHours() []uint64 {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return append([]uint64(nil), u.blockedHours[:u.blockedHour+1]...)
 }
 
 // BlockedToday is the number of packets the firewall dropped since local
@@ -429,11 +446,13 @@ type usageFile struct {
 	Hour      map[string]UsageCounter `json:"hour,omitempty"`
 	Hours     []usageHour             `json:"hours,omitempty"`
 	Blocked   uint64                  `json:"blocked,omitempty"`
+	// BlockedHours: today's drops by local hour (1.3.5).
+	BlockedHours []uint64 `json:"blocked_hours,omitempty"`
 }
 
 func (u *Usage) save() error {
 	u.mu.Lock()
-	b, _ := json.Marshal(usageFile{Day: u.day, Today: u.today, Days: u.days, HourStart: u.hourStart, Hour: u.hour, Hours: u.hours, Blocked: u.blocked})
+	b, _ := json.Marshal(usageFile{Day: u.day, Today: u.today, Days: u.days, HourStart: u.hourStart, Hour: u.hour, Hours: u.hours, Blocked: u.blocked, BlockedHours: u.blockedHours[:]})
 	u.mu.Unlock()
 	return atomicWrite(u.path, b, 0o600)
 }
@@ -450,6 +469,7 @@ func (u *Usage) load() error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.day, u.days, u.blocked = f.Day, f.Days, f.Blocked
+	copy(u.blockedHours[:], f.BlockedHours)
 	if f.Today != nil {
 		u.today = f.Today
 	}

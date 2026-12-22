@@ -319,7 +319,13 @@ func (a *Agent) Handler() http.Handler {
 		}
 		writeJSON(w, 200, k)
 	})
-	m.HandleFunc("GET /v1/firewall/log", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, a.FirewallLog(200)) })
+	m.HandleFunc("GET /v1/firewall/log", func(w http.ResponseWriter, r *http.Request) {
+		es := a.FirewallLog(200)
+		if r.URL.Query().Get("countries") == "1" {
+			a.markCountries(es)
+		}
+		writeJSON(w, 200, es)
+	})
 	m.HandleFunc("POST /v1/firewall/log/clear", func(w http.ResponseWriter, r *http.Request) {
 		a.ClearFirewallLog()
 		writeJSON(w, 200, map[string]bool{"ok": true})
@@ -622,7 +628,36 @@ type FirewallInfo struct {
 	PortForwards int    `json:"port_forwards"`
 	Blocked      uint64 `json:"blocked"`       // since the rules were last loaded
 	BlockedToday uint64 `json:"blocked_today"` // since local midnight
-	Offload      bool   `json:"offload"`
+	// BlockedHours: today's drops by local hour, from midnight; the last
+	// is the current hour where the firewall is.
+	BlockedHours []uint64 `json:"blocked_hours"`
+	// ThreatRanges: what the threat feeds hold, when they are on.
+	ThreatRanges int  `json:"threat_ranges"`
+	Offload      bool `json:"offload"`
+}
+
+// demoHours spreads a dry run's count over the hours so far, busier at
+// night as scans are.
+func demoHours(total uint64, now int) []uint64 {
+	out := make([]uint64, 24)
+	weight := func(h int) uint64 {
+		w := 3 + (h*7+5)%6
+		if h < 6 {
+			w += 4
+		}
+		return uint64(w)
+	}
+	var sum uint64
+	for h := 0; h <= now; h++ {
+		sum += weight(h)
+	}
+	var given uint64
+	for h := 0; h <= now && sum > 0; h++ {
+		out[h] = total * weight(h) / sum
+		given += out[h]
+	}
+	out[now] += total - given
+	return out[:now+1]
 }
 
 type QoSInfo struct {
@@ -693,8 +728,18 @@ func (a *Agent) Status() Status {
 	}
 	st.Firewall = FirewallInfo{Rules: enabledRules, PortForwards: enabledPF, Blocked: a.stats.Blocked(a.sys), Offload: cfg.System.FlowOffload}
 	st.Firewall.BlockedToday = a.usage.BlockedToday()
+	st.Firewall.BlockedHours = a.usage.BlockedHours()
+	if cfg.Firewall.ThreatFeeds.Enabled {
+		a.threatFeeds.mu.Lock()
+		st.Firewall.ThreatRanges = a.threatFeeds.ipv4 + a.threatFeeds.ipv6
+		a.threatFeeds.mu.Unlock()
+	}
 	if a.sys.DryRun() { // no usage loop runs
 		st.Firewall.BlockedToday = st.Firewall.Blocked * 3
+		st.Firewall.BlockedHours = demoHours(st.Firewall.BlockedToday, time.Now().Hour())
+		if t := a.ThreatFeedStatus(); t.Enabled {
+			st.Firewall.ThreatRanges = t.IPv4 + t.IPv6
+		}
 	}
 	st.QoS.Lines = []string{}
 	for _, w := range cfg.EnabledWANs() {

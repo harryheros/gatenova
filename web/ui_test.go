@@ -912,3 +912,18 @@ func TestPlainWording(t *testing.T) {
 		t.Error("the line's quality repeats the number of WAN links")
 	}
 }
+
+// Every page that uses data licensed for personal use only says so where
+// it is used, with where to get a business license.
+func TestLicenseNotesWhereDataIsUsed(t *testing.T) {
+	for page, data := range map[string]string{
+		"src/pages/Countries.svelte":   "Country lists by IPNova, free for personal use",
+		"src/pages/FirewallLog.svelte": "by IPNova's lists. Free for personal use",
+		"src/pages/Dns.svelte":         "Lists by ShieldNova, free for personal use",
+	} {
+		s := readSrc(t, page)
+		if !strings.Contains(s, data) || !strings.Contains(s, `href="https://novaod.com/licensing"`) {
+			t.Errorf("%s does not say whose data it uses and where to license it", page)
+		}
+	}
+}

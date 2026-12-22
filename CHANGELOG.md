@@ -1,5 +1,13 @@
 # GateNova Changelog
 
+## 1.3.5 (2026-12-22)
+
+Protection you can see: the day's blocks hour by hour, what each protection holds, and where blocked addresses are registered. The DNS filter's built-in lists work again. The settings file is that of 1.3.4, so going back from the boot menu keeps every setting.
+
+- **DNS filter**: the built-in lists had stopped downloading, because jsDelivr no longer serves the repository they came from and the files had moved. *Malware & phishing* and *Ads & trackers* are now ShieldNova's lists, fetched from jsDelivr and then GitHub. When neither answers, a list keeps blocking what it held at its last download instead of dropping out, and the page says which list failed. The page names the lists: free for personal use, while business use needs a ShieldNova license. Broader lists, such as HaGeZi's, can be added as custom lists.
+- **Protection card**: the dashboard shows today's blocked packets hour by hour, in the firewall's time zone; point at or tap an hour for its count. Beside each protection is what it holds: ranges in the threat feeds, countries blocked, domains in the DNS filter.
+- **Countries in the firewall log**: turn on *Countries* above the log to see where each public address is registered, from the IPNova lists that come with GateNova; the top source names its country too. Each browser keeps its own choice, and nothing is looked up online. Free for personal use; business use needs an IPNova license.
+
 ## 1.3.4 (2026-12-22)
 
 Country blocking, the day's blocked count, and stricter checks on what GateNova accepts and how it is released. Going back to 1.3.3 from the boot menu keeps every setting except country blocking.

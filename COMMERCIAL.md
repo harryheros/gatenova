@@ -17,8 +17,8 @@ Anything the AGPL allows, which includes commercial use:
 
 A company that is happy with those terms never needs a commercial license
 for GateNova. Paying is not about being a business; it is about wanting
-other terms. The one exception is data, not code: the country lists behind
-country blocking (below).
+other terms. The exceptions are data, not code: the lists behind country
+blocking and behind the DNS filter's built-in lists (below).
 
 ## When a commercial license helps
 
@@ -38,15 +38,19 @@ The commercial license covers GateNova's own code. The Debian packages in
 the disk image keep their own licenses whatever license you hold for
 GateNova (docs/SOURCES.md).
 
-## Country lists
+## Country and DNS lists
 
-Country blocking uses IPNova's country lists, which the disk image carries.
-They are not GateNova code and keep their own license, CC BY-NC-SA 4.0
-(THIRD_PARTY_NOTICES.md): free for personal and other non-commercial use.
-A company that turns on country blocking needs an IPNova commercial
-license, from the same contact below; a GateNova commercial license
-includes one only where it says so. Everything else in GateNova works
-without the lists.
+Country blocking, and the countries the firewall log can show, use
+IPNova's country lists, which the disk image carries. The DNS filter's built-in lists, "Malware & phishing" and "Ads &
+trackers", are ShieldNova's, downloaded when they are on. Neither is
+GateNova code: both keep their own license, CC BY-NC-SA 4.0
+(THIRD_PARTY_NOTICES.md), free for personal and other non-commercial use.
+
+A company that turns on country blocking, the log's countries or a
+built-in DNS list needs a commercial license for that data, from the same contact below; a GateNova
+commercial license includes one only where it says so. Everything else in
+GateNova works without these lists, and the DNS filter also takes lists
+of your own choosing.
 
 ## Contact
 

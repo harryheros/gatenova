@@ -18,13 +18,17 @@ licensed commercially (see COMMERCIAL.md).
 The disk image is made of Debian packages, which keep their own licenses
 (many of them GPL): see docs/SOURCES.md for the list and their source code.
 
-The disk image also carries IPNova's country lists, used by country
-blocking. They are data, not part of GateNova or of novad, and are not
-under a permissive license: see "IPNova country lists" below.
+Two kinds of data are not part of GateNova or of novad, and are not under
+a permissive license. The disk image carries IPNova's country lists, used
+by country blocking and, when turned on, by the countries in the firewall
+log. The DNS filter downloads ShieldNova's lists when one
+of its built-in lists is on. See "IPNova country lists" and "ShieldNova
+DNS lists" below.
 
 | Data | Version | License | Where |
 |---|---|---|---|
 | IPNova country lists | the week the image was built | CC BY-NC-SA 4.0 | /usr/share/gatenova/countries.txt.gz |
+| ShieldNova DNS lists | downloaded daily | CC BY-NC-SA 4.0 | /var/lib/gatenova/dns-lists.json, only when used |
 
 When a dependency is added or updated, update this file (tests check
 that every Go module and every package the web interface depends on is
@@ -160,3 +164,22 @@ them. That file is shared under the same license.
 Non-commercial use, such as in a home, is allowed under that license.
 Commercial use, including use inside a company, needs IPNova's written
 permission: https://novaod.com/licensing or licensing@novaod.com.
+
+## ShieldNova DNS lists
+
+ShieldNova, Copyright (c) 2026 Harry (https://github.com/harryheros/shieldnova),
+licensed under the Creative Commons Attribution-NonCommercial-ShareAlike
+4.0 International License: https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+The DNS filter's built-in lists are ShieldNova's: "Malware & phishing" is
+shieldnova-security.txt; "Ads & trackers" is shieldnova-ads.txt and
+shieldnova-privacy.txt. GateNova downloads them from jsDelivr or GitHub,
+keeps the domains of each list's last good copy so that a failed download
+does not lift its blocks, and does not ship them in the disk image.
+
+Non-commercial use, such as in a home, is allowed under that license.
+Commercial use, including use inside a company, needs ShieldNova's written
+permission: https://novaod.com/licensing or licensing@novaod.com. The
+security list includes domains from abuse.ch URLhaus and ThreatFox, whose
+own terms apply to commercial use; ShieldNova's COMMERCIAL_LICENSE.md
+explains.

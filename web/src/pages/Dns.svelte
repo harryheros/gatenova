@@ -125,13 +125,13 @@
     </div>
     {#if dns.filter.enabled}
       <div class="presets">
-        <label class="chkcard"><input type="checkbox" bind:checked={dns.filter.malware} disabled={readOnly()} /><span><b>Malware &amp; phishing</b><span class="hint">Blocks known malware distribution, phishing, and command-and-control domains.</span></span></label>
-        <label class="chkcard"><input type="checkbox" bind:checked={dns.filter.ads} disabled={readOnly()} /><span><b>Ads &amp; trackers</b><span class="hint">Blocks advertising and telemetry domains with low false positives.</span></span></label>
+        <label class="chkcard"><input type="checkbox" bind:checked={dns.filter.malware} disabled={readOnly()} /><span><b>Malware &amp; phishing</b><span class="hint">Phishing, malware, and cryptomining domains.</span></span></label>
+        <label class="chkcard"><input type="checkbox" bind:checked={dns.filter.ads} disabled={readOnly()} /><span><b>Ads &amp; trackers</b><span class="hint">Ad networks and trackers, chosen so that sites keep working.</span></span></label>
       </div>
       <div class="field">
         <label for="fcl">Custom blocklist URLs (optional, one https:// URL per line)</label>
         <textarea id="fcl" class="input mono" rows="2" bind:value={customLists} disabled={readOnly()} placeholder="https://example.com/blocklist.txt" class:invalid={listErr} spellcheck="false"></textarea>
-        <span class="hint">Accepts hosts files, Adblock rules (||domain^), or plain domain lists. Refreshed automatically every 24 hours.</span>
+        <span class="hint">Hosts files, Adblock rules (||domain^), or plain domain lists, refreshed every 24 hours. For broader blocking, add a larger list such as <a href="https://github.com/hagezi/dns-blocklists" target="_blank" rel="noopener noreferrer">HaGeZi's</a>.</span>
         <span class="err">{listErr}</span>
       </div>
       <div class="grid2">
@@ -147,6 +147,9 @@
           <span class="err">{allowErr}</span>
         </div>
       </div>
+      {#if dns.filter.malware || dns.filter.ads}
+        <p class="muted small srcnote">Lists by ShieldNova, free for personal use. Business use needs a license: <a href="https://novaod.com/licensing" target="_blank" rel="noopener noreferrer">novaod.com/licensing</a>.</p>
+      {/if}
       {#if filterLive}
         <div class="row wrap fstat">
           <span class="muted small">{filterLive.updated ? `Lists updated ${since(filterLive.updated)} ago` : 'Lists update automatically after applying.'}{#if filterLive.error} · <span class="bad">{filterLive.error}</span>{/if}</span>
@@ -278,6 +281,8 @@
   .chkcard { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--border-2); border-radius: var(--radius-sm); background: var(--field); cursor: pointer; }
   .chkcard input { margin-top: 3px; flex: none; }
   .chkcard > span { display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; }
+  .srcnote { margin: 0; }
+  .srcnote a, .field .hint a { color: var(--accent-text); }
   .fstat { justify-content: space-between; align-items: center; gap: 10px; padding-top: 4px; border-top: 1px solid var(--border); }
   .topblk summary { cursor: pointer; font-size: 13px; color: var(--muted); }
   .topgrid { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }

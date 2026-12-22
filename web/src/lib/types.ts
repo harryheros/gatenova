@@ -282,7 +282,7 @@ export interface Status {
   }
   wans: WANStatus[]
   lans: { id: string; name: string; ifname: string; address: string; dhcp: boolean; dhcp_relay?: boolean; ipv6: string[]; rx_bps: number; tx_bps: number }[]
-  firewall: { rules: number; port_forwards: number; blocked: number; blocked_today: number; offload: boolean }
+  firewall: { rules: number; port_forwards: number; blocked: number; blocked_today: number; blocked_hours?: number[]; threat_ranges?: number; offload: boolean }
   qos: { enabled: boolean; lines: string[] }
   ipv6: { enabled: boolean; wan: string; prefix: string[] }
   dns: { upstream: string; servers: string[]; isp?: string[]; dnssec: boolean; encrypted?: EncryptedStatus; filter?: DNSFilterStatus }
@@ -377,7 +377,7 @@ export interface ConnState { proto: string; state: string; src: string; dst: str
 export interface CapturePacket { time: string; proto: string; src: string; dst: string; length: number; info?: string }
 export interface CaptureResult { interface: string; count: number; truncated?: boolean; filename: string; pcap: string; packets: CapturePacket[] }
 export interface Neighbor { ip: string; mac: string; dev: string; state: string }
-export interface LogEntry { time: string; rule: string; action?: 'pass' | 'block' | 'reject' | ''; in: string; out: string; src: string; dst: string; proto: string; sport: string; dport: string }
+export interface LogEntry { time: string; rule: string; action?: 'pass' | 'block' | 'reject' | ''; in: string; out: string; src: string; dst: string; proto: string; sport: string; dport: string; src_cc?: string; dst_cc?: string }
 
 export interface Me { name: string; role: 'admin' | 'viewer'; totp: boolean; created: string; last_login?: string; ip?: string; since?: string }
 

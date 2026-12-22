@@ -12,6 +12,7 @@
   import TrafficChart from '../components/TrafficChart.svelte'
   import TopDevices from '../components/TopDevices.svelte'
   import Sparkline from '../components/Sparkline.svelte'
+  import HourBars from '../components/HourBars.svelte'
   import CommandTopo from '../components/CommandTopo.svelte'
   import RingGauge from '../components/RingGauge.svelte'
   import { encryptedLabel } from '../lib/dns'
@@ -134,12 +135,17 @@
     : ({ ok: 'Encrypted DNS on', fallback: 'Encrypted DNS: fallback in use', down: 'Encrypted DNS not answering', starting: 'Encrypted DNS starting' })[s.dns.encrypted.state])
   // An update has its own tile; here only when one is waiting.
   const updateLabel = $derived(s?.update_installed ? `Reboot for v${s.update_installed}` : s?.update_available ? `Update to v${s.update_available} available` : '')
+  const countries = $derived(cfg?.firewall.countries)
+  const countriesOn = $derived(Boolean(countries?.enabled && countries.codes.length))
+  const many = (n: number, one: string, more: string) => `${n.toLocaleString()} ${n === 1 ? one : more}`
+  // What each protection holds, where the status says so.
   const checks = $derived([
-    { ok: dnsEncOk, text: encLabel, path: '/services/dns' },
-    { ok: !!s?.dns.dnssec, text: s?.dns.dnssec ? 'DNSSEC on' : 'DNSSEC off', path: '/services/dns' },
-    { ok: threatsOn, text: threatsOn ? 'Threat feeds on' : 'Threat feeds off', path: '/firewall/threats' },
-    { ok: dnsFilterOn, text: dnsFilterOn ? 'DNS filtering on' : 'DNS filtering off', path: '/services/dns' },
-    ...(updateLabel ? [{ ok: false, text: updateLabel, path: '/system/update' }] : []),
+    { ok: dnsEncOk, text: encLabel, path: '/services/dns', value: '' },
+    { ok: !!s?.dns.dnssec, text: s?.dns.dnssec ? 'DNSSEC on' : 'DNSSEC off', path: '/services/dns', value: '' },
+    { ok: threatsOn, text: threatsOn ? 'Threat feeds on' : 'Threat feeds off', path: '/firewall/threats', value: threatsOn && s?.firewall.threat_ranges ? many(s.firewall.threat_ranges, 'range', 'ranges') : '' },
+    ...(countriesOn ? [{ ok: true, text: 'Country blocking on', path: '/firewall/countries', value: countries!.mode === 'allow' ? many(countries!.codes.length, 'country allowed', 'countries allowed') : many(countries!.codes.length, 'country', 'countries') }] : []),
+    { ok: dnsFilterOn, text: dnsFilterOn ? 'DNS filtering on' : 'DNS filtering off', path: '/services/dns', value: dnsFilterOn && s?.dns.filter?.rules ? many(s.dns.filter.rules, 'domain', 'domains') : '' },
+    ...(updateLabel ? [{ ok: false, text: updateLabel, path: '/system/update', value: '' }] : []),
   ])
 
   function splitRate(v: number): [string, string] {
@@ -360,12 +366,14 @@
             <a class="link" href="#/firewall/exposure">Audit <Icon name="chevron" size={13} /></a>
           </div>
           <div class="posture-body">
+            {#if s.firewall.blocked_hours?.length}<HourBars values={s.firewall.blocked_hours} />{/if}
             <ul class="p-checks">
               {#each checks as ch}
                 <li>
                   <a href={'#' + ch.path}>
                     <span class="chk" class:ok={ch.ok} class:tip={!ch.ok}><Icon name={ch.ok ? 'check' : 'chevron'} size={12} stroke={2.8} /></span>
-                    <span>{ch.text}</span>
+                    <span class="pt">{ch.text}</span>
+                    {#if ch.value}<span class="pv">{ch.value}</span>{/if}
                   </a>
                 </li>
               {/each}
@@ -590,9 +598,11 @@
   :global(:root[data-theme='dark']) .rv.accent { text-shadow: 0 0 18px rgba(34, 211, 238, 0.65); }
 
   .right-col { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
-  .posture-body { display: flex; align-items: center; gap: 18px; padding: 16px 20px 18px; }
-  .p-checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 9px; flex: 1; min-width: 0; }
+  .posture-body { display: flex; flex-direction: column; gap: 16px; padding: 16px 20px 18px; }
+  .p-checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 9px; min-width: 0; }
   .p-checks a { display: flex; align-items: center; gap: 9px; font-size: 13px; color: var(--muted); }
+  .pt { flex: 1; min-width: 0; }
+  .pv { color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .p-checks a:hover { color: var(--text); }
   .chk {
     width: 19px; height: 19px; border-radius: 50%; display: grid; place-items: center; flex: none;
@@ -694,7 +704,7 @@
     .chip span { font-size: clamp(9px, 2.35vw, 10.5px); line-height: 1.25; font-weight: 500; letter-spacing: 0; text-transform: none; }
     .chip b { flex: 0 0 100%; min-width: 0; text-align: center; font-size: clamp(10px, 2.7vw, 12px); line-height: 1.25; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .cmd-body { padding: 4px 10px 12px; }
-    .posture-body { flex-direction: column; align-items: center; padding: 14px; }
+    .posture-body { padding: 14px; }
     .p-checks { width: 100%; }
     .wan { flex-wrap: wrap; }
     .wr { align-items: flex-start; text-align: left; }

@@ -77,6 +77,10 @@ type countryState struct {
 	failures int
 	lastErr  string
 	busy     bool
+	// idx: every country's ranges, for the log, built the first time it
+	// is asked for; idxNext: when to try again after the lists failed.
+	idx     *countries.Index
+	idxNext time.Time
 }
 
 // countrySelection is the lists of the chosen countries.
@@ -507,6 +511,66 @@ func countryChecks(sel *countrySelection, cb config.Countries) (in, out func(net
 	return in, out
 }
 
+// demoLogSources are the dry run's log sources and the blocks they are in,
+// as IPNova 4.3.0 lists them.
+var demoLogSources = []struct{ addr, block, cc string }{
+	{"89.248.165.50", "89.248.160.0/20", "NL"},
+	{"61.177.172.10", "61.128.0.0/10", "CN"},
+	{"162.142.125.10", "162.142.124.0/23", "US"},
+	{"45.155.205.33", "45.155.204.0/23", "RU"},
+	{"193.32.162.9", "193.32.160.0/22", "RO"},
+	{"141.98.11.5", "141.98.8.0/22", "LT"},
+}
+
+// countryIndex is every country's ranges, read from the built-in lists
+// (or, without them, the last download) the first time the log shows
+// countries, and kept: about 3 MiB.
+func (a *Agent) countryIndex() *countries.Index {
+	a.country.mu.Lock()
+	defer a.country.mu.Unlock()
+	if a.country.idx != nil || time.Now().Before(a.country.idxNext) {
+		return a.country.idx
+	}
+	var l *countries.Lists
+	if a.sys.DryRun() {
+		l = &countries.Lists{V4: map[string][]string{}, V6: map[string][]string{}}
+		for _, s := range demoLogSources {
+			l.V4[s.cc] = append(l.V4[s.cc], s.block)
+		}
+	} else {
+		for _, path := range []string{countries.SnapshotPath, countryOnlinePath} {
+			if b, err := a.sys.ReadFile(path); err == nil {
+				if l, err = countries.Read(bytes.NewReader(b), nil); err == nil {
+					break
+				}
+			}
+		}
+	}
+	if l == nil {
+		a.country.idxNext = time.Now().Add(10 * time.Minute)
+		return nil
+	}
+	a.country.idx = countries.NewIndex(l)
+	return a.country.idx
+}
+
+// markCountries notes where each entry's public addresses are registered.
+func (a *Agent) markCountries(es []LogEntry) {
+	x := a.countryIndex()
+	if x == nil {
+		return
+	}
+	cc := func(s string) string {
+		if addr, err := netip.ParseAddr(s); err == nil {
+			return x.Lookup(addr)
+		}
+		return ""
+	}
+	for i := range es {
+		es[i].SrcCC, es[i].DstCC = cc(es[i].Src), cc(es[i].Dst)
+	}
+}
+
 // demoCountries are the countries the dry run offers.
 var demoCountries = []string{"AU", "BR", "CA", "CN", "DE", "FR", "GB", "HK", "IN", "IR", "JP", "KP", "KR", "NL", "RU", "SG", "TW", "UA", "US", "VN"}
 
@@ -525,7 +589,7 @@ func (a *Agent) countryInfo(cfg *config.Config) *CountryInfo {
 	cb := cfg.Firewall.Countries
 	on := gen.CountryBlocking(cfg)
 	if a.sys.DryRun() {
-		info := &CountryInfo{Enabled: on, Available: demoCountries, Version: "4.2.2", Date: time.Date(2026, 12, 21, 8, 55, 22, 0, time.UTC)}
+		info := &CountryInfo{Enabled: on, Available: demoCountries, Version: "4.3.0", Date: time.Date(2026, 12, 22, 12, 42, 15, 0, time.UTC)}
 		if on {
 			info.IPv4, info.IPv6, info.Blocked = 1840*len(cb.Codes), 610*len(cb.Codes), 64
 			a.country.mu.Lock()

@@ -2,6 +2,8 @@ package agent
 
 import (
 	"encoding/json"
+
+	"gatenova/internal/config"
 	"net/http/httptest"
 	"net/netip"
 	"os"
@@ -326,5 +328,56 @@ func TestBlockedToday(t *testing.T) {
 	v.countBlocked(530)
 	if got := v.BlockedToday(); got != 20 {
 		t.Fatalf("the next day: %d, want 20", got)
+	}
+}
+
+// The day's drops by local hour, for the chart beside the count: kept
+// across a restart, emptied at midnight, and ending with the current hour,
+// so the chart knows the time where the firewall is.
+func TestBlockedHours(t *testing.T) {
+	loc := time.FixedZone("UTC-8", -8*3600)
+	day := time.Date(2026, 12, 22, 9, 15, 0, 0, loc)
+	u := newUsage(filepath.Join(t.TempDir(), "usage.json"))
+	u.rollover(day, loc, nil)
+	u.countBlocked(10)
+	u.countBlocked(40) // 30 in the 9 o'clock hour
+	u.rollover(day.Add(time.Hour), loc, nil)
+	u.countBlocked(45) // 5 at 10
+	h := u.BlockedHours()
+	if len(h) != 11 || h[9] != 30 || h[10] != 5 || h[8] != 0 {
+		t.Fatalf("hours %v", h)
+	}
+	if err := u.save(); err != nil {
+		t.Fatal(err)
+	}
+	v := newUsage(u.path)
+	if err := v.load(); err != nil {
+		t.Fatal(err)
+	}
+	v.rollover(day.Add(time.Hour+10*time.Minute), loc, nil)
+	if h := v.BlockedHours(); len(h) != 11 || h[9] != 30 || h[10] != 5 {
+		t.Fatalf("after a restart: %v", h)
+	}
+	v.rollover(day.Add(15*time.Hour), loc, nil) // 00:15 the next day
+	v.countBlocked(1)
+	v.countBlocked(8)
+	if h := v.BlockedHours(); len(h) != 1 || h[0] != 7 {
+		t.Fatalf("the next day: %v", h)
+	}
+}
+
+// The dashboard's protection card shows how many ranges the threat feeds
+// hold, read from memory and not from the firewall.
+func TestStatusThreatRanges(t *testing.T) {
+	a := New(liveDry{&Dry{Root: t.TempDir()}}, "test")
+	cfg := config.Default([]string{"eth0", "eth1"})
+	a.running, a.candidate = cfg, cfg.Clone()
+	a.threatFeeds.ipv4, a.threatFeeds.ipv6 = 10, 2
+	if got := a.Status().Firewall.ThreatRanges; got != 0 {
+		t.Fatalf("feeds off: %d", got)
+	}
+	cfg.Firewall.ThreatFeeds.Enabled = true
+	if got := a.Status().Firewall.ThreatRanges; got != 12 {
+		t.Fatalf("feeds on: %d", got)
 	}
 }
