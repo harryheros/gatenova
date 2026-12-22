@@ -1,5 +1,15 @@
 # GateNova Changelog
 
+## 1.3.6 (2026-12-22)
+
+Country lists are taken only with IPNova's signature, and country blocking says when it has nothing to add on the way in. The settings file is that of 1.3.5, so going back from the boot menu keeps every setting.
+
+- **Signed country lists**: IPNova now signs the checksums of its data (`SHA256SUMS.sig`, Ed25519), and GateNova checks that signature with the public keys it carries, both when it fetches newer lists and when an image is built. Before, the lists only had to match a checksum file from the same place, so a CDN or mirror that changed both would have been believed. Unsigned or wrongly signed lists are refused and the ones in use stay; until IPNova's data carries a signature, updates wait. More than one key can be carried, for a change of key.
+
+- **Country blocking**: with nothing open to the internet (no port forward, WireGuard server, UPnP or pass rule on a WAN), new connections from outside are blocked anyway, and the page now says so. The note stays away while *Block the way out too* is on, since that still stops devices here reaching the chosen countries. That option now says it covers address blocks registered in those countries, and that some sites and apps may stop working.
+- What counts as open to the internet is decided beside the code that writes the firewall rules, and a test fails if a feature ever lets new traffic in from a WAN without being counted. **Internet Exposure** uses the same checks, so it no longer lists a port forward or pass rule on a WAN that is off, for which no firewall rule exists.
+- COMMERCIAL.md: country blocking, the log's countries and the built-in DNS lists are off until you turn them on.
+
 ## 1.3.5 (2026-12-22)
 
 Protection you can see: the day's blocks hour by hour, what each protection holds, and where blocked addresses are registered. The DNS filter's built-in lists work again. The settings file is that of 1.3.4, so going back from the boot menu keeps every setting.

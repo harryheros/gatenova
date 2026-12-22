@@ -156,6 +156,7 @@ The lists show the country an address block is registered in, taken from
 the delegation files of APNIC, ARIN, RIPE NCC, LACNIC and AFRINIC and
 nothing else (IPNova's global dataset, 4.3.0 and later; GateNova refuses
 older lists). They include IPNova's RFC 5737 canaries, which never route.
+GateNova takes them only with IPNova's signature (SHA256SUMS.sig).
 
 Changes: GateNova puts the lists of all countries into one gzip file
 (internal/countries) and leaves the blocks themselves as IPNova publishes

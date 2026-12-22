@@ -41,16 +41,18 @@ GateNova (docs/SOURCES.md).
 ## Country and DNS lists
 
 Country blocking, and the countries the firewall log can show, use
-IPNova's country lists, which the disk image carries. The DNS filter's built-in lists, "Malware & phishing" and "Ads &
-trackers", are ShieldNova's, downloaded when they are on. Neither is
-GateNova code: both keep their own license, CC BY-NC-SA 4.0
-(THIRD_PARTY_NOTICES.md), free for personal and other non-commercial use.
+IPNova's country lists, which the disk image carries. The DNS filter's
+built-in lists, "Malware & phishing" and "Ads & trackers", are
+ShieldNova's, downloaded when they are on. Neither is GateNova code: both
+keep their own license, CC BY-NC-SA 4.0 (THIRD_PARTY_NOTICES.md), free for
+personal and other non-commercial use.
 
-A company that turns on country blocking, the log's countries or a
-built-in DNS list needs a commercial license for that data, from the same contact below; a GateNova
-commercial license includes one only where it says so. Everything else in
-GateNova works without these lists, and the DNS filter also takes lists
-of your own choosing.
+All three are off until you turn them on. A company that turns on country
+blocking, the log's countries or a built-in DNS list needs a commercial
+license for that data, from the same contact below; a GateNova commercial
+license includes one only where it says so. Everything else in GateNova
+works without these lists, and the DNS filter also takes lists of your own
+choosing.
 
 ## Contact
 

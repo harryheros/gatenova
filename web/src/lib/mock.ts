@@ -176,7 +176,7 @@ const needsConfirm = (c: Change[]) => c.some(x => ['wan', 'lan', 'rule', 'alias'
 function state(): RouterState {
   const changes = diff(running, candidate)
   return {
-    running: clone(running), candidate: clone(candidate), changes, needs_confirm: needsConfirm(changes), version: '1.3.5',
+    running: clone(running), candidate: clone(candidate), changes, needs_confirm: needsConfirm(changes), version: '1.3.6',
     confirm_seconds: confirmWindow(running, candidate),
     confirm: confirm ? { deadline: new Date(confirm.deadline).toISOString(), seconds: confirm.seconds, changes: confirm.changes } : undefined,
   }
@@ -332,6 +332,17 @@ let blocked = 1184
 // novad's dry run.
 const logSources: [string, string][] = [['89.248.165.50', 'NL'], ['61.177.172.10', 'CN'], ['162.142.125.10', 'US'], ['45.155.205.33', 'RU'], ['193.32.162.9', 'RO'], ['141.98.11.5', 'LT']]
 
+// What the settings let in from the internet, as novad's gen.InboundAllowed.
+function inboundAllowed(): string[] {
+  const wans = new Set(running.wans.filter(w => w.enabled).map(w => w.id))
+  const out: string[] = []
+  if (running.port_forwards.some(p => p.enabled && (p.wan === 'any' || wans.has(p.wan)))) out.push('port_forwards')
+  if (running.wireguard?.enabled) out.push('wireguard')
+  if (running.upnp?.enabled && wans.has(running.upnp.wan) && running.upnp.lans.length) out.push('upnp')
+  if (running.firewall.rules.some(r => r.enabled && r.action === 'pass' && wans.has(r.interface))) out.push('wan_rules')
+  return out
+}
+
 function threatSizes() {
   const tf = running.firewall.threat_feeds
   if (!tf?.enabled) return { ipv4: 0, ipv6: 0 }
@@ -358,7 +369,7 @@ function status(): Status {
   const ips: Record<string, string> = { wan1: '203.0.113.45', wan2: '100.64.12.34', wan3: '192.0.2.10' }
   const balance = running.multiwan.mode === 'balance'
   return {
-    system: { hostname: running.system.hostname, version: '1.3.5', uptime_sec: Math.floor((Date.now() - started) / 1000), cpu_pct: Math.round(30 + Math.random() * 60) / 10, cpus: 4, mem_total: 8 * 1024 ** 3, mem_used: 612 * 1024 ** 2, load1: 0.12, temp_c: 41 + Math.random() * 2, conntrack: 1834 + Math.floor(Math.random() * 40), conntrack_max: 262144, kernel: '6.12.48-amd64', dry_run: true },
+    system: { hostname: running.system.hostname, version: '1.3.6', uptime_sec: Math.floor((Date.now() - started) / 1000), cpu_pct: Math.round(30 + Math.random() * 60) / 10, cpus: 4, mem_total: 8 * 1024 ** 3, mem_used: 612 * 1024 ** 2, load1: 0.12, temp_c: 41 + Math.random() * 2, conntrack: 1834 + Math.floor(Math.random() * 40), conntrack_max: 262144, kernel: '6.12.48-amd64', dry_run: true },
     wans: running.wans.map(w => {
       const down = heldWANs.has(w.id), connecting = (connectingWANs.get(w.id) ?? 0) > Date.now()
       const live = running.wans.filter(x => x.enabled && !heldWANs.has(x.id))
@@ -848,7 +859,7 @@ export async function mockFetch(method: string, path: string, body: any): Promis
     case 'POST /v1/firewall/countries/refresh': {
       const cb = running.firewall.countries
       const on = !!cb?.enabled && cb.codes.length > 0
-      const base = { available: mockCountries, version: '4.3.0', date: '2026-12-22T12:42:15Z', online: false, blocked: 0, ipv4: 0, ipv6: 0 }
+      const base = { available: mockCountries, version: '4.4.0', date: '2026-12-22T16:45:20Z', online: false, blocked: 0, ipv4: 0, ipv6: 0, inbound: inboundAllowed() }
       if (!on) return json(200, { ...base, enabled: false })
       const size = (c: string) => mockCountrySizes[c] ?? 180 + (c.charCodeAt(0) * 7 + c.charCodeAt(1)) % 400
       const ipv4 = cb.codes.reduce((n, c) => n + size(c), 0)
@@ -884,8 +895,8 @@ export async function mockFetch(method: string, path: string, body: any): Promis
         virtual_ips: ha.virtual_ips,
       })
     }
-    case 'GET /v1/system/update': return json(200, { current: '1.3.5', available: running.update.offline || mockInstalled ? '' : '1.3.6', installed: mockInstalled || undefined, output: '', supported: true, offline: running.update.offline, source: running.update.url, staged: staged ?? undefined })
-    case 'POST /v1/system/update': mockInstalled = '1.3.6'; addEvent('success', 'GateNova 1.3.6 installed; reboot to switch to it'); return json(200, { output: 'Installed 1.3.5.' })
+    case 'GET /v1/system/update': return json(200, { current: '1.3.6', available: running.update.offline || mockInstalled ? '' : '1.3.7', installed: mockInstalled || undefined, output: '', supported: true, offline: running.update.offline, source: running.update.url, staged: staged ?? undefined })
+    case 'POST /v1/system/update': mockInstalled = '1.3.7'; addEvent('success', 'GateNova 1.3.7 installed; reboot to switch to it'); return json(200, { output: 'Installed 1.3.7.' })
     case 'POST /v1/system/update/upload': {
       const m = /^gatenova-(\d[\w.+~-]*)\.update$/.exec(body?.name ?? '')
       if (!m) return json(422, { error: 'this is not a GateNova update file (gatenova-<version>.update)' })

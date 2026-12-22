@@ -927,3 +927,19 @@ func TestLicenseNotesWhereDataIsUsed(t *testing.T) {
 		}
 	}
 }
+
+// With nothing let in from the internet, the country page says that new
+// connections from outside are blocked anyway, and claims nothing about
+// what its counts would have been.
+func TestCountryPageSaysWhatIsBlockedAnyway(t *testing.T) {
+	s := readSrc(t, "src/pages/Countries.svelte")
+	for _, want := range []string{
+		"status?.inbound?.length === 0",
+		"With the current settings nothing is open to the internet, so new connections from outside are blocked with or without country blocking.",
+		"Some sites and apps may stop working.",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("Countries.svelte lacks %q", want)
+		}
+	}
+}

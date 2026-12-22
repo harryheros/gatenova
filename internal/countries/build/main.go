@@ -3,8 +3,9 @@
 //
 //	go run ./internal/countries/build <ipnova data directory> <output file>
 //
-// Every list must match its checksum in SHA256SUMS and its count in
-// meta.json, so a damaged or half-updated copy stops the build.
+// SHA256SUMS must carry IPNova's signature (countries.SigName), and every
+// list must match its checksum and its count in meta.json, so a changed,
+// damaged or half-updated copy stops the build.
 package main
 
 import (
@@ -33,6 +34,13 @@ func main() {
 func build(dir, out string) error {
 	raw, err := os.ReadFile(filepath.Join(dir, "SHA256SUMS"))
 	if err != nil {
+		return err
+	}
+	sig, err := os.ReadFile(filepath.Join(dir, countries.SigName))
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err := countries.VerifySums(raw, sig); err != nil {
 		return err
 	}
 	sums := countries.ParseSums(bytes.NewReader(raw))

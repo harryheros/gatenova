@@ -3,7 +3,9 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"net/http"
@@ -11,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +21,7 @@ import (
 
 	"gatenova/internal/config"
 	"gatenova/internal/countries"
+	"gatenova/internal/gen"
 )
 
 var (
@@ -107,15 +111,30 @@ func newIPNova(date time.Time, lists map[string]string) *ipnova {
 	return n
 }
 
+// testIPNovaKey signs the test copies; TestMain makes it the trusted key.
+func testIPNovaKey() ed25519.PrivateKey {
+	return ed25519.NewKeyFromSeed([]byte("gatenova test key, not for use!!"))
+}
+
+// sign writes SHA256SUMS and IPNova's signature of it, as IPNova does.
 func (n *ipnova) sign() {
 	var sums strings.Builder
 	for path, body := range n.files {
-		if path != "SHA256SUMS" {
+		if path != "SHA256SUMS" && path != countries.SigName {
 			s := sha256.Sum256([]byte(body))
 			fmt.Fprintf(&sums, "%s  %s\n", hex.EncodeToString(s[:]), path)
 		}
 	}
 	n.files["SHA256SUMS"] = sums.String()
+	n.files[countries.SigName] = base64.StdEncoding.EncodeToString(ed25519.Sign(testIPNovaKey(), []byte(sums.String()))) + "\n"
+}
+
+// resum rewrites SHA256SUMS without signing it, as a copy that was
+// tampered with would.
+func (n *ipnova) resum() {
+	sig := n.files[countries.SigName]
+	n.sign()
+	n.files[countries.SigName] = sig
 }
 
 func (n *ipnova) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -157,11 +176,26 @@ func TestFetchCountries(t *testing.T) {
 	if l, err := fetchCountries(ctx, srv.Client(), base, "GateNova/test", []string{"DE", "RU"}, have); l != nil || err != nil {
 		t.Errorf("up to date, but fetched %v %v", l, err)
 	}
-	if strings.Join(src.gets, ",") != "SHA256SUMS,meta.json" {
+	if strings.Join(src.gets, ",") != "SHA256SUMS,SHA256SUMS.sig,meta.json" {
 		t.Errorf("fetched %v", src.gets)
 	}
 
 	have = selectCountries(testSnapshot(), nil, []string{"RU", "DE"})
+	// A copy that changed a list and its checksum, but cannot sign.
+	good := src.files["country/ipv4/RU.txt"]
+	src.files["country/ipv4/RU.txt"] = "5.3.0.0/16\n5.9.0.0/16\n"
+	src.resum()
+	if _, err := fetchCountries(ctx, srv.Client(), base, "", []string{"RU"}, have); err == nil || !strings.Contains(err.Error(), "not signed") {
+		t.Errorf("unsigned change: %v", err)
+	}
+	// No signature at all.
+	src.files["country/ipv4/RU.txt"] = good
+	src.sign()
+	delete(src.files, countries.SigName)
+	if _, err := fetchCountries(ctx, srv.Client(), base, "", []string{"RU"}, have); err == nil || !strings.Contains(err.Error(), "signature") {
+		t.Errorf("no signature: %v", err)
+	}
+	src.sign()
 	// A list that does not match its checksum (a mirror caught mid-update).
 	src.files["country/ipv4/RU.txt"] = "5.3.0.0/16\n5.9.0.0/16\n"
 	if _, err := fetchCountries(ctx, srv.Client(), base, "", []string{"RU"}, have); err == nil || !strings.Contains(err.Error(), "checksum") {
@@ -292,5 +326,55 @@ func TestFirewallLogCountries(t *testing.T) {
 	a.markCountries(e)
 	if e[0].SrcCC != "US" {
 		t.Error("the lists were read again, not kept")
+	}
+}
+
+// The country page says when nothing is let in from the internet: what it
+// blocks coming in would be dropped anyway.
+func TestCountryStatusSaysWhatIsLetIn(t *testing.T) {
+	for _, dry := range []bool{false, true} {
+		d := &Dry{Root: t.TempDir()}
+		var a *Agent
+		if dry {
+			a = New(d, "test")
+		} else {
+			a = New(liveDry{d}, "test")
+		}
+		cfg := config.Default([]string{"eth0", "eth1"})
+		a.running = cfg
+		if got := a.CountryStatus().Inbound; got == nil || len(got) != 0 {
+			t.Errorf("dry=%v: a new install lets in %v", dry, got)
+		}
+		cfg.WireGuard.Enabled = true
+		if got := a.CountryStatus().Inbound; !reflect.DeepEqual(got, []string{"wireguard"}) {
+			t.Errorf("dry=%v: with WireGuard on: %v", dry, got)
+		}
+	}
+}
+
+// The Internet Exposure page and the country page agree on what is open: a
+// port forward or pass rule on a WAN that is off writes no firewall rule,
+// so it is listed on neither.
+func TestExposureAgreesWithInboundAllowed(t *testing.T) {
+	a := New(liveDry{&Dry{Root: t.TempDir()}}, "test")
+	cfg := config.Default([]string{"eth0", "eth1", "eth2"})
+	cfg.WANs = append(cfg.WANs, config.WAN{ID: "wan2", Name: "Spare", Device: "eth2", Type: config.WANDHCP, Enabled: false})
+	cfg.PortForwards = []config.PortForward{{ID: "nas", Name: "NAS", Enabled: true, WAN: "wan2", Protocol: "tcp", ExternalPort: "8443", InternalIP: "192.168.1.10"}}
+	cfg.Firewall.Rules = append(cfg.Firewall.Rules, config.Rule{ID: "ssh", Interface: "wan2", Enabled: true, Action: config.ActPass, Protocol: "tcp", Source: "any", Destination: "self", DestPort: "2222"})
+	a.running = cfg
+	ex := a.Exposure()
+	if len(ex.Forwards) != 0 || len(ex.WANRules) != 0 {
+		t.Errorf("listed on a WAN that is off: %+v %+v", ex.Forwards, ex.WANRules)
+	}
+	if got := gen.InboundAllowed(cfg); len(got) != 0 {
+		t.Errorf("InboundAllowed = %v", got)
+	}
+	cfg.WANs[len(cfg.WANs)-1].Enabled = true
+	ex = a.Exposure()
+	if len(ex.Forwards) != 1 || len(ex.WANRules) != 1 {
+		t.Errorf("with the WAN on: %+v %+v", ex.Forwards, ex.WANRules)
+	}
+	if got := gen.InboundAllowed(cfg); !reflect.DeepEqual(got, []string{"port_forwards", "wan_rules"}) {
+		t.Errorf("with the WAN on: InboundAllowed = %v", got)
 	}
 }

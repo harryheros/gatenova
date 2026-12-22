@@ -60,6 +60,9 @@ type CountryInfo struct {
 	Blocked uint64    `json:"blocked"`
 	Checked time.Time `json:"checked,omitzero"`
 	Error   string    `json:"error,omitempty"`
+	// Inbound: what the settings let in from the internet (gen.InboundAllowed).
+	// Empty: what country blocking stops coming in would be dropped anyway.
+	Inbound []string `json:"inbound"`
 }
 
 type countryState struct {
@@ -362,10 +365,11 @@ func (a *Agent) RefreshCountries() (*CountryInfo, error) {
 }
 
 // fetchCountries fetches the chosen countries' lists from a copy of
-// IPNova's data branch, when it has newer ones than have. Every file must
-// match SHA256SUMS and every list its count in meta.json; a large list
-// that shrank to less than half is refused, so a damaged copy never opens
-// up a country. It returns nil when nothing is newer.
+// IPNova's data branch, when it has newer ones than have. SHA256SUMS must
+// carry IPNova's signature, every file must match it and every list its
+// count in meta.json; a large list that shrank to less than half is
+// refused, so neither a changed nor a damaged copy can open up a country.
+// It returns nil when nothing is newer.
 func fetchCountries(ctx context.Context, hc *http.Client, base, ua string, codes []string, have *countrySelection) (*countries.Lists, error) {
 	get := func(name string, limit int64) ([]byte, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+name, nil)
@@ -394,6 +398,13 @@ func fetchCountries(ctx context.Context, hc *http.Client, base, ua string, codes
 	}
 	raw, err := get("SHA256SUMS", maxCountrySums)
 	if err != nil {
+		return nil, err
+	}
+	sig, err := get(countries.SigName, 1024)
+	if err != nil {
+		return nil, fmt.Errorf("%w (%v)", countries.ErrNoSignature, err)
+	}
+	if err := countries.VerifySums(raw, sig); err != nil {
 		return nil, err
 	}
 	sums := countries.ParseSums(bytes.NewReader(raw))
@@ -588,8 +599,9 @@ func (a *Agent) CountryStatus() *CountryInfo {
 func (a *Agent) countryInfo(cfg *config.Config) *CountryInfo {
 	cb := cfg.Firewall.Countries
 	on := gen.CountryBlocking(cfg)
+	inbound := gen.InboundAllowed(cfg)
 	if a.sys.DryRun() {
-		info := &CountryInfo{Enabled: on, Available: demoCountries, Version: "4.3.0", Date: time.Date(2026, 12, 22, 12, 42, 15, 0, time.UTC)}
+		info := &CountryInfo{Enabled: on, Available: demoCountries, Version: "4.4.0", Date: time.Date(2026, 12, 22, 16, 45, 20, 0, time.UTC), Inbound: inbound}
 		if on {
 			info.IPv4, info.IPv6, info.Blocked = 1840*len(cb.Codes), 610*len(cb.Codes), 64
 			a.country.mu.Lock()
@@ -615,6 +627,7 @@ func (a *Agent) countryInfo(cfg *config.Config) *CountryInfo {
 		Version:   a.country.snapVer,
 		Date:      a.country.snapDate,
 		Checked:   a.country.checked,
+		Inbound:   inbound,
 	}
 	if on {
 		info.IPv4, info.IPv6, info.Error = a.country.ipv4, a.country.ipv6, a.country.lastErr

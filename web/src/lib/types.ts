@@ -357,6 +357,9 @@ export interface CountryStatus {
   blocked: number
   checked?: string
   error?: string
+  // What the settings let in from the internet: port_forwards, wireguard,
+  // upnp, wan_rules. Empty: what is blocked coming in is dropped anyway.
+  inbound?: string[]
 }
 export interface ThreatFeedStatus {
   enabled: boolean

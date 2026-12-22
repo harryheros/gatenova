@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"gatenova/internal/config"
+	"gatenova/internal/gen"
 )
 
 // Diagnostics run fixed programs with validated arguments only.
@@ -477,7 +478,7 @@ func (a *Agent) Exposure() Exposure {
 		return id
 	}
 	for _, pf := range cfg.PortForwards {
-		if !pf.Enabled {
+		if !gen.ForwardOpen(cfg, &pf) {
 			continue
 		}
 		target := pf.InternalIP
@@ -487,7 +488,7 @@ func (a *Agent) Exposure() Exposure {
 		ex.Forwards = append(ex.Forwards, ExposedForward{Name: pf.Name, WAN: wanName(pf.WAN), Protocol: strings.ToUpper(pf.Protocol), Port: pf.ExternalPort, Target: target, Source: pf.Source})
 	}
 	for _, r := range cfg.Firewall.Rules {
-		if !r.Enabled || r.Action != config.ActPass || cfg.FindWAN(r.Interface) == nil {
+		if !gen.WANPass(cfg, &r) {
 			continue
 		}
 		ex.WANRules = append(ex.WANRules, ExposedRule{ID: r.ID, WAN: wanName(r.Interface), Description: r.Description, Protocol: r.Protocol, Destination: r.Destination, Port: r.DestPort})
@@ -582,7 +583,7 @@ func listenerOpenFromWAN(cfg *config.Config, l Listener) bool {
 		return true
 	}
 	for _, r := range cfg.Firewall.Rules {
-		if !r.Enabled || r.Action != config.ActPass || cfg.FindWAN(r.Interface) == nil {
+		if !gen.WANPass(cfg, &r) {
 			continue
 		}
 		if r.Destination != "self" && r.Destination != "any" {

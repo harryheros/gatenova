@@ -362,7 +362,7 @@ func RenderNft(c *config.Config, st *NftState) string {
 		}
 	}
 	for _, pf := range c.PortForwards {
-		if !pf.Enabled || !wanEnabled(c, pf.WAN) {
+		if !ForwardOpen(c, &pf) {
 			continue
 		}
 		for _, proto := range expandProto(pf.Protocol) {
@@ -504,7 +504,7 @@ func RenderNft(c *config.Config, st *NftState) string {
 	w(1, "chain prerouting_nat {")
 	w(2, "type nat hook prerouting priority dstnat; policy accept;")
 	for _, pf := range c.PortForwards {
-		if !pf.Enabled || !wanEnabled(c, pf.WAN) {
+		if !ForwardOpen(c, &pf) {
 			continue
 		}
 		src, ok := endpointExpr(c, "saddr", pf.Source, v4)
@@ -926,6 +926,20 @@ func endpointExpr(c *config.Config, dir, s string, f fam) (string, bool) {
 	}
 }
 
+// ForwardOpen reports a port forward the ruleset writes: enabled, on a WAN
+// that is on. The Internet Exposure page and InboundAllowed use it too.
+func ForwardOpen(c *config.Config, pf *config.PortForward) bool {
+	return pf.Enabled && wanEnabled(c, pf.WAN)
+}
+
+// WANPass reports a pass rule the ruleset writes on a WAN that is on.
+func WANPass(c *config.Config, r *config.Rule) bool {
+	if !r.Enabled || r.Action != config.ActPass || r.Interface == "any" {
+		return false
+	}
+	return wanEnabled(c, r.Interface)
+}
+
 func wanEnabled(c *config.Config, id string) bool {
 	if id == "any" {
 		return len(c.EnabledWANs()) > 0
@@ -966,6 +980,36 @@ func nftPort(p string) string {
 		return "@p_" + strings.TrimPrefix(p, "alias:")
 	}
 	return p
+}
+
+// InboundAllowed names what the settings let in from the internet (not what
+// is open at this moment), in the order the ruleset checks them: "port_forwards", "wireguard", "upnp"
+// (devices may open ports at any moment) and "wan_rules" (pass rules on a
+// WAN). Empty: a new connection from a WAN meets only the default drop, so
+// what wan_guard blocks (countries, threat feeds) would be dropped anyway.
+// Every rule RenderNft writes that accepts new traffic on a WAN must be
+// one of these (TestInboundAllowedCoversEveryWANAccept).
+func InboundAllowed(c *config.Config) []string {
+	out := []string{}
+	for i := range c.PortForwards {
+		if ForwardOpen(c, &c.PortForwards[i]) {
+			out = append(out, "port_forwards")
+			break
+		}
+	}
+	if c.WireGuard.Enabled {
+		out = append(out, "wireguard")
+	}
+	if upnpIfs(c) != "" {
+		out = append(out, "upnp")
+	}
+	for i := range c.Firewall.Rules {
+		if WANPass(c, &c.Firewall.Rules[i]) {
+			out = append(out, "wan_rules")
+			break
+		}
+	}
+	return out
 }
 
 // CountryBlocking reports whether the ruleset has the country sets.

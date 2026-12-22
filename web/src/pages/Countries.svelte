@@ -118,6 +118,9 @@
   {#if status && !status.available.length}
     <div class="callout warn"><Icon name="alert" size={18} /><div>This GateNova build has no country lists.</div></div>
   {/if}
+  {#if status?.inbound?.length === 0 && !(cb.mode === 'block' && cb.outbound)}
+    <div class="callout"><Icon name="info" size={18} /><div>With the current settings nothing is open to the internet, so new connections from outside are blocked with or without country blocking.</div></div>
+  {/if}
 
   <div class="card">
     <div class="card-pad stack">
@@ -170,7 +173,7 @@
         <div class="row-between">
           <div>
             <b>Block the way out too</b>
-            <div class="muted small">Devices on your networks cannot connect to these countries either.</div>
+            <div class="muted small">Devices on your networks cannot connect to address blocks registered in these countries either. Some sites and apps may stop working.</div>
           </div>
           <Toggle bind:checked={cb.outbound} ariaLabel="Block the way out too" disabled={off} />
         </div>
@@ -205,6 +208,7 @@
 </div>
 
 <style>
+  .callout { margin-bottom: 18px; }
   .row-between { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .small { font-size: 12.5px; }
   .mode-card { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card-2); cursor: pointer; }
