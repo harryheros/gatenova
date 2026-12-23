@@ -135,6 +135,20 @@ func (a *Agent) Handler() http.Handler {
 		}
 		writeJSON(w, 200, map[string]bool{"paused": false})
 	})
+	// Wake-on-LAN: a packet sent now; nothing is kept.
+	m.HandleFunc("POST /v1/devices/wake", func(w http.ResponseWriter, r *http.Request) {
+		var req WakeRequest
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req) != nil {
+			writeErr(w, 400, errors.New("bad request"))
+			return
+		}
+		lan, err := a.WakeDevice(req, sanitize(r.Header.Get("X-GateNova-User")))
+		if err != nil {
+			writeErr(w, 400, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "lan": lan})
+	})
 	m.HandleFunc("GET /v1/status/wan-quality", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		rng := q.Get("range")

@@ -917,9 +917,9 @@ func TestPlainWording(t *testing.T) {
 // it is used, with where to get a business license.
 func TestLicenseNotesWhereDataIsUsed(t *testing.T) {
 	for page, data := range map[string]string{
-		"src/pages/Countries.svelte":   "Country lists by IPNova, free for personal use",
-		"src/pages/FirewallLog.svelte": "by IPNova's lists. Free for personal use",
-		"src/pages/Dns.svelte":         "Lists by ShieldNova, free for personal use",
+		"src/pages/Countries.svelte":   "Country lists by IPNova, made alongside GateNova from the registries' own data and signed. Free for personal use",
+		"src/pages/FirewallLog.svelte": "Lists by IPNova, made alongside GateNova, free for personal use",
+		"src/pages/Dns.svelte":         "Lists by ShieldNova, made alongside GateNova to block precisely rather than broadly. Free for personal use",
 	} {
 		s := readSrc(t, page)
 		if !strings.Contains(s, data) || !strings.Contains(s, `href="https://novaod.com/licensing"`) {
@@ -941,5 +941,47 @@ func TestCountryPageSaysWhatIsBlockedAnyway(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Errorf("Countries.svelte lacks %q", want)
 		}
+	}
+}
+
+// The DNS page recommends no other blocklist: custom lists are the user's
+// own choice.
+func TestNoOtherBlocklistRecommended(t *testing.T) {
+	if s := readSrc(t, "src/pages/Dns.svelte"); strings.Contains(strings.ToLower(s), "hagezi") {
+		t.Error("Dns.svelte still recommends HaGeZi's lists")
+	}
+}
+
+// An offline device has a Wake button in the list, and every device one
+// in its dialog; the demo answers it.
+func TestDevicesCanWake(t *testing.T) {
+	s := readSrc(t, "src/pages/Devices.svelte")
+	for _, want := range []string{"post('/v1/devices/wake', { mac: d.mac, lan: d.lan })", "{#if !d.online}", "Wake-up sent to ", "Works when Wake-on-LAN is on in the device."} {
+		if !strings.Contains(s, want) {
+			t.Errorf("Devices.svelte lacks %q", want)
+		}
+	}
+	if !strings.Contains(readSrc(t, "src/lib/mock.ts"), "case 'POST /v1/devices/wake':") {
+		t.Error("the demo does not answer /v1/devices/wake")
+	}
+}
+
+// The glass edge (light along the rim, a thicker pane) is drawn without
+// blurring anything, and goes with the rest of the glass when the system
+// asks for less transparency or more contrast.
+func TestGlassEdge(t *testing.T) {
+	g := readSrc(t, "src/glass.css")
+	for _, want := range []string{
+		"background:conic-gradient(var(--spec-2) 0deg",
+		"mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);",
+		`html[data-glass="on"] main .card::after {display:none}`,
+	} {
+		if !strings.Contains(g, want) {
+			t.Errorf("glass.css lacks %q", want)
+		}
+	}
+	edge := g[strings.Index(g, "&::after {"):]
+	if edge = edge[:strings.Index(edge, "}")]; strings.Contains(edge, "backdrop-filter") || strings.Contains(edge, "filter:") {
+		t.Errorf("the glass edge blurs: %s", edge)
 	}
 }

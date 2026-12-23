@@ -131,7 +131,7 @@
       <div class="field">
         <label for="fcl">Custom blocklist URLs (optional, one https:// URL per line)</label>
         <textarea id="fcl" class="input mono" rows="2" bind:value={customLists} disabled={readOnly()} placeholder="https://example.com/blocklist.txt" class:invalid={listErr} spellcheck="false"></textarea>
-        <span class="hint">Hosts files, Adblock rules (||domain^), or plain domain lists, refreshed every 24 hours. For broader blocking, add a larger list such as <a href="https://github.com/hagezi/dns-blocklists" target="_blank" rel="noopener noreferrer">HaGeZi's</a>.</span>
+        <span class="hint">Hosts files, Adblock rules (||domain^), or plain domain lists, refreshed every 24 hours.</span>
         <span class="err">{listErr}</span>
       </div>
       <div class="grid2">
@@ -148,7 +148,7 @@
         </div>
       </div>
       {#if dns.filter.malware || dns.filter.ads}
-        <p class="muted small srcnote">Lists by ShieldNova, free for personal use. Business use needs a license: <a href="https://novaod.com/licensing" target="_blank" rel="noopener noreferrer">novaod.com/licensing</a>.</p>
+        <p class="muted small srcnote">Lists by ShieldNova, made alongside GateNova to block precisely rather than broadly. Free for personal use; business use needs a license: <a href="https://novaod.com/licensing" target="_blank" rel="noopener noreferrer">novaod.com/licensing</a>.</p>
       {/if}
       {#if filterLive}
         <div class="row wrap fstat">

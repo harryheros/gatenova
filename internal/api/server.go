@@ -344,6 +344,8 @@ func (s *Server) Handler() http.Handler {
 				s.recordAudit(r, acct, "internet_paused", result, "")
 			case origPath == "/v1/devices/resume":
 				s.recordAudit(r, acct, "internet_resumed", result, "")
+			case origPath == "/v1/devices/wake":
+				s.recordAudit(r, acct, "device_wake", result, "")
 			case origPath == "/v1/firewall/log/clear":
 				s.recordAudit(r, acct, "firewall_log_cleared", result, "")
 			case origPath == "/v1/firewall/stats/reset":

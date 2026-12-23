@@ -1,5 +1,13 @@
 # GateNova Changelog
 
+## 1.3.7 (2026-12-22)
+
+Wake-on-LAN from the device list, glass with a little more depth, and the built-in lists named as GateNova's own. The settings file is that of 1.3.6, so going back from the boot menu keeps every setting.
+
+- **Wake-on-LAN**: an offline device has a *Wake* button in Devices, and every device has one in its dialog. GateNova sends the magic packet on the device's own network (its broadcast address, UDP port 9, three times), so a device can be woken from wherever the web interface is reachable, over WireGuard too. The device must have Wake-on-LAN turned on; GateNova cannot tell whether it woke. Waking is an administrator's action, recorded in the events and the audit log (`device_wake`). API: `POST /v1/devices/wake` with `mac`, and `lan` for a device GateNova has not seen.
+- **Glass**: cards let a little more of the light behind them through, and their edges are sharp and have some thickness: a fine rim, a fine line of light inside the top, the light bent a little darker along the inside of the edge, and more light where the edge faces the top left. Nothing more is blurred, so it costs nothing. With *Reduce transparency* or *Increase contrast* on, cards stay plain.
+- **Lists**: the DNS, country and firewall log pages say that ShieldNova and IPNova are made alongside GateNova. The hint for custom blocklists no longer suggests another project's lists.
+
 ## 1.3.6 (2026-12-22)
 
 Country lists are taken only with IPNova's signature, and country blocking says when it has nothing to add on the way in. The settings file is that of 1.3.5, so going back from the boot menu keeps every setting.

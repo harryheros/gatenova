@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"sort"
 	"strings"
 	"sync"
@@ -63,6 +64,8 @@ type Agent struct {
 	known       *knownDevices
 	// newDeviceKick asks the new device check to look now (a DHCP lease).
 	newDeviceKick chan struct{}
+	// wake sends a Wake-on-LAN packet (wake.go); tests record it instead.
+	wake func(ifname string, dst netip.AddrPort, pkt []byte) error
 }
 
 // Degraded explains why the running system may not match the saved settings.
@@ -82,8 +85,9 @@ type pendingConfirm struct {
 }
 
 func New(sys System, version string) *Agent {
-	a := &Agent{sys: sys, store: &store{sys: sys}, Version: version, bootTime: time.Now(), ddns: &ddnsState{last: map[string]DDNSStatus{}}, notify: newNotifier(), syslog: &syslogState{}, usage: newUsage(UsagePath), quality: newQuality(QualityPath), dnsProxy: &dnsProxyState{}, blocklists: &blocklistState{}, threatFeeds: &threatFeedState{}, country: &countryState{}, ha: newHAState(), upd: newUpdater(), sched: newSchedules(), pause: newPauses(PausePath), known: newKnownDevices(KnownPath), newDeviceKick: make(chan struct{}, 1)}
+	a := &Agent{sys: sys, store: &store{sys: sys}, Version: version, bootTime: time.Now(), ddns: &ddnsState{last: map[string]DDNSStatus{}}, notify: newNotifier(), syslog: &syslogState{}, usage: newUsage(UsagePath), quality: newQuality(QualityPath), dnsProxy: &dnsProxyState{}, blocklists: &blocklistState{}, threatFeeds: &threatFeedState{}, country: &countryState{}, ha: newHAState(), upd: newUpdater(), sched: newSchedules(), pause: newPauses(PausePath), known: newKnownDevices(KnownPath), newDeviceKick: make(chan struct{}, 1), wake: sendWake}
 	if sys.DryRun() {
+		a.wake = dryWake
 		a.notify.deliver = func(_ config.Notify, _, ch string, m message) error {
 			slog.Info("dry-run notification", "channel", ch, "title", m.Title)
 			return nil

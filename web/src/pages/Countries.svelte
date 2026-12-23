@@ -197,7 +197,7 @@
 
       <div class="notes muted small">
         <p>A country here is where an address block is registered, not where a device is. Large cloud and CDN networks are registered where the company is.</p>
-        <p>Country lists by IPNova, free for personal use. Business use needs a license: <a href="https://novaod.com/licensing" target="_blank" rel="noopener noreferrer">novaod.com/licensing</a>.</p>
+        <p>Country lists by IPNova, made alongside GateNova from the registries' own data and signed. Free for personal use; business use needs a license: <a href="https://novaod.com/licensing" target="_blank" rel="noopener noreferrer">novaod.com/licensing</a>.</p>
       </div>
 
       {#if !readOnly()}

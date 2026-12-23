@@ -68,6 +68,13 @@
     } catch (e: any) { toast('err', e?.message ?? 'Could not resume the device.') }
   }
   // "9:30 PM" today, "Mon 7:00 AM" another day; "" until resumed.
+  // Wake-on-LAN: GateNova sends the packet on the device's network.
+  async function wake(d: Device) {
+    try {
+      await post('/v1/devices/wake', { mac: d.mac, lan: d.lan })
+      toast('ok', `Wake-up sent to ${deviceName(d)}`)
+    } catch (e: any) { toast('err', e?.message ?? 'Could not send the wake-up.') }
+  }
   function pausedUntil(d: Device) {
     if (!d.paused_until) return ''
     const t = new Date(d.paused_until * 1000), today = t.toDateString() === new Date().toDateString()
@@ -192,6 +199,7 @@
             <td class="actions">
               {#if !readOnly()}
                 {#if d.paused}<button class="btn sm" title={d.paused_until ? `Paused until ${pausedUntil(d)}` : 'Paused until resumed'} onclick={() => resume(d)}>Resume</button>{/if}
+                {#if !d.online}<button class="btn sm" title="Send a Wake-on-LAN packet" onclick={() => wake(d)}><Icon name="power" size={14} />Wake</button>{/if}
                 <button class="btn sm" class:q-btn={!isQuarantined(d)} title={isQuarantined(d) ? 'Restore network access' : 'Quarantine device'} onclick={() => toggleQuarantine(d)}>{isQuarantined(d) ? 'Restore' : 'Quarantine'}</button>
                 <button class="btn sm" title="Edit device" onclick={() => open(d)}><Icon name="edit" size={14} />Edit</button>
                 {#if d.static}<button class="btn ghost icon" title="Release fixed IP" onclick={() => unpin(d)}><Icon name="x" size={15} /></button>{/if}
@@ -244,6 +252,11 @@
           <span class="muted">Pause internet</span>
           <div class="popts">{#each pauseOptions as [l, o]}<button type="button" class="btn sm" onclick={() => pause(edit!.d, o)}>{l}</button>{/each}</div>
         {/if}
+      </div>
+      <div class="wake">
+        <span class="muted">Wake-on-LAN</span>
+        <button type="button" class="btn sm" onclick={() => wake(edit!.d)}><Icon name="power" size={14} />Wake</button>
+        <span class="muted small">Works when Wake-on-LAN is on in the device.</span>
       </div>
       <div class="muted mono">{edit.d.mac}</div>
       <div class="row gap">
@@ -310,6 +323,7 @@
   .pause { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; font-size: 13px; }
   .pause .pz { display: inline-flex; align-items: center; gap: 6px; color: var(--amber-text); font-weight: 500; }
   .pause .pz + .btn { margin-left: auto; }
+  .wake { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; font-size: 13px; }
   .popts { display: flex; flex-wrap: wrap; gap: 6px; }
   .q-btn { color: var(--red-text); }
   .q-btn:hover:not(:disabled) { background: var(--red-soft); border-color: var(--red); color: var(--red-text); }

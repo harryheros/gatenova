@@ -5,11 +5,20 @@ html[data-glass="on"] {
   --wash: radial-gradient(ellipse at 14% 27%,#b4e6fb,transparent 50%),
           radial-gradient(ellipse at 92% 32%,#cad4ff,transparent 53%),
           radial-gradient(ellipse at 54% 95%,#b3e9f2,transparent 52%),#edf4ff;
-  --pane: linear-gradient(126deg,#ffffffde,#ffffff99 54%,#ffffffcc);
-  --rim: #ffffffdb;
+  --pane: linear-gradient(126deg,#ffffffc4,#ffffff6e 54%,#ffffffa6);
+  --rim: #6e82a04d;
   --gleam: #fff;
   --veil: #f6fbffbd;
   --depth: #1f54821c;
+  /* A thicker pane: one sharp rim, one sharp line of light inside its top,
+     and the light bent a little darker all along the inside of the edge,
+     wide and faint so that nothing looks frosted. */
+  --refract: #1f548212;
+  --contact: #1f548214;
+  /* Light caught by the edge: most at the top left, some at the bottom right. */
+  --spec: #ffffff;
+  --spec-2: #ffffffcc;
+  --spec-off: #ffffff00;
   /* Text on tinted glass: a step darker here, a step lighter in the dark. */
   --accent-text: #025c8e;
   --frost: blur(16px) saturate(125%);
@@ -18,11 +27,16 @@ html[data-glass="on"][data-theme="dark"] {
   --wash: radial-gradient(ellipse at 9% 20%,#046180,transparent 47%),
           radial-gradient(ellipse at 90% 38%,#3c4084,transparent 47%),
           radial-gradient(ellipse at 50% 110%,#105992,transparent 54%),#061632;
-  --pane: linear-gradient(125deg,#5494c934,#071d40ad 54%,#101c3fa8);
+  --pane: linear-gradient(125deg,#5494c94a,#071d4086 54%,#101c3f84);
   --veil: #061936cc;
-  --rim: #bbdeff42;
-  --gleam: #e5f9ff38;
+  --rim: #bbdeff60;
+  --gleam: #e5f9ff5e;
   --depth: #000b2459;
+  --refract: #00071a6b;
+  --contact: #00071a80;
+  --spec: #def4ffc7;
+  --spec-2: #a8dcff70;
+  --spec-off: #bbdeff00;
   --muted: #cfdaef;
   --dim: #c1cee6;
 }
@@ -35,7 +49,15 @@ html[data-glass="on"] main .card:not(.warn,.bad,.issues,.modal,.menu,.hits,.drop
   --card-fill: var(--pane);
   --card-edge: linear-gradient(transparent,transparent);
   border:1px solid var(--rim);
-  box-shadow: inset 0 1px 0 var(--gleam), inset 1px 0 0 var(--rim), 0 12px 32px -9px var(--depth);
+  box-shadow: inset 0 1px 0 var(--gleam), inset 0 0 18px var(--refract), 0 1px 2px var(--contact), 0 12px 32px -9px var(--depth);
+}
+html[data-glass="on"] main .card:not(.warn,.bad,.issues,.modal,.menu,.hits,.drop,.backdrop *) {
+  position:relative;
+  &::after {
+    content:"";position:absolute;inset:-1px;padding:1px;border-radius:inherit;pointer-events:none;
+    background:conic-gradient(var(--spec-2) 0deg,var(--spec-off) 60deg,var(--spec-2) 135deg,var(--spec-off) 210deg,var(--spec) 305deg,var(--spec-2) 360deg);
+    mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);
+  }
 }
 html[data-glass="on"] main :is(.hero-banner,.cmd-card,.traffic):not(.warn,.bad) {
   backdrop-filter:var(--frost);
@@ -52,6 +74,7 @@ html[data-glass="on"] main .card:not(.modal):has(table) {--card-fill:linear-grad
   html[data-glass="on"] :is(header.top,aside,main .card:not(.warn,.bad,.issues,.modal,.menu,.hits,.drop,.backdrop *)) {
     background:var(--card);backdrop-filter:none;box-shadow:none;border-color:var(--border)
   }
+  html[data-glass="on"] main .card::after {display:none}
 }
 
 /* Keep navigation independent of the changing backdrop. */

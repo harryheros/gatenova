@@ -244,7 +244,7 @@
     </div>
   </div>
   {#if showCC}
-    <p class="muted small ccnote">A country is where an address block is registered, by IPNova's lists. Free for personal use; business use needs a license: <a href="https://novaod.com/licensing" target="_blank" rel="noopener noreferrer">novaod.com/licensing</a>.</p>
+    <p class="muted small ccnote">A country is where an address block is registered. Lists by IPNova, made alongside GateNova, free for personal use; business use needs a license: <a href="https://novaod.com/licensing" target="_blank" rel="noopener noreferrer">novaod.com/licensing</a>.</p>
   {/if}
 
   <div class="card table-wrap">
