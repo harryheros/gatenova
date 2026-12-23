@@ -8,7 +8,7 @@
 </script>
 
 <div class="pulse" class:live>
-  <div class="horizon"></div>
+  <div class="sky"><div class="horizon"></div></div>
   {#each ['in', 'out'] as side}
     <svg class={side} aria-hidden="true">
       <line x2="100%" y1="50%" y2="50%" />
@@ -24,11 +24,16 @@
 </div>
 
 <style>
-  .pulse {position:relative;isolation:isolate;overflow:hidden;display:grid;grid-template-columns:1fr 1.25fr 1fr;
+  /* Only the horizon, wider than the card, is cut to it: the logo's glow
+     reaches above the picture, and cut off there it ended in a faint line. */
+  .sky {position:absolute;inset:0;z-index:-2;overflow:hidden}
+  .pulse {position:relative;isolation:isolate;display:grid;grid-template-columns:1fr 1.25fr 1fr;
     --port:15.385%; /* the middle of the outer columns: 0.5 / 3.25 */
-    padding-bottom:9px;border-radius:15px;--beam:var(--dim); background:radial-gradient(ellipse at 50% 115%,var(--accent-soft),transparent 78%)}
+    /* Down to the card's edge, over its 4px of padding: the glow is cut off
+       at the bottom, and any gap below it shows as a dark bar. */
+    margin-bottom:-4px;padding-bottom:13px;--beam:var(--dim);background:radial-gradient(ellipse at 50% 115%,var(--accent-soft),transparent 70%)}
   .live {--beam:var(--cyan-text)}
-  .horizon {position:absolute;z-index:-2;width:130%;height:134px;left:-15%;top:72px;border-radius:50%;
+  .horizon {position:absolute;width:130%;height:134px;left:-15%;top:72px;border-radius:50%;
     border-top:1px solid var(--beam);opacity:.5;box-shadow:0 -4px 22px -6px var(--beam);background:linear-gradient(var(--accent-soft),transparent);
     /* Fades at both sides instead of ending at the picture's edge. */
     mask-image:linear-gradient(90deg,transparent 11.5%,#000 26%,#000 74%,transparent 88.5%)}
@@ -52,7 +57,7 @@
   .hub {width:62px;height:62px;position:relative;background:radial-gradient(ellipse at 50% 0,var(--accent-soft),transparent 80%),var(--card)}
   .live .hub::before,.live .hub::after {content:'';position:absolute;inset:-4px;border-radius:50%;border:1px solid var(--beam);opacity:.45}
   :global([data-theme="dark"]) .live {--beam:#5ae8ff}
-  :global([data-theme="dark"]) .hub {background:linear-gradient(140deg,#194968,#071831 70%);box-shadow:inset 0 1px #fff6,0 0 22px #16c8ff4d}
+  :global([data-theme="dark"]) .hub {background:radial-gradient(ellipse at 36% 0,#4a8ec8,#103865 44%,#091b3a 80%);box-shadow:inset 0 1px #d6f6ffb3,inset 0 -1px #4fa8d699,0 0 22px #16c8ff4d}
   @media(prefers-reduced-motion:no-preference) {
     .live .hub::before,.live .hub::after {animation:ripple 3.6s ease-out infinite}
     .live .hub::after {animation-delay:-1.8s}

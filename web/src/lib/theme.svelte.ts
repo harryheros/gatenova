@@ -42,7 +42,7 @@ function apply() {
   theme.resolved = r
   document.documentElement.dataset.theme = r
   const meta = document.querySelector('meta[name="theme-color"]')
-  if (meta) meta.setAttribute('content', r === 'dark' ? '#070e1b' : '#ffffff')
+  if (meta) meta.setAttribute('content', r === 'dark' ? '#061f3d' : '#eef8ff')
 }
 
 export function setTheme(p: ThemePref) {

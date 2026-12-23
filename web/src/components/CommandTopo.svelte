@@ -79,9 +79,9 @@
 </script>
 
 <div class="cmd-topo" class:compact>
+  {#if !compact}<div class="sky" aria-hidden="true"><div class="horizon"></div></div>{/if}
   <div class="stage" style={compact ? '' : `height:${H}px`}>
     {#if !compact}
-      <div class="horizon" aria-hidden="true"></div>
       <div class="halo" aria-hidden="true" style="top:{Y.core}px"></div>
       <svg class="links" viewBox="0 0 100 {H}" preserveAspectRatio="none" aria-hidden="true">
         {#each segs as sg}
@@ -157,20 +157,25 @@
 
 <style>
   .cmd-topo {
-    position: relative; overflow: hidden; border-radius: calc(var(--radius) - 2px); padding: 6px 4px;
+    position: relative; border-radius: calc(var(--radius) - 2px); padding: 6px 4px;
     background: radial-gradient(ellipse 80% 56% at 50% 58%, rgba(14, 165, 233, 0.12) 0%, rgba(14, 165, 233, 0.03) 56%, transparent 78%);
   }
   :global(:root[data-theme='dark']) .cmd-topo {
     background:
       radial-gradient(rgba(150, 200, 255, 0.13) 1px, transparent 1.4px) 0 0 / 22px 22px,
-      radial-gradient(ellipse 84% 60% at 50% 60%, rgba(34, 211, 238, 0.18) 0%, rgba(10, 32, 70, 0.28) 58%, transparent 100%);
+      radial-gradient(ellipse 84% 60% at 50% 60%, rgba(34, 211, 238, 0.18) 0%, rgba(15, 41, 87, 0.28) 58%, transparent 100%);
   }
   .stage { position: relative; }
 
+  /* Its light fades out before the map ends, instead of being cut off there. */
+  .sky {
+    position: absolute; inset: 0; overflow: hidden; pointer-events: none;
+    mask: linear-gradient(90deg, transparent, #000 17%, #000 83%, transparent) intersect, linear-gradient(#000 60%, transparent 98%);
+  }
   /* A lit horizon behind the map: the rim of a true circle, sized in pixels so
      it stays round at any width. The router sits on it. */
   .horizon {
-    position: absolute; left: 50%; top: 200px; width: 760px; height: 760px; margin-left: -380px; pointer-events: none;
+    position: absolute; left: 50%; top: 206px; width: 760px; height: 760px; margin-left: -380px; pointer-events: none;
     border-radius: 50%; border: 2px solid rgba(140, 242, 255, 0.9);
     background: radial-gradient(circle at 50% 0%, rgba(34, 211, 238, 0.22) 0%, rgba(14, 165, 233, 0.07) 30%, transparent 55%);
     box-shadow: 0 0 60px -6px rgba(34, 211, 238, 0.7), inset 0 0 50px -12px rgba(103, 232, 249, 0.75);
@@ -258,26 +263,26 @@
   }
 
   /* Dark theme: lit nodes */
-  :global(:root[data-theme='dark']) .node { background: rgba(19, 40, 80, 0.96); border-color: rgba(125, 185, 255, 0.3); }
+  :global(:root[data-theme='dark']) .node { background: rgba(26, 51, 99, 0.96); border-color: rgba(125, 185, 255, 0.3); }
   :global(:root[data-theme='dark']) .inet.live,
   :global(:root[data-theme='dark']) .wan.live {
-    background: linear-gradient(180deg, rgba(20, 58, 104, 0.97), rgba(12, 38, 78, 0.97));
+    background: linear-gradient(180deg, rgba(27, 72, 128, 0.97), rgba(17, 48, 96, 0.97));
     border-color: rgba(103, 232, 249, 0.82);
     box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.16), 0 0 30px -6px rgba(34, 211, 238, 0.75);
   }
   :global(:root[data-theme='dark']) .vpn,
   :global(:root[data-theme='dark']) .lan {
-    background: linear-gradient(180deg, rgba(36, 42, 104, 0.97), rgba(22, 30, 78, 0.97));
+    background: linear-gradient(180deg, rgba(46, 53, 128, 0.97), rgba(29, 39, 96, 0.97));
     border-color: rgba(196, 181, 253, 0.6);
     box-shadow: 0 0 26px -10px rgba(167, 139, 250, 0.8);
   }
   :global(:root[data-theme='dark']) .core {
     /* Solid behind the glow: the links and the horizon end at its edge, not under its name. */
-    background: radial-gradient(120% 90% at 50% 0%, rgba(34, 211, 238, 0.26), rgba(9, 24, 50, 0.97) 72%), #091832;
+    background: radial-gradient(ellipse at 36% 0, #4a8ec8, #103865 44%, #091b3a 80%);
     border-color: rgba(125, 238, 252, 0.85);
-    box-shadow: 0 0 0 5px rgba(34, 211, 238, 0.08), 0 0 44px -6px rgba(34, 211, 238, 0.7);
+    box-shadow: inset 0 1px 0 #d6f6ffb3, inset 0 -1px 0 #4fa8d699, 0 0 44px -6px rgba(34, 211, 238, 0.7);
   }
-  :global(:root[data-theme='light']) .core { background: linear-gradient(180deg, #ffffff, #eef6fd); border-color: rgba(2, 132, 199, 0.55); box-shadow: 0 0 0 4px rgba(2, 132, 199, 0.06), 0 8px 22px -10px rgba(2, 132, 199, 0.45); }
+  :global(:root[data-theme='light']) .core { background: linear-gradient(180deg, #ffffff, #eef6fd); border-color: rgba(2, 132, 199, 0.55); box-shadow: 0 8px 22px -10px rgba(2, 132, 199, 0.45); }
 
   /* Phones: one column joined by a single lit spine. */
   .compact .stage { display: flex; flex-direction: column; gap: 10px; padding: 4px 2px; }

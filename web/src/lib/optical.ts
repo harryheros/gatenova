@@ -43,16 +43,16 @@ float grain(vec2 off) { return tri((texture2D(noise, (gl_FragCoord.xy + off) / 6
 void main() {
   vec2 v = vec2(gl_FragCoord.x, res.y - gl_FragCoord.y) / res;
   vec4 t = vec4(.22, .40, .46, .50), k = vec4(136., 38., 6., 0.) / 255.;
-  vec3 a = mix(vec3(6., 22., 50.), vec3(16., 89., 146.), glow(v, vec2(.5, 1.1), vec4(.26, .46, .53, .56), vec4(132., 38., 6., 0.) / 255.));
-  a = mix(a, vec3(60., 64., 132.), glow(v, vec2(.90, .38), t, k));
-  a = mix(a, vec3(4., 97., 128.), glow(v, vec2(.09, .2), t, k));
+  vec3 a = mix(vec3(9., 29., 64.), vec3(17., 93., 152.), glow(v, vec2(.5, 1.1), vec4(.26, .46, .53, .56), vec4(132., 38., 6., 0.) / 255.));
+  a = mix(a, vec3(63., 67., 138.), glow(v, vec2(.90, .38), t, k));
+  a = mix(a, vec3(4., 101., 134.), glow(v, vec2(.09, .2), t, k));
   // The side menu: its fill, top glow and bottom glow over the background.
   vec2 p = vec2(gl_FragCoord.x, res.y - gl_FragCoord.y) / dpr;
   if (p.x < side) {
     float H = res.y / dpr;
     vec2 dir = vec2(.08715574, .99619470);
     float tt = clamp(dot(p - vec2(side, H) * .5, dir) / (side * dir.x + H * dir.y) + .5, 0., 1.);
-    a = mix(a, mix(vec3(8., 28., 61.), vec3(6., 22., 50.), tt), 245. / 255.);
+    a = mix(a, mix(vec3(14., 40., 82.), vec3(9., 29., 64.), tt), 245. / 255.);
     if (p.y < 204.) {
       vec4 c = ramp(length((p - vec2(.15 * side, 91.8)) / vec2(.94 * side, 106.08)), .485, .97, vec4(0., 207., 255., 1.) * (32. / 255.), vec4(0., 207., 255., 1.) * (16. / 255.), .1);
       a = a * (1. - c.a) + c.rgb;
@@ -184,17 +184,17 @@ const offset = Float64Array.from({ length: 256 }, (_, v) => {
 })
 let tables: { edge: Float32Array; pane: Float32Array; green: Float32Array } | null = null
 /** The night blue laid under the glass, so the lit edge shining through leaves the words readable (refinement.css has the same). */
-const INK = .42
+const INK = .45
 
 /**
  * The healthy banner's fill for a canvas of W by H pixels shown at cw by ch:
- * the lit edge, night blue and glass over it, the green glow, a highlight
- * along the top and the rim, combined first and rounded once.
+ * the lit edge, night blue and glass over it, the green glow, a line
+ * of light inside the edge and the rim, combined first and rounded once.
  */
 export function bannerPixels(W: number, H: number, cw: number, ch: number, radius: number, ink = INK): Uint8ClampedArray<ArrayBuffer> {
   tables ??= {
     edge: table([[0, [110, 231, 183, .6]], [.4, [125, 180, 255, .2]], [1, [125, 180, 255, 41 / 255]]], .06),
-    pane: table([[0, [84, 148, 201, 52 / 255]], [.54, [7, 29, 64, 173 / 255]], [1, [16, 28, 63, 168 / 255]]], .14),
+    pane: table([[0, [84, 148, 201, 52 / 255]], [.54, [10, 37, 78, 173 / 255]], [1, [22, 36, 77, 168 / 255]]], .14),
     green: table([[0, [16, 185, 129, 77 / 255]], [.38, [16, 185, 129, 15 / 255]], [.6, [16, 185, 129, 0]]], .06),
   }
   const { edge, pane, green } = tables
@@ -214,7 +214,7 @@ export function bannerPixels(W: number, H: number, cw: number, ch: number, radiu
       let inner = 1, lit = 0
       if (!middle || x < radius + 3 || x > cw - radius - 3) {
         inner = cover(edgeDistance(x, y, 1, 1, cw - 1, ch - 1, radius - 1))
-        lit = 23 / 255 * inner * (1 - cover(edgeDistance(x, y, 1, 2, cw - 1, ch, radius - 1)))
+        lit = 60 / 255 * inner * (1 - cover(edgeDistance(x, y, 2, 2, cw - 2, ch - 2, radius - 2)))
       }
       const ef = at(ea.a * x + ea.b * y + ea.c), eq = Math.min(STEPS - 2, ef | 0), er = ef - eq
       const pf = at(pa.a * (x - 1) + pa.b * (y - 1) + pa.c), pq = Math.min(STEPS - 2, pf | 0), pr = pf - pq

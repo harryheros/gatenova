@@ -1,5 +1,18 @@
 # GateNova Changelog
 
+## 1.3.8 (2026-12-22)
+
+Colours made for a screen at normal brightness, glass as thick at the sides as at the top, and a map that stands out from the cards around it. The settings file is that of 1.3.7, so going back from the boot menu keeps every setting.
+
+- **Dark theme**: the page, the cards and the fields give about one and a half times as much light, in the same hues: every colour is scaled equally in red, green and blue, so nothing turns grey or pale. The gaps between cards stay darker than the cards. Values, labels and notes are three clear steps of brightness, and red, green and violet labels are easier to read.
+- **Network Command Center**: the map is the one card in full light, from cyan at the top left to a little violet at the far corner, with the brightest edge; the edges of other cards are quieter. On a phone too.
+- **Glass**: the edge of a card has the same thickness on all four sides, the banner's included. It was twice as thick along the top. Direction is shown by brightness alone, and nothing more is blurred.
+- **Light theme**: darker text, clearer dividing lines and less grey along the inside of the cards; the backdrop keeps its colours. The blue button is a little deeper and its label heavier. With *Increase contrast* on, the button is deeper still, for a contrast of 4.5:1.
+- **State dots**: on the dark theme they are sharp, with a small halo, and their green and blue are further apart.
+- **Phone**: less of the page shows through the bar at the bottom, and the browser's own bar has the colour of the page's header.
+- **Fixed**: a dark bar along the bottom of the phone's map and a faint line above its logo, both where a glow was cut off; the horizon of the large map ended in hard lines at the bottom and the sides; a thin line of the wrong colour at both ends of the main buttons.
+- **Tests**: the dark theme is drawn in three ways, by CSS, by the GPU and, for the banner, by the CPU, and a test now fails when a colour is changed in one and not in the others.
+
 ## 1.3.7 (2026-12-22)
 
 Wake-on-LAN from the device list, glass with a little more depth, and the built-in lists named as GateNova's own. The settings file is that of 1.3.6, so going back from the boot menu keeps every setting.

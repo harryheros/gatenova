@@ -6,14 +6,16 @@ html[data-glass="on"] {
           radial-gradient(ellipse at 92% 32%,#cad4ff,transparent 53%),
           radial-gradient(ellipse at 54% 95%,#b3e9f2,transparent 52%),#edf4ff;
   --pane: linear-gradient(126deg,#ffffffc4,#ffffff6e 54%,#ffffffa6);
-  --rim: #6e82a04d;
+  --rim: #527ba842;
   --gleam: #fff;
+  --gleam-ring: #ffffffb3;
   --veil: #f6fbffbd;
   --depth: #1f54821c;
-  /* A thicker pane: one sharp rim, one sharp line of light inside its top,
-     and the light bent a little darker all along the inside of the edge,
+  /* A thicker pane: one sharp rim and one sharp line of light inside it, the
+     same width on all four sides and brightest at the top, and the light
+     bent a little darker all along the inside of the edge,
      wide and faint so that nothing looks frosted. */
-  --refract: #1f548212;
+  --refract: #1f548205;
   --contact: #1f548214;
   /* Light caught by the edge: most at the top left, some at the bottom right. */
   --spec: #ffffff;
@@ -24,21 +26,24 @@ html[data-glass="on"] {
   --frost: blur(16px) saturate(125%);
 }
 html[data-glass="on"][data-theme="dark"] {
-  --wash: radial-gradient(ellipse at 9% 20%,#046180,transparent 47%),
-          radial-gradient(ellipse at 90% 38%,#3c4084,transparent 47%),
-          radial-gradient(ellipse at 50% 110%,#105992,transparent 54%),#061632;
-  --pane: linear-gradient(125deg,#5494c94a,#071d4086 54%,#101c3f84);
-  --veil: #061936cc;
-  --rim: #bbdeff60;
-  --gleam: #e5f9ff5e;
-  --depth: #000b2459;
-  --refract: #00071a6b;
-  --contact: #00071a80;
+  --wash: radial-gradient(ellipse at 9% 20%,#046586,transparent 47%),
+          radial-gradient(ellipse at 90% 38%,#3f438a,transparent 47%),
+          radial-gradient(ellipse at 50% 110%,#115d98,transparent 54%),#091d40;
+  --pane: linear-gradient(125deg,#5494c94a,#0a254e86 54%,#16244d84);
+  --veil: #071c37db;
+  --rim: #a6d4ff70;
+  --gleam: #e5f9ff38;
+  --gleam-ring: #cfeaff42;
+  --depth: #000b244d;
+  --refract: #00071a26;
+  --contact: #00071a4d;
   --spec: #def4ffc7;
   --spec-2: #a8dcff70;
-  --spec-off: #bbdeff00;
-  --muted: #cfdaef;
-  --dim: #c1cee6;
+  --spec-off: #bbdeff1f;
+  /* The lit edge is brightest on the map and the banner; other cards stand back. */
+  --spec-dim: .66;
+  --muted: #d0e0fc;
+  --dim: #b8cef2;
 }
 html[data-glass="on"] body::before {background:var(--wash)}
 html[data-glass="on"] :is(header.top,aside) {
@@ -49,15 +54,24 @@ html[data-glass="on"] main .card:not(.warn,.bad,.issues,.modal,.menu,.hits,.drop
   --card-fill: var(--pane);
   --card-edge: linear-gradient(transparent,transparent);
   border:1px solid var(--rim);
-  box-shadow: inset 0 1px 0 var(--gleam), inset 0 0 18px var(--refract), 0 1px 2px var(--contact), 0 12px 32px -9px var(--depth);
+  box-shadow: inset 0 0 0 1px var(--gleam-ring), inset 0 1px 0 var(--gleam), inset 0 0 18px var(--refract), 0 1px 2px var(--contact), 0 12px 32px -9px var(--depth);
 }
 html[data-glass="on"] main .card:not(.warn,.bad,.issues,.modal,.menu,.hits,.drop,.backdrop *) {
   position:relative;
   &::after {
-    content:"";position:absolute;inset:-1px;padding:1px;border-radius:inherit;pointer-events:none;
+    content:"";position:absolute;inset:-1px;padding:1px;border-radius:inherit;pointer-events:none;opacity:var(--spec-dim,1);
     background:conic-gradient(var(--spec-2) 0deg,var(--spec-off) 60deg,var(--spec-2) 135deg,var(--spec-off) 210deg,var(--spec) 305deg,var(--spec-2) 360deg);
     mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);
   }
+}
+html[data-glass="on"] main :is(.hero-banner,.cmd-card,.phone-map) {--spec-dim:1}
+/* Light on the map: a clear blue at its middle, a trace of violet at the far corner. */
+html[data-glass="on"][data-theme="light"] main .card:is(.cmd-card,.phone-map) {
+  background:radial-gradient(ellipse at 50% 55%,#a1ecff80 0%,#a1ecff7b 6.89%,#a1ecff6f 13.78%,#a1ecff5e 20.67%,#a1ecff4a 27.56%,#a1ecff35 34.44%,#a1ecff21 41.33%,#a1ecff10 48.22%,#a1ecff04 55.11%,#a1ecff00 62%),linear-gradient(125deg,#faffffdd,#cce9fd9c 50%,#f0edffcb);
+}
+/* On a phone the light would sit right behind the logo: hardly any there. */
+html[data-glass="on"][data-theme="light"] main .card.phone-map {
+  background:radial-gradient(ellipse at 50% 100%,#a1ecff42 0%,#a1ecff40 7.78%,#a1ecff3a 15.56%,#a1ecff31 23.33%,#a1ecff27 31.11%,#a1ecff1c 38.89%,#a1ecff11 46.67%,#a1ecff08 54.44%,#a1ecff02 62.22%,#a1ecff00 70%),linear-gradient(125deg,#faffffdd,#d8eefd9c 50%,#f0edffcb);
 }
 html[data-glass="on"] main :is(.hero-banner,.cmd-card,.traffic):not(.warn,.bad) {
   backdrop-filter:var(--frost);
@@ -74,13 +88,15 @@ html[data-glass="on"] main .card:not(.modal):has(table) {--card-fill:linear-grad
   html[data-glass="on"] :is(header.top,aside,main .card:not(.warn,.bad,.issues,.modal,.menu,.hits,.drop,.backdrop *)) {
     background:var(--card);backdrop-filter:none;box-shadow:none;border-color:var(--border)
   }
+  /* The map has a fill of its own, by a longer selector. */
+  html[data-glass="on"][data-theme] main .card:is(.cmd-card,.phone-map) {background:var(--card);box-shadow:none;border-color:var(--border)}
   html[data-glass="on"] main .card::after {display:none}
 }
 
 /* Keep navigation independent of the changing backdrop. */
 @media screen and (forced-colors:none) {
   html[data-glass="on"][data-theme="dark"] aside {
-    background:linear-gradient(175deg,#081c3df5,#061632f5);
+    background:linear-gradient(175deg,#0e2852f5,#091d40f5);
     border-right-color:#8dbaff25;
   }
   html[data-glass="on"][data-theme="dark"] aside::after {opacity:.42}

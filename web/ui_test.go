@@ -1,13 +1,16 @@
 package web
 
 import (
+	"fmt"
 	"image/png"
 	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -261,7 +264,7 @@ func TestButtonLight(t *testing.T) {
 	if n := strings.Count(css, "--glow-accent-hover:"); n != 3 {
 		t.Errorf("--glow-accent-hover set %d times, want 3", n)
 	}
-	if !strings.Contains(css, "--glow-primary: rgba(255, 255, 255, 0.3);") {
+	if !strings.Contains(css, "--glow-primary: rgba(255, 255, 255, 0.14);") {
 		t.Error("the light theme's primary button washes out its white label")
 	}
 }
@@ -733,7 +736,7 @@ func TestBannerPaint(t *testing.T) {
 		const { bannerPixels } = await import('./src/lib/optical.ts')
 		const lum = ([r, g, b]) => [r, g, b].map(v => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((a, v, i) => a + v * [.2126, .7152, .0722][i], 0)
 		const w = 1128, h = 94, px = bannerPixels(w, h, w, h, 16), at = (x, y) => px.subarray((x + y * w) * 4, (x + y * w) * 4 + 4)
-		const page = [4, 97, 128] // the brightest spot of the background
+		const page = [4, 101, 134] // the brightest spot of the background
 		let worst = 99
 		for (let y = 50; y < 74; y++) for (let x = 88; x < 200; x++) {
 			const [r, g, b, a] = at(x, y), k = a / 255
@@ -857,7 +860,7 @@ func TestPhoneBannerAndMapHeader(t *testing.T) {
 		t.Error("the map's card has no icon on a phone")
 	}
 	// Dark wells would cut holes in the banner's light: they are for a wide one.
-	if !strings.Contains(d, "@media (min-width: 641px) { :global(:root[data-theme='dark']) .chip { background: rgba(12, 30, 64") {
+	if !strings.Contains(d, "@media (min-width: 641px) { :global(:root[data-theme='dark']) .chip { background: rgba(17, 39, 80") {
 		t.Error("the states are dark wells on an upright phone")
 	}
 	// The banner is lifted over what follows; its shadow must not fall on it.
@@ -975,6 +978,7 @@ func TestGlassEdge(t *testing.T) {
 		"background:conic-gradient(var(--spec-2) 0deg",
 		"mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);",
 		`html[data-glass="on"] main .card::after {display:none}`,
+		`html[data-glass="on"][data-theme] main .card:is(.cmd-card,.phone-map) {background:var(--card);box-shadow:none;border-color:var(--border)}`,
 	} {
 		if !strings.Contains(g, want) {
 			t.Errorf("glass.css lacks %q", want)
@@ -983,5 +987,170 @@ func TestGlassEdge(t *testing.T) {
 	edge := g[strings.Index(g, "&::after {"):]
 	if edge = edge[:strings.Index(edge, "}")]; strings.Contains(edge, "backdrop-filter") || strings.Contains(edge, "filter:") {
 		t.Errorf("the glass edge blurs: %s", edge)
+	}
+}
+
+// The glass is equally thick on all four sides, the drawn banner included:
+// a line inside the top alone left the sides and the bottom looking thin.
+func TestGlassEdgeAllRound(t *testing.T) {
+	g := readSrc(t, "src/glass.css")
+	if !strings.Contains(g, "box-shadow: inset 0 0 0 1px var(--gleam-ring), inset 0 1px 0 var(--gleam),") {
+		t.Error("the line of light inside the edge does not go all the way round")
+	}
+	if n := strings.Count(g, "--gleam-ring:"); n != 2 {
+		t.Errorf("--gleam-ring set %d times, want 2 (light, dark)", n)
+	}
+	if !strings.Contains(readSrc(t, "src/refinement.css"), "main .card:is(.cmd-card,.phone-map){border-color:transparent;box-shadow:inset 0 0 0 1px ") {
+		t.Error("the map's edge is thinner at the sides")
+	}
+	if !strings.Contains(readSrc(t, "src/lib/optical.ts"), "edgeDistance(x, y, 2, 2, cw - 2, ch - 2, radius - 2)") {
+		t.Error("the drawn banner's edge is thinner at the sides")
+	}
+}
+
+// The glow of the phone map runs down to the card's edge and is gone before
+// the other three. Cut off short of it, it left a dark bar along the bottom.
+func TestPhoneMapGlow(t *testing.T) {
+	d := readSrc(t, "src/pages/Dashboard.svelte")
+	m := regexp.MustCompile(`\.phone-map \{padding:0 10px (\d+)px;`).FindStringSubmatch(d)
+	if m == nil {
+		t.Fatal("no padding on .phone-map")
+	}
+	s := readSrc(t, "src/components/NetworkPulse.svelte")
+	if !strings.Contains(s, "margin-bottom:-"+m[1]+"px;") {
+		t.Errorf("the glow ends %spx above the card's edge", m[1])
+	}
+	if !strings.Contains(s, `<div class="sky"><div class="horizon"></div></div>`) || strings.Contains(s, "isolation:isolate;overflow:hidden") {
+		t.Error("the logo's glow is cut off at the top of the picture")
+	}
+	// Farthest corner: the ellipse reaches the top and the sides at 1/√2 of its size.
+	if !strings.Contains(s, "radial-gradient(ellipse at 50% 115%,var(--accent-soft),transparent 70%)") {
+		t.Error("the glow is still there at the top and the sides, where it is cut off")
+	}
+}
+
+// The label of a primary button is readable all along its gradient: 4.5:1 in
+// the dark theme and, for people who ask for more contrast, in the light one,
+// whose button is otherwise a brighter blue, at 3.5:1 or better. The gradient
+// starts at the button's edge:
+// begun inside the clear border, it repeats there as a line of its far end.
+func TestPrimaryButton(t *testing.T) {
+	css := readSrc(t, "src/app.css")
+	lum := func(hex string) float64 {
+		n, err := strconv.ParseUint(hex, 16, 32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := func(v uint64) float64 {
+			x := float64(v&255) / 255
+			if x <= .04045 {
+				return x / 12.92
+			}
+			return math.Pow((x+.055)/1.055, 2.4)
+		}
+		return .2126*c(n>>16) + .7152*c(n>>8) + .0722*c(n)
+	}
+	hex := regexp.MustCompile(`#([0-9a-f]{6})`)
+	grads := regexp.MustCompile(`--accent-grad: [^;]*;`).FindAllString(css, -1)
+	labels := regexp.MustCompile(`--on-accent: #([0-9a-f]{6});`).FindAllStringSubmatch(css, -1)
+	if len(grads) != 4 || len(labels) != 3 {
+		t.Fatalf("%d gradients and %d label colours, want 4 (light, dark, system dark, more contrast) and 3", len(grads), len(labels))
+	}
+	labels = append(labels, labels[0]) // more contrast: the light theme
+	for i, g := range grads {
+		least := 4.5
+		if i == 0 {
+			least = 3.5
+		}
+		for _, stop := range hex.FindAllStringSubmatch(g, -1) {
+			a, b := lum(labels[i][1]), lum(stop[1])
+			if r := (max(a, b) + .05) / (min(a, b) + .05); r < least {
+				t.Errorf("label #%s on #%s: %.2f:1, want %.1f:1", labels[i][1], stop[1], r, least)
+			}
+		}
+	}
+	if n := strings.Count(css, "background: var(--accent-grad) border-box;"); n != 2 {
+		t.Errorf("%d of the 2 primary button fills start at its edge", n)
+	}
+}
+
+// The state dots are told apart by colour alone at 8px: no halo as large as
+// the dot, and no green and blue that both lean to cyan.
+func TestStateDots(t *testing.T) {
+	css := readSrc(t, "src/app.css")
+	if !strings.Contains(css, ":root[data-theme='dark'] .dot { --halo: 0 0 4px -1px; }") {
+		t.Error("the halo of a dot is as large as the dot")
+	}
+	if regexp.MustCompile(`\[data-theme='dark'\] \.dot\.(green|blue) \{[^}]*var\(--(green|accent)\)`).MatchString(css) {
+		t.Error("the green and the blue dot are the theme's, a few degrees of hue apart")
+	}
+}
+
+// The dark theme's light is drawn three ways: by CSS, by the GPU and, for the
+// banner, by the CPU. Each has the colours for itself, so a change to one
+// must reach the others, and the dark theme chosen by the system must be the
+// one chosen by hand.
+func TestPaletteInStep(t *testing.T) {
+	glass, ref, opt, app := readSrc(t, "src/glass.css"), readSrc(t, "src/refinement.css"), readSrc(t, "src/lib/optical.ts"), readSrc(t, "src/app.css")
+	vec := func(hex string) string {
+		n, err := strconv.ParseUint(hex, 16, 32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("vec3(%d., %d., %d.)", n>>16, n>>8&255, n&255)
+	}
+	dark := glass[strings.Index(glass, `html[data-glass="on"][data-theme="dark"] {`):]
+	wash := regexp.MustCompile(`(?s)--wash: (.*?);`).FindStringSubmatch(dark)
+	page := ref[strings.Index(ref, "body::before{"):]
+	page = page[:strings.Index(page, "}")]
+	colours := regexp.MustCompile(`#([0-9a-f]{6})`).FindAllStringSubmatch(wash[1], -1)
+	if len(colours) != 4 {
+		t.Fatalf("%d colours in the dark page, want three glows and a ground", len(colours))
+	}
+	for i, c := range colours {
+		if !strings.Contains(page, "#"+c[1]) {
+			t.Errorf("refinement.css draws the page without #%s", c[1])
+		}
+		drawn := "a = mix(a, " + vec(c[1]) + ", glow("
+		if i >= 2 { // the ground and the glow at its foot are mixed first
+			drawn = "vec3 a = mix(" + vec(colours[3][1]) + ", " + vec(colours[2][1]) + ", glow("
+		}
+		if !strings.Contains(opt, drawn) {
+			t.Errorf("the GPU draws the page without #%s: no %s", c[1], drawn)
+		}
+	}
+	side := regexp.MustCompile(`linear-gradient\(175deg,#([0-9a-f]{6})f5,#([0-9a-f]{6})f5\)`).FindStringSubmatch(glass)
+	if side == nil || !strings.Contains(opt, "mix("+vec(side[1])+", "+vec(side[2])+", tt)") {
+		t.Errorf("the side menu's fill differs between glass.css and the GPU: %v", side)
+	}
+	ink, err := strconv.ParseFloat(regexp.MustCompile(`const INK = (\.\d+)`).FindStringSubmatch(opt)[1], 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("linear-gradient(#061632%02[1]x,#061632%02[1]x)", int(math.Round(ink*255))); !strings.Contains(ref, want) {
+		t.Errorf("the banner's night blue in refinement.css is not %s, as the drawn one", want)
+	}
+	block := func(start string) string {
+		b := app[strings.Index(app, start)+len(start):]
+		return strings.Join(strings.Fields(b[:strings.Index(b, "}")]), " ")
+	}
+	if block(":root[data-theme='dark'] {") != block(":root:not([data-theme]) {") {
+		t.Error("app.css: the dark theme chosen by the system differs from the one chosen by hand")
+	}
+	bar := regexp.MustCompile(`content="(#[0-9a-f]{6})" media="\(prefers-color-scheme: (light|dark)\)"`)
+	for _, m := range bar.FindAllStringSubmatch(readSrc(t, "index.html"), -1) {
+		if !strings.Contains(readSrc(t, "src/lib/theme.svelte.ts"), "'"+m[1]+"'") {
+			t.Errorf("the browser's bar is %s in index.html (%s) and another colour in theme.svelte.ts", m[1], m[2])
+		}
+	}
+}
+
+// The lit horizon behind the large map fades out before the map's edges: cut
+// off there, it ended in a hard line at the bottom and at both sides.
+func TestMapHorizonFades(t *testing.T) {
+	s := readSrc(t, "src/components/CommandTopo.svelte")
+	if !strings.Contains(s, `<div class="sky" aria-hidden="true"><div class="horizon"></div></div>`) ||
+		!strings.Contains(s, "mask: linear-gradient(90deg, transparent, #000 17%, #000 83%, transparent) intersect, linear-gradient(#000 60%, transparent 98%);") {
+		t.Error("the horizon is cut off at the map's edges")
 	}
 }

@@ -21,7 +21,7 @@
     <Logo size={32} />
     <span class="btxt">
       <b>GateNova</b>
-      <small>Firewall OS v{app.rs?.version ?? app.status?.system.version ?? '1.3.7'}</small>
+      <small>Firewall OS v{app.rs?.version ?? app.status?.system.version ?? '1.3.8'}</small>
     </span>
   </a>
 

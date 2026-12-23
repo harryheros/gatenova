@@ -18,15 +18,15 @@
   --field-inset: inset 0 1.5px 3px rgba(15, 23, 42, 0.09);
   --glow-touch: rgba(2, 112, 178, 0.16);
   --glow-tile: rgba(2, 112, 178, 0.19); /* tiles that open a page */
-  --bar-glass: rgba(255, 255, 255, 0.84);
+  --bar-glass: rgba(255, 255, 255, 0.92);
   --bar-rim: rgba(15, 23, 42, 0.08);
   --bar-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 12px 30px -12px rgba(15, 23, 42, 0.32), 0 2px 6px rgba(15, 23, 42, 0.06);
   --border: #dfe7f2;
   --border-2: #cbd7e8;
   --border-3: #a3b6d1;
-  --text: #132033;
-  --muted: #455770;
-  --dim: #52647d;
+  --text: #0c1829;
+  --muted: #3a4b63;
+  --dim: #465870;
   --accent: #0270b2;
   --accent-hover: #035f96;
   --accent-text: #0369a1;
@@ -48,7 +48,7 @@
   --cyan: #0ea5e9;
   --cyan-text: #0284c7;
   --cyan-soft: rgba(14, 165, 233, 0.11);
-  --row-line: #e8eef6;
+  --row-line: #d7e1ef;
   --row-hover: rgba(2, 132, 199, 0.035);
   --track: #e4ecf6;
   --code-bg: #f5f8fc;
@@ -60,10 +60,10 @@
   --chart-grid: #e6eef7;
   --shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 20px -10px rgba(15, 23, 42, 0.09);
   --shadow-lg: 0 22px 44px -12px rgba(15, 23, 42, 0.18);
-  --accent-grad: linear-gradient(135deg, #38bdf8 0%, #0284c7 100%);
+  --accent-grad: linear-gradient(135deg, #0e8ed4 0%, #0277ba 100%);
   --glow-accent: inset 0 0.5px 0 rgba(255, 255, 255, 0.34), 0 4px 12px -4px rgba(2, 132, 199, 0.28);
   --glow-accent-hover: inset 0 0.5px 0 rgba(255, 255, 255, 0.34), 0 5px 18px -3px rgba(2, 132, 199, 0.5);
-  --glow-primary: rgba(255, 255, 255, 0.3); /* white text on it: more would wash the text out */
+  --glow-primary: rgba(255, 255, 255, 0.14); /* white text on it: more would wash the text out */
   --glow-ok: 0 0 10px -3px rgba(22, 163, 74, 0.28);
   --glow-led: 0 0 5px currentColor;
   --logo-glow: none;
@@ -87,54 +87,54 @@
   color-scheme: light;
 }
 :root[data-theme='dark'] {
-  --bg: #081a3a;
-  --bg-side: rgba(7, 22, 50, 0.66);
-  --card: #16305c;
-  --card-2: #1a3868;
-  --card-hover: #22467e;
-  --field: #0c2147;
+  --bg: #0e254e;
+  --bg-side: rgba(11, 29, 63, 0.66);
+  --card: #1d3c71;
+  --card-2: #224680;
+  --card-hover: #254b87;
+  --field: #112a58;
   --field-inset: inset 0 1.5px 3px rgba(0, 4, 16, 0.55);
   --glow-touch: rgba(140, 215, 255, 0.24);
   --glow-tile: rgba(140, 215, 255, 0.32);
-  --bar-glass: rgba(12, 32, 70, 0.86);
+  --bar-glass: rgba(17, 41, 87, 0.93);
   --bar-rim: rgba(140, 195, 255, 0.26);
   --bar-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 14px 34px -12px rgba(0, 4, 16, 0.9), 0 2px 8px rgba(0, 6, 20, 0.4);
-  --border: rgba(125, 180, 255, 0.22);
-  --border-2: rgba(140, 195, 255, 0.32);
+  --border: rgba(125, 180, 255, 0.30);
+  --border-2: rgba(140, 195, 255, 0.42);
   --border-3: rgba(165, 214, 255, 0.48);
   --text: #f1f6ff;
-  --muted: #c2cfe8;
-  --dim: #a0b2d1;
+  --muted: #cddffa;
+  --dim: #b4caee;
   --accent: #22d3ee;
   --accent-hover: #67e8f9;
-  --accent-text: #67e8f9;
+  --accent-text: #6aeeff;
   --accent-soft: rgba(34, 211, 238, 0.16);
   --accent-line: rgba(103, 232, 249, 0.48);
   --on-accent: #04222e;
   --green: #34d399;
-  --green-text: #6ee7b7;
-  --green-soft: rgba(52, 211, 153, 0.17);
+  --green-text: #7ee8be;
+  --green-soft: rgba(34, 197, 138, 0.14);
   --amber: #fbbf24;
-  --amber-text: #fcd34d;
+  --amber-text: #ffd64e;
   --amber-soft: rgba(251, 191, 36, 0.17);
   --red: #fb7185;
-  --red-text: #fda4af;
-  --red-soft: rgba(251, 113, 133, 0.17);
+  --red-text: #ffa5b0;
+  --red-soft: rgba(220, 38, 68, 0.20);
   --violet: #a78bfa;
-  --violet-text: #c9bcfd;
-  --violet-soft: rgba(167, 139, 250, 0.18);
-  --cyan: #22d3ee;
-  --cyan-text: #67e8f9;
+  --violet-text: #cbbeff;
+  --violet-soft: rgba(145, 118, 240, 0.14);
+  --cyan: #25e2ff;
+  --cyan-text: #6aeeff;
   --cyan-soft: rgba(34, 211, 238, 0.16);
-  --row-line: rgba(125, 180, 255, 0.13);
+  --row-line: rgba(125, 180, 255, 0.18);
   --row-hover: rgba(103, 232, 249, 0.06);
-  --track: #1d3a68;
-  --code-bg: #0a1c3d;
+  --track: #264880;
+  --code-bg: #0f244c;
   --code-text: #dce8f8;
   --overlay: rgba(4, 12, 30, 0.64);
-  --topbar: rgba(8, 26, 58, 0.72);
-  --chart-rx: #22d3ee;
-  --chart-tx: #a78bfa;
+  --topbar: rgba(14, 37, 78, 0.72);
+  --chart-rx: #25e2ff;
+  --chart-tx: #aa8eff;
   --chart-grid: rgba(125, 180, 255, 0.12);
   --shadow: 0 36px 70px -36px rgba(0, 4, 16, 0.95), 0 4px 12px rgba(0, 6, 20, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.09);
   --shadow-lg: 0 24px 56px -14px rgba(2, 8, 24, 0.75);
@@ -146,9 +146,9 @@
   --glow-led: 0 0 8px currentColor;
   --logo-glow: drop-shadow(0 0 10px rgba(34, 211, 238, 0.45));
   --bg-glow: radial-gradient(1200px 640px at 55% -12%, rgba(56, 189, 248, 0.30), transparent 65%), radial-gradient(900px 580px at 106% -6%, rgba(139, 92, 246, 0.28), transparent 62%), radial-gradient(800px 620px at -10% 106%, rgba(34, 211, 238, 0.15), transparent 60%);
-  --bg-pattern: linear-gradient(180deg, #0b1f45 0%, #071736 52%, #05112b 100%);
-  --card-fill: linear-gradient(180deg, rgba(32, 62, 116, 0.84) 0%, rgba(15, 34, 70, 0.88) 100%);
-  --float-fill: linear-gradient(180deg, #203e74 0%, #102348 100%);
+  --bg-pattern: linear-gradient(180deg, #122b5c 0%, #0c2149 52%, #091a3b 100%);
+  --card-fill: linear-gradient(180deg, rgba(39, 73, 135, 0.84) 0%, rgba(21, 44, 87, 0.88) 100%);
+  --float-fill: linear-gradient(180deg, #274987 0%, #162d59 100%);
   --card-edge: linear-gradient(180deg, rgba(150, 215, 255, 0.50) 0%, rgba(125, 180, 255, 0.20) 45%, rgba(125, 180, 255, 0.10) 100%);
   --card-shadow: var(--shadow);
   --card-edge-hover: linear-gradient(180deg, rgba(150, 236, 252, 0.62) 0%, rgba(125, 200, 255, 0.30) 45%, rgba(125, 188, 255, 0.18) 100%);
@@ -162,54 +162,54 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
-    --bg: #081a3a;
-    --bg-side: rgba(7, 22, 50, 0.66);
-    --card: #16305c;
-    --card-2: #1a3868;
-    --card-hover: #22467e;
-    --field: #0c2147;
+    --bg: #0e254e;
+    --bg-side: rgba(11, 29, 63, 0.66);
+    --card: #1d3c71;
+    --card-2: #224680;
+    --card-hover: #254b87;
+    --field: #112a58;
     --field-inset: inset 0 1.5px 3px rgba(0, 4, 16, 0.55);
     --glow-touch: rgba(140, 215, 255, 0.24);
     --glow-tile: rgba(140, 215, 255, 0.32);
-    --bar-glass: rgba(12, 32, 70, 0.86);
+    --bar-glass: rgba(17, 41, 87, 0.93);
     --bar-rim: rgba(140, 195, 255, 0.26);
     --bar-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 14px 34px -12px rgba(0, 4, 16, 0.9), 0 2px 8px rgba(0, 6, 20, 0.4);
-    --border: rgba(125, 180, 255, 0.22);
-    --border-2: rgba(140, 195, 255, 0.32);
+    --border: rgba(125, 180, 255, 0.30);
+    --border-2: rgba(140, 195, 255, 0.42);
     --border-3: rgba(165, 214, 255, 0.48);
     --text: #f1f6ff;
-    --muted: #c2cfe8;
-    --dim: #a0b2d1;
+    --muted: #cddffa;
+    --dim: #b4caee;
     --accent: #22d3ee;
     --accent-hover: #67e8f9;
-    --accent-text: #67e8f9;
+    --accent-text: #6aeeff;
     --accent-soft: rgba(34, 211, 238, 0.16);
     --accent-line: rgba(103, 232, 249, 0.48);
     --on-accent: #04222e;
     --green: #34d399;
-    --green-text: #6ee7b7;
-    --green-soft: rgba(52, 211, 153, 0.17);
+    --green-text: #7ee8be;
+    --green-soft: rgba(34, 197, 138, 0.14);
     --amber: #fbbf24;
-    --amber-text: #fcd34d;
+    --amber-text: #ffd64e;
     --amber-soft: rgba(251, 191, 36, 0.17);
     --red: #fb7185;
-    --red-text: #fda4af;
-    --red-soft: rgba(251, 113, 133, 0.17);
+    --red-text: #ffa5b0;
+    --red-soft: rgba(220, 38, 68, 0.20);
     --violet: #a78bfa;
-    --violet-text: #c9bcfd;
-    --violet-soft: rgba(167, 139, 250, 0.18);
-    --cyan: #22d3ee;
-    --cyan-text: #67e8f9;
+    --violet-text: #cbbeff;
+    --violet-soft: rgba(145, 118, 240, 0.14);
+    --cyan: #25e2ff;
+    --cyan-text: #6aeeff;
     --cyan-soft: rgba(34, 211, 238, 0.16);
-    --row-line: rgba(125, 180, 255, 0.13);
+    --row-line: rgba(125, 180, 255, 0.18);
     --row-hover: rgba(103, 232, 249, 0.06);
-    --track: #1d3a68;
-    --code-bg: #0a1c3d;
+    --track: #264880;
+    --code-bg: #0f244c;
     --code-text: #dce8f8;
     --overlay: rgba(4, 12, 30, 0.64);
-    --topbar: rgba(8, 26, 58, 0.72);
-    --chart-rx: #22d3ee;
-    --chart-tx: #a78bfa;
+    --topbar: rgba(14, 37, 78, 0.72);
+    --chart-rx: #25e2ff;
+    --chart-tx: #aa8eff;
     --chart-grid: rgba(125, 180, 255, 0.12);
     --shadow: 0 36px 70px -36px rgba(0, 4, 16, 0.95), 0 4px 12px rgba(0, 6, 20, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.09);
     --shadow-lg: 0 24px 56px -14px rgba(2, 8, 24, 0.75);
@@ -221,9 +221,9 @@
     --glow-led: 0 0 8px currentColor;
     --logo-glow: drop-shadow(0 0 10px rgba(34, 211, 238, 0.45));
     --bg-glow: radial-gradient(1200px 640px at 55% -12%, rgba(56, 189, 248, 0.30), transparent 65%), radial-gradient(900px 580px at 106% -6%, rgba(139, 92, 246, 0.28), transparent 62%), radial-gradient(800px 620px at -10% 106%, rgba(34, 211, 238, 0.15), transparent 60%);
-    --bg-pattern: linear-gradient(180deg, #0b1f45 0%, #071736 52%, #05112b 100%);
-    --card-fill: linear-gradient(180deg, rgba(32, 62, 116, 0.84) 0%, rgba(15, 34, 70, 0.88) 100%);
-    --float-fill: linear-gradient(180deg, #203e74 0%, #102348 100%);
+    --bg-pattern: linear-gradient(180deg, #122b5c 0%, #0c2149 52%, #091a3b 100%);
+    --card-fill: linear-gradient(180deg, rgba(39, 73, 135, 0.84) 0%, rgba(21, 44, 87, 0.88) 100%);
+    --float-fill: linear-gradient(180deg, #274987 0%, #162d59 100%);
     --card-edge: linear-gradient(180deg, rgba(150, 215, 255, 0.50) 0%, rgba(125, 180, 255, 0.20) 45%, rgba(125, 180, 255, 0.10) 100%);
     --card-shadow: var(--shadow);
     --card-edge-hover: linear-gradient(180deg, rgba(150, 236, 252, 0.62) 0%, rgba(125, 200, 255, 0.30) 45%, rgba(125, 188, 255, 0.18) 100%);
@@ -294,6 +294,11 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
 .card-head .link { margin-left: auto; min-height: 30px; padding: 0 2px; font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
 .section-title { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--dim); margin: 4px 0 10px; }
 
+/* The button's label is at 3.5:1 or better; who asks for more contrast gets 4.5:1. */
+@media (prefers-contrast: more) {
+  :root[data-theme='light'] { --accent-grad: linear-gradient(135deg, #0077c4 0%, #0066b8 100%); }
+}
+
 /* Buttons */
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
@@ -304,8 +309,8 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
 .btn:hover:not(:disabled) { background: var(--card-hover); border-color: var(--border-3); }
 .btn:active:not(:disabled) { transform: scale(0.985); }
 .btn:disabled { opacity: .5; cursor: default; }
-.btn.primary { background: var(--accent-grad); border-color: transparent; color: var(--on-accent); box-shadow: var(--glow-accent); }
-.btn.primary:hover:not(:disabled) { background: var(--accent-grad); filter: brightness(1.08); border-color: transparent; box-shadow: var(--glow-accent-hover); }
+.btn.primary { font-weight: 600; background: var(--accent-grad) border-box; border-color: transparent; color: var(--on-accent); box-shadow: var(--glow-accent); }
+.btn.primary:hover:not(:disabled) { background: var(--accent-grad) border-box; filter: brightness(1.08); border-color: transparent; box-shadow: var(--glow-accent-hover); }
 .btn.danger { background: transparent; border-color: color-mix(in srgb, var(--red) 55%, transparent); color: var(--red-text); }
 .btn.danger:hover:not(:disabled) { background: var(--red-soft); border-color: var(--red); }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
@@ -339,7 +344,7 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
   background: var(--field); border: 1px solid var(--border-2); outline: none; width: 100%;
   box-shadow: var(--field-inset); transition: border-color .12s, box-shadow .12s;
 }
-.input::placeholder { color: var(--dim); opacity: .75; }
+.input::placeholder { color: var(--dim); opacity: .9; }
 .input:hover:not(:disabled):not(:focus) { border-color: var(--border-3); }
 textarea.input { height: auto; padding: 10px 12px; resize: vertical; min-height: 80px; }
 .input:focus { border-color: var(--accent); box-shadow: var(--field-inset), 0 0 0 3px var(--accent-soft); }
@@ -378,11 +383,14 @@ table.t { width: 100%; border-collapse: collapse; }
 .dot.red { background: var(--red); box-shadow: 0 0 0 3px var(--red-soft); }
 .dot.amber { background: var(--amber); box-shadow: 0 0 0 3px var(--amber-soft); }
 .dot.blue { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-:root[data-theme='dark'] .dot { width: 7px; height: 7px; }
-:root[data-theme='dark'] .dot.green { box-shadow: 0 0 8px var(--green); }
-:root[data-theme='dark'] .dot.red { box-shadow: 0 0 8px var(--red); }
-:root[data-theme='dark'] .dot.amber { box-shadow: 0 0 8px var(--amber); }
-:root[data-theme='dark'] .dot.blue { box-shadow: 0 0 8px var(--accent); }
+/* On the dark theme a dot is sharp, with a halo smaller than itself, and its
+   green and blue are further apart than the theme's own, which both lean to
+   cyan: at this size they looked the same. */
+:root[data-theme='dark'] .dot { --halo: 0 0 4px -1px; }
+:root[data-theme='dark'] .dot.green { background: #42dd6c; box-shadow: var(--halo) #42dd6c; }
+:root[data-theme='dark'] .dot.red { box-shadow: var(--halo) var(--red); }
+:root[data-theme='dark'] .dot.amber { box-shadow: var(--halo) var(--amber); }
+:root[data-theme='dark'] .dot.blue { background: #4ba6ff; box-shadow: var(--halo) #4ba6ff; }
 
 /* Page */
 .page { padding: 28px 32px 80px; max-width: 1480px; }

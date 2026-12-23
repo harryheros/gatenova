@@ -515,7 +515,7 @@
   }
   /* Dark wells for a wide banner. Upright, the tiles take Core Services' blue,
      thin enough for the banner's light to run on through them. */
-  @media (min-width: 641px) { :global(:root[data-theme='dark']) .chip { background: rgba(12, 30, 64, 0.72); border-color: rgba(125, 185, 255, 0.22); } }
+  @media (min-width: 641px) { :global(:root[data-theme='dark']) .chip { background: rgba(17, 39, 80, 0.72); border-color: rgba(125, 185, 255, 0.22); } }
   .warn .hb-shield { background: var(--amber-soft); color: var(--amber-text); border: 1.5px solid color-mix(in srgb, var(--amber) 62%, transparent); box-shadow: none; }
   .bad .hb-shield { background: var(--red-soft); color: var(--red-text); border: 1.5px solid color-mix(in srgb, var(--red) 62%, transparent); box-shadow: none; }
   .hb-txt { display: flex; flex-direction: column; min-width: 0; }
@@ -557,7 +557,7 @@
   :global(:root[data-theme='dark']) .cmd-card {
     background:
       radial-gradient(70% 45% at 50% 0%, rgba(56, 189, 248, 0.26), transparent 70%) padding-box,
-      linear-gradient(180deg, rgba(26, 56, 110, 0.88), rgba(11, 28, 60, 0.92)) padding-box,
+      linear-gradient(180deg, rgba(34, 70, 135, 0.88), rgba(16, 36, 75, 0.92)) padding-box,
       linear-gradient(180deg, rgba(125, 238, 252, 0.55), rgba(125, 180, 255, 0.18) 45%, rgba(125, 180, 255, 0.12)) border-box;
   }
   .cmd-head { align-items: flex-start; padding-bottom: 10px; }
@@ -592,7 +592,7 @@
   .rv small { font-size: 12.5px; color: var(--muted); font-weight: 500; }
   .rv.accent { color: var(--accent-text); }
   :global(:root[data-theme='dark']) .rail-item {
-    background: linear-gradient(180deg, rgba(30, 62, 116, 0.75), rgba(18, 40, 82, 0.75));
+    background: linear-gradient(140deg, rgba(43, 106, 168, 0.45), rgba(16, 48, 95, 0.66));
     border-color: rgba(125, 190, 255, 0.24);
   }
   :global(:root[data-theme='dark']) .rv.accent { text-shadow: 0 0 18px rgba(34, 211, 238, 0.65); }
