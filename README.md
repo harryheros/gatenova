@@ -113,4 +113,4 @@ test/              end-to-end tests in namespaces and in QEMU
 
 [GNU Affero General Public License v3.0](./LICENSE): free for any use, including commercial. If you modify GateNova and offer it to others, over a network or in a device, you must make your modified source available to them. For other terms, such as closed-source products built on GateNova, see [COMMERCIAL.md](./COMMERCIAL.md) or ask at [novaod.com/licensing](https://novaod.com/licensing). Contributions are welcome under the [contributor license agreement](./CONTRIBUTING.md). The disk image contains Debian packages under their own licenses: [docs/SOURCES.md](docs/SOURCES.md). The country lists behind country blocking and the log's countries (IPNova) and the DNS filter's built-in lists (ShieldNova) are data under CC BY-NC-SA 4.0: free for personal use, while business use needs a license ([THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)). The GateNova name and logo are not licensed under the AGPL: [assets/brand/README.md](assets/brand/README.md).
 
-Part of the [Nova infrastructure toolkit](https://github.com/harryheros).
+Part of the [Nova family](https://github.com/harryheros).
