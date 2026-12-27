@@ -1,10 +1,10 @@
 # GateNova Changelog
 
-## 1.3.10 (2026-12-27)
+## 1.4.0 (2026-12-27)
 
 The installer has a new look, in line with OsNova's. What it asks and what it does is unchanged. The settings file is that of 1.3.9, so going back from the boot menu keeps every setting.
 
-- **Installer**: one grey window on plain blue, set a little lower than the lighter ring around it, with thin edges lit from the upper left. It takes the place of the box with a black shadow and more boxes inside it. The chosen line, red for what will be erased and green for what is done stand out more. On the machine's own screen it uses exact colours and thin lines of its own; on a serial line and over SSH it draws the same window with the terminal's 16 colours. The console menu keeps its look, and gets the screen's usual colours back.
+- **Installer**: one grey window on plain blue, set a little lower than the lighter ring around it, with thin edges lit from the upper left. It takes the place of the box with a black shadow and more boxes inside it. The chosen line, red for what will be erased and green for what is done stand out more. The name and the step are on a bright bar along the top. On the machine's own screen it uses exact colours and thin lines of its own; on a serial line and over SSH it draws the same window with the terminal's 16 colours. The console menu keeps its look, and gets the screen's usual colours back.
 - **Progress bar**: it follows what has really been written to the disk, in place of jumping from step to step, and is one plain bar without a pattern or a block running through it.
 - **Fixed**: three dots at the end of a line, as in "Waiting for the GateNova agent to start", showed as a block on the machine's screen, whose font has no such character.
 - **Tests**: every screen of the installer must fill terminals of 24, 25, 30 and 50 rows exactly, with nothing cut off, and the console may only use characters its font has.

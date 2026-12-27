@@ -74,6 +74,15 @@ func backdropColour() string {
 	return bgBlue
 }
 
+// bannerColour is that of the bar along the top, with the name on it. It
+// stands out from the backdrop.
+func bannerColour() string {
+	if installerColours {
+		return reset + bgBlue + fgWhite
+	}
+	return reset + esc + "30;47m"
+}
+
 // trackColour is that of the part a bar has yet to fill, or that behind it.
 func trackColour(behind bool) string {
 	switch {
@@ -408,14 +417,10 @@ func dialogFrameSized(rows, cols int, banner, title string, body []string, foote
 func dialogBanner(banner string, cols int) string {
 	name, step, _ := strings.Cut(banner, "|")
 	name, step = strings.TrimSpace(name), strings.TrimSpace(step)
-	l := fgCyan + "  ◆ " + fgWhite + name
-	if rest, ok := strings.CutPrefix(name, "GateNova"); ok {
-		l = fgCyan + "  ◆ " + fgWhite + "Gate" + fgCyan + "Nova" + fgWhite + rest
-	}
-	page := reset + backdropColour()
+	l := "  ◆ " + name
 	gap := cols - visLen(l) - visLen(step) - 2
 	if step == "" || gap < 2 {
-		return page + fit(l, cols)
+		return bannerColour() + fit(l, cols)
 	}
-	return page + l + strings.Repeat(" ", gap) + step + "  "
+	return bannerColour() + l + strings.Repeat(" ", gap) + step + "  "
 }

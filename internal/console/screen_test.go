@@ -10,7 +10,7 @@ import (
 // installerScreens are the installer's screens at their fullest.
 func installerScreens(w int) map[string][]string {
 	plan := []string{"Disk: /dev/nvme0n1 (953.9 GiB · Samsung SSD 990 · NVME)", "", dlgBlue("Partition layout"),
-		"  Boot        512 MiB   Boot loader and kernel", "  System A    1.5 GiB   GateNova 1.3.10, read-only",
+		"  Boot        512 MiB   Boot loader and kernel", "  System A    1.5 GiB   GateNova 1.4.0, read-only",
 		"  System B    1.5 GiB   Empty, for updates", "  Settings    The rest  Created on first boot", "",
 		dlgRed("All data on /dev/nvme0n1 will be erased."), "",
 		formatButtonRow([]button{{Label: "Back"}, {Label: "Install"}}, 1, w, false)}
@@ -19,7 +19,7 @@ func installerScreens(w int) map[string][]string {
 	return map[string][]string{
 		"Welcome":              buildDialogMenuLines([]string{"System: 4 CPU · 7.8 GiB RAM · 2 NICs · 1 target disk"}, installerWelcomeItems(), 0, w),
 		"Confirm installation": plan,
-		"Installing GateNova":  append([]string{"Disk:     /dev/nvme0n1", "Version:  GateNova 1.3.10", ""}, progressLines(steps, 2, 83*time.Second, 61)...),
+		"Installing GateNova":  append([]string{"Disk:     /dev/nvme0n1", "Version:  GateNova 1.4.0", ""}, progressLines(steps, 2, 83*time.Second, 61)...),
 	}
 }
 
@@ -37,7 +37,7 @@ func TestInstallerScreensFit(t *testing.T) {
 		for _, size := range [][2]int{{24, 80}, {25, 80}, {30, 100}, {50, 160}, {25, 60}} {
 			rows, cols := size[0], size[1]
 			for title, body := range installerScreens(dialogWidth(cols) - 4) {
-				out := dialogFrameSized(rows, cols, "GateNova 1.3.10 Installer | 1 / 5  Welcome", title, body, "Enter Select", true)
+				out := dialogFrameSized(rows, cols, "GateNova 1.4.0 Installer | 1 / 5  Welcome", title, body, "Enter Select", true)
 				plain := strings.Split(stripANSI(out), "\n")
 				if len(plain) != rows {
 					t.Fatalf("%s at %dx%d: %d rows", title, rows, cols, len(plain))
@@ -62,7 +62,7 @@ func TestInstallerScreensFit(t *testing.T) {
 						t.Errorf("%s at %dx%d: %q is missing", title, rows, cols, s)
 					}
 				}
-				for _, want := range []string{"GateNova 1.3.10 Installer", "1 / 5  Welcome", "Enter Select", title} {
+				for _, want := range []string{"GateNova 1.4.0 Installer", "1 / 5  Welcome", "Enter Select", title} {
 					if !strings.Contains(all, want) {
 						t.Errorf("%s at %dx%d: %q is missing", title, rows, cols, want)
 					}
@@ -100,6 +100,17 @@ func TestInstallerPalette(t *testing.T) {
 	setColours(t, false, false)
 	if backdropColour() != bgBlue {
 		t.Error("other terminals do not get a blue backdrop")
+	}
+}
+
+// The name is on a bar of its own colour from edge to edge, on every terminal.
+func TestInstallerBar(t *testing.T) {
+	for _, vt := range []bool{false, true} {
+		setColours(t, vt, vt)
+		top, _, _ := strings.Cut(dialogFrameSized(25, 80, "GateNova 1.4.0 Installer | 1 / 5  Welcome", "Welcome", []string{"x"}, "Enter", true), "\n")
+		if !strings.Contains(top, bannerColour()) || strings.Contains(top, backdropColour()) {
+			t.Errorf("the bar does not stand out from the backdrop: %q", top)
+		}
 	}
 }
 
