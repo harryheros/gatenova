@@ -19,6 +19,7 @@ import (
 type System interface {
 	WriteFile(path string, data []byte, mode os.FileMode) error
 	ReadFile(path string) ([]byte, error)
+	ReadDir(path string) ([]os.DirEntry, error)
 	Remove(path string) error
 	Run(name string, args ...string) (string, error)
 	RunStdin(stdin string, name string, args ...string) (string, error)
@@ -35,6 +36,8 @@ func (Real) WriteFile(path string, data []byte, mode os.FileMode) error {
 }
 
 func (Real) ReadFile(path string) ([]byte, error) { return os.ReadFile(path) }
+
+func (Real) ReadDir(path string) ([]os.DirEntry, error) { return os.ReadDir(path) }
 
 func (Real) Remove(path string) error {
 	err := os.Remove(path)
@@ -91,6 +94,8 @@ func (d *Dry) WriteFile(path string, data []byte, mode os.FileMode) error {
 
 func (d *Dry) ReadFile(path string) ([]byte, error) { return os.ReadFile(d.path(path)) }
 
+func (d *Dry) ReadDir(path string) ([]os.DirEntry, error) { return os.ReadDir(d.path(path)) }
+
 func (d *Dry) Remove(path string) error {
 	err := os.Remove(d.path(path))
 	if os.IsNotExist(err) {
@@ -137,5 +142,17 @@ func atomicWrite(path string, data []byte, mode os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	// The new name is in the directory, which has to reach the disk too, or
+	// a power cut in the next seconds brings the old file back. The file is
+	// in place by now, so this is no reason to report a failed write.
+	if dir, err := os.Open(filepath.Dir(path)); err == nil {
+		if err := dir.Sync(); err != nil {
+			slog.Debug("directory sync", "path", path, "err", err)
+		}
+		dir.Close()
+	}
+	return nil
 }

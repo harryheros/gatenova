@@ -1,5 +1,16 @@
 # GateNova Changelog
 
+## 1.3.9 (2026-12-26)
+
+What happens when saving fails or the power goes: the settings, the pending changes and the history stay whole, and what GateNova reports is what happened. A factory reset now erases everything it should. The settings file is that of 1.3.8, so going back from the boot menu keeps every setting.
+
+- **Fixed: factory reset** left API tokens valid, and kept the custom certificate's private key, the DNS provider's credentials for automatic certificates, paused devices and the list of known devices. It now erases all that outlives a restart except the audit log. If you have reset a router that had API tokens, check System › Administration for tokens you do not know, or reset it again with this version.
+- **Fixed: failed rollback**: when a change failed and going back to the saved settings failed too, the interface showed that the settings were not fully loaded, but the reply and the events still said the change had been reverted. They now say that going back failed, on a High Availability standby to its primary too.
+- **Fixed: config history**: a damaged index made the history start over at number 1 and overwrite the oldest snapshots. The list is now made from the snapshots again, with what changed in each. With 50 entries, a full disk or a power cut at the wrong moment could leave an entry whose snapshot was gone.
+- **Fixed: pending changes**: when they could not be saved, or discarded, the interface showed one state and a restart brought back the other. They now stay as they were, and the message says so.
+- **Power cuts**: a saved file is on the disk, name included, before GateNova reports it as saved. Until now a power cut within a few seconds could bring the previous one back.
+- **Tests**: a change is stopped at every single write, with the history full, and the router must start with the old or the new settings and a history that can be restored in full.
+
 ## 1.3.8 (2026-12-22)
 
 Colours made for a screen at normal brightness, glass as thick at the sides as at the top, and a map that stands out from the cards around it. The settings file is that of 1.3.7, so going back from the boot menu keeps every setting.

@@ -308,8 +308,17 @@ func (a *Agent) SetCandidate(c *config.Config) error {
 	if a.pending != nil {
 		return ErrConfirmPending
 	}
+	return a.setCandidateLocked(c)
+}
+
+// setCandidateLocked saves the draft and only then makes it the current one:
+// after a failed save the old draft is in effect, now and after a restart.
+func (a *Agent) setCandidateLocked(c *config.Config) error {
+	if err := a.store.saveConfig(CandidatePath, c); err != nil {
+		return fmt.Errorf("the pending changes could not be saved and stay as they were: %w", err)
+	}
 	a.candidate = c
-	return a.store.saveConfig(CandidatePath, c)
+	return nil
 }
 
 func (a *Agent) Discard() error {
@@ -318,8 +327,7 @@ func (a *Agent) Discard() error {
 	if a.pending != nil {
 		return ErrConfirmPending
 	}
-	a.candidate = a.running.Clone()
-	return a.store.saveConfig(CandidatePath, a.candidate)
+	return a.setCandidateLocked(a.running.Clone())
 }
 
 var ErrNoChanges = errors.New("nothing to apply")
@@ -362,8 +370,10 @@ func (a *Agent) ApplyAs(user string) (*ApplyResult, error) {
 	reloaded, err := a.applyLocked(next, a.degraded != nil)
 	if err != nil {
 		// Put the previous state back so a half-applied change never sticks.
+		if err := a.rollBackLocked(a.running, err); err != nil {
+			return nil, err
+		}
 		a.events.Add(LevelError, "Apply failed and was reverted: %v", err)
-		_ = a.restoreLocked(a.running)
 		return nil, err
 	}
 	res := &ApplyResult{Changes: changes, Reloaded: reloaded}
@@ -382,8 +392,10 @@ func (a *Agent) ApplyAs(user string) (*ApplyResult, error) {
 		// be saved, the router goes back to the saved ones instead of running
 		// something a restart would silently undo.
 		if err := a.store.saveConfig(RunningPath, next); err != nil {
+			if err := a.rollBackLocked(a.running, fmt.Errorf("the settings could not be saved: %w", err)); err != nil {
+				return nil, err
+			}
 			a.events.Add(LevelError, "The new settings could not be saved and were reverted: %v", err)
-			_ = a.restoreLocked(a.running)
 			return nil, fmt.Errorf("the settings could not be saved, so the change was reverted: %w", err)
 		}
 		a.running = next
@@ -426,6 +438,18 @@ func (a *Agent) restoreLocked(cfg *config.Config) error {
 	return nil
 }
 
+// rollBackLocked goes back to cfg because a change failed with cause. It
+// returns nil when that worked. Otherwise the router is degraded, and the
+// error and the event say so: neither may read as if the change was undone.
+func (a *Agent) rollBackLocked(cfg *config.Config, cause error) error {
+	err := a.restoreLocked(cfg)
+	if err == nil {
+		return nil
+	}
+	a.events.Add(LevelError, "The change that failed: %v", cause)
+	return fmt.Errorf("%w. Going back to the saved settings did not complete either: %w", cause, err)
+}
+
 // Reapply loads the saved settings onto the system again, every part of
 // them. It is the way out of a degraded state.
 func (a *Agent) Reapply(user string) error {
@@ -453,9 +477,11 @@ func (a *Agent) Confirm() error {
 	a.pending = nil
 	if err := a.store.saveConfig(RunningPath, p.next); err != nil {
 		// Unsaved, the change would vanish at the next restart anyway.
-		a.events.Add(LevelError, "The confirmed changes could not be saved and were rolled back: %v", err)
 		a.candidate = p.next
-		_ = a.restoreLocked(p.previous)
+		if err := a.rollBackLocked(p.previous, fmt.Errorf("the settings could not be saved: %w", err)); err != nil {
+			return err
+		}
+		a.events.Add(LevelError, "The confirmed changes could not be saved and were rolled back: %v", err)
 		return fmt.Errorf("the settings could not be saved, so the change was rolled back: %w", err)
 	}
 	a.configWarn = ""

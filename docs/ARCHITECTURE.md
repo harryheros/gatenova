@@ -19,7 +19,7 @@ ssh client ─SSH─▶ novad ssh (root)                     nftables · ip rule
 
 ## Configuration
 
-`/var/lib/gatenova/config.json` is the running configuration and the only state that matters. The candidate (pending edits) is stored next to it. Every applied change is snapshotted in `history/` (last 50).
+`/var/lib/gatenova/config.json` is the running configuration and the only state that matters. The candidate (pending edits) is stored next to it. Every applied change is snapshotted in `history/` (last 50). The snapshots are what counts: if the index that lists them is damaged or behind, the list is made from the snapshots again, and a snapshot is removed only once the index no longer lists it.
 
 Apply flow:
 
@@ -28,7 +28,7 @@ Apply flow:
 3. Load the firewall first (`nft -c` check, then one atomic transaction), then interfaces, PPPoE sessions, DHCP/DNS, QoS and routing rules — only components whose output changed.
 4. If the change could cut off the administrator (interfaces, firewall, management), hold it: the previous config is restored automatically unless confirmed within the rollback window. Rolled-back changes stay in the candidate so they can be fixed.
 5. On success, persist and add to history. If the new configuration cannot be written to disk, the saved one is loaded back right away, so what runs is always what a restart would bring back. A failed history entry is reported but does not fail the change.
-6. If going back to the saved configuration fails too (or the firewall did not load at boot), GateNova is *degraded*: the UI shows the reason and a button that loads every part of the saved configuration again.
+6. If going back to the saved configuration fails too (or the firewall did not load at boot), GateNova is *degraded*: the UI shows the reason and a button that loads every part of the saved configuration again, and the reply to the change says that going back failed.
 
 Generated files live under `/run` and are rebuilt from `config.json` at every boot, before any interface comes up. If the ruleset fails to load at boot, a lockdown ruleset (LAN can reach the UI, nothing else passes) is loaded instead.
 

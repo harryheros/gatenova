@@ -605,12 +605,18 @@ func (a *Agent) applyHASyncedConfig(env haEnvelope) error {
 	changes := config.Diff(a.running, merged)
 	if len(changes) > 0 {
 		if _, err := a.applyLocked(merged, false); err != nil {
-			_ = a.restoreLocked(a.running)
-			return fmt.Errorf("apply failed: %w", err)
+			err = fmt.Errorf("apply failed: %w", err)
+			if failed := a.rollBackLocked(a.running, err); failed != nil {
+				return failed
+			}
+			return err
 		}
 		if err := a.store.saveConfig(RunningPath, merged); err != nil {
-			_ = a.restoreLocked(a.running)
-			return fmt.Errorf("save failed: %w", err)
+			err = fmt.Errorf("save failed: %w", err)
+			if failed := a.rollBackLocked(a.running, err); failed != nil {
+				return failed
+			}
+			return err
 		}
 		a.running = merged
 		a.candidate = merged.Clone()

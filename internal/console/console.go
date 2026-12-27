@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -862,25 +864,35 @@ func resetPassword() {
 }
 
 func factoryReset() {
-	v := prompt("Factory reset", []string{red("Factory reset erases all settings and accounts, then reboots."), "", "Type RESET to continue, anything else to cancel."}, ">")
+	v := prompt("Factory reset", []string{red("This erases all settings, accounts and API tokens, then reboots."), "The audit log is kept.", "", "Type RESET to continue, anything else to cancel."}, ">")
 	if v != "RESET" {
 		return
 	}
-	for _, p := range []string{
-		agent.RunningPath,
-		agent.CandidatePath,
-		"/var/lib/gatenova/dhcp.leases",
-		"/var/lib/gatenova/usage.json",
-		"/var/lib/gatenova/localtime",
-		apiData + "/admin.json",
-		apiData + "/users.json",
-		apiData + "/tls.key",
-		apiData + "/tls.crt",
-	} {
-		_ = os.Remove(p)
+	// Both write their files again while they run and when they stop.
+	_ = exec.Command("systemctl", "stop", "gatenova-api.service", "gatenova-agent.service").Run()
+	if err := eraseState(agent.StateDir, apiData); err != nil {
+		screen("Factory reset", []string{red("Not everything could be erased: ") + err.Error(), "", "GateNova reboots now."})
+	} else {
+		fmt.Print(clear + "Settings erased. Rebooting…\n")
 	}
-	_ = os.RemoveAll(agent.HistoryDir)
-	_ = os.RemoveAll("/var/lib/gatenova/ssh")
-	fmt.Print(clear + "Settings erased. Rebooting…\n")
 	_ = exec.Command("systemctl", "reboot").Run()
+}
+
+// eraseState empties the directories that outlive a restart, so the next
+// start is a first one. It names what stays, not what goes: a list of files
+// to erase would miss those added later.
+func eraseState(dirs ...string) error {
+	var errs []error
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil && !os.IsNotExist(err) {
+			errs = append(errs, err)
+		}
+		for _, e := range entries {
+			if e.Name() != "audit.jsonl" {
+				errs = append(errs, os.RemoveAll(filepath.Join(dir, e.Name())))
+			}
+		}
+	}
+	return errors.Join(errs...)
 }

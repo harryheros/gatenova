@@ -272,3 +272,107 @@ func TestConfirmWindowReported(t *testing.T) {
 		t.Error("status reports another window")
 	}
 }
+
+// A draft that cannot be saved is not the draft: what the interface shows
+// is what a restart brings back.
+func TestDraftSaveFailureKeepsTheOldDraft(t *testing.T) {
+	for _, discard := range []bool{false, true} {
+		a, f := newFaulty(t)
+		c := a.State().Running.Clone()
+		c.System.Hostname = "draft"
+		if discard {
+			if err := a.SetCandidate(c); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.failWrite(CandidatePath, true)
+		var err error
+		if discard {
+			err = a.Discard()
+		} else {
+			err = a.SetCandidate(c)
+		}
+		if err == nil {
+			t.Fatal("reported success although nothing was saved")
+		}
+		b := New(f, "restart")
+		if err := b.Load(); err != nil {
+			t.Fatal(err)
+		}
+		if now, then := a.State().Candidate.System.Hostname, b.State().Candidate.System.Hostname; now != then {
+			t.Errorf("discard=%v: the draft is %q now and %q after a restart", discard, now, then)
+		}
+	}
+}
+
+// When a change fails and going back fails too, the answer must not read
+// as if the router were back on the old settings.
+func TestFailedRollbackIsNotReportedAsReverted(t *testing.T) {
+	dns := func(a *Agent) *config.Config {
+		c := a.State().Running.Clone()
+		c.DNS.Upstream, c.DNS.Servers = "custom", []string{"9.9.9.9"}
+		return c
+	}
+	for name, run := range map[string]func(*testing.T, *Agent, *faulty) error{
+		"apply": func(t *testing.T, a *Agent, f *faulty) error {
+			if err := a.SetCandidate(withBlockRule(a.State().Running)); err != nil {
+				t.Fatal(err)
+			}
+			f.failCommand("nft", "-f")
+			_, err := a.Apply()
+			return err
+		},
+		"save": func(t *testing.T, a *Agent, f *faulty) error {
+			if err := a.SetCandidate(dns(a)); err != nil {
+				t.Fatal(err)
+			}
+			f.failWrite(RunningPath, true)
+			f.failCommand("nft", "-f") // the DNS change does not load it, going back does
+			_, err := a.Apply()
+			return err
+		},
+		"confirm": func(t *testing.T, a *Agent, f *faulty) error {
+			if err := a.SetCandidate(withBlockRule(a.State().Running)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := a.Apply(); err != nil {
+				t.Fatal(err)
+			}
+			f.failWrite(RunningPath, true)
+			f.failCommand("nft", "-f")
+			return a.Confirm()
+		},
+		"ha sync": func(t *testing.T, a *Agent, f *faulty) error {
+			lan := a.running.LANs[0].ID
+			a.running.HA = config.HA{Enabled: true, Role: config.HARoleStandby, SyncInterface: lan,
+				PeerAddress: "192.168.1.2", SharedSecret: "0123456789abcdef0123456789abcdef",
+				VirtualIPs: []config.HAVirtualIP{{Interface: lan, Address: "192.168.1.254/24"}}}
+			a.running.Normalize()
+			f.failWrite(RunningPath, true)
+			f.failCommand("nft", "-f")
+			return a.applyHASyncedConfig(haEnvelope{NodeName: "primary", Config: dns(a)})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, f := newFaulty(t)
+			err := run(t, a, f)
+			if err == nil {
+				t.Fatal("reported success")
+			}
+			if a.State().Degraded == nil {
+				t.Fatal("not degraded")
+			}
+			if !strings.Contains(err.Error(), "Going back to the saved settings did not complete") {
+				t.Errorf("the answer does not say that going back failed: %v", err)
+			}
+			for _, e := range a.events.List(200) {
+				if strings.Contains(e.Text, "reverted") || strings.Contains(e.Text, "rolled back") {
+					t.Errorf("event claims a rollback: %s", e.Text)
+				}
+			}
+			if strings.Contains(err.Error(), "reverted") || strings.Contains(err.Error(), "rolled back") {
+				t.Errorf("the answer claims a rollback: %v", err)
+			}
+		})
+	}
+}
