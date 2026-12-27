@@ -91,6 +91,9 @@ func Run(sock, version string) error {
 	c := newClient(sock)
 	overSSH := os.Getenv("GATENOVA_SSH") != ""
 	if !overSSH {
+		if virtualTerminal() {
+			fmt.Print(ownColours) // in case the last run ended in the installer
+		}
 		largerFont()
 		if InstallerMode() {
 			if !runInstaller(version) {
@@ -168,6 +171,7 @@ func Run(sock, version string) error {
 // both the terminal. Ctrl+C is caught here while the shell runs, so it stops
 // a command in the shell instead of the menu.
 func runShell() {
+	leaveInstaller()
 	fmt.Print(clear + showCur + "Root shell. Type exit to return to the menu.\n\n")
 	sh := exec.Command("/bin/bash", "-l", "-i")
 	sh.Stdin, sh.Stdout, sh.Stderr = os.Stdin, os.Stdout, os.Stdout
@@ -203,7 +207,7 @@ func statusLines(c *client, version string, w int) []string {
 	if err := c.do("GET", "/v1/status", nil, &st); err != nil {
 		return []string{
 			splitRow(strong("GateNova "+version), yellow("[ .. ] Starting"), w),
-			gray("Waiting for the GateNova agent to start…"),
+			gray("Waiting for the GateNova agent to start ..."),
 		}
 	}
 	return formatStatusLines(&st, version, Live(), w)
@@ -283,7 +287,7 @@ func formatStatusLines(st *agent.Status, version string, live bool, w int) []str
 		maxW, maxL := 3, 2
 		for i, wan := range st.WANs {
 			if i >= maxW {
-				leftCol = append(leftCol, gray(fmt.Sprintf(" +%d more WAN(s)…", len(st.WANs)-maxW)))
+				leftCol = append(leftCol, gray(fmt.Sprintf(" +%d more WAN(s)", len(st.WANs)-maxW)))
 				break
 			}
 			state := fgDarkGray + "OFF " + reset
@@ -316,7 +320,7 @@ func formatStatusLines(st *agent.Status, version string, live bool, w int) []str
 		}
 		for i, lan := range st.LANs {
 			if i >= maxL {
-				leftCol = append(leftCol, gray(fmt.Sprintf(" +%d more LAN(s)…", len(st.LANs)-maxL)))
+				leftCol = append(leftCol, gray(fmt.Sprintf(" +%d more LAN(s)", len(st.LANs)-maxL)))
 				break
 			}
 			dhcp := fgDarkGray + "----" + reset
@@ -379,7 +383,7 @@ func formatStatusLines(st *agent.Status, version string, live bool, w int) []str
 		maxW, maxL := 3, 2
 		for i, wan := range st.WANs {
 			if i >= maxW {
-				lines = append(lines, gray(fmt.Sprintf("  +%d more WAN(s)…", len(st.WANs)-maxW)))
+				lines = append(lines, gray(fmt.Sprintf("  +%d more WAN(s)", len(st.WANs)-maxW)))
 				break
 			}
 			state := fgDarkGray + "OFF " + reset
@@ -405,7 +409,7 @@ func formatStatusLines(st *agent.Status, version string, live bool, w int) []str
 		}
 		for i, lan := range st.LANs {
 			if i >= maxL {
-				lines = append(lines, gray(fmt.Sprintf("  +%d more LAN(s)…", len(st.LANs)-maxL)))
+				lines = append(lines, gray(fmt.Sprintf("  +%d more LAN(s)", len(st.LANs)-maxL)))
 				break
 			}
 			dhcp := fgDarkGray + "----" + reset
@@ -522,7 +526,7 @@ func fmtShortBps(v float64) string {
 func trunc(s string, n int) string {
 	r := []rune(s)
 	if len(r) > n {
-		return string(r[:n-1]) + "…"
+		return string(r[:n-1]) + "~"
 	}
 	return s
 }
@@ -873,7 +877,7 @@ func factoryReset() {
 	if err := eraseState(agent.StateDir, apiData); err != nil {
 		screen("Factory reset", []string{red("Not everything could be erased: ") + err.Error(), "", "GateNova reboots now."})
 	} else {
-		fmt.Print(clear + "Settings erased. Rebooting…\n")
+		fmt.Print(clear + "Settings erased. Rebooting ...\n")
 	}
 	_ = exec.Command("systemctl", "reboot").Run()
 }

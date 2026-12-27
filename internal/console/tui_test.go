@@ -39,11 +39,36 @@ func TestProgressLines(t *testing.T) {
 		{Label: "Write disk", State: stepRunning},
 		{Label: "Sync", State: stepPending},
 	}
-	out := stripANSI(strings.Join(progressLines(steps, 1, 12*time.Second), "\n"))
-	for _, want := range []string{"[  OK  ] Prepare", "[  -   ] Write disk", "[      ] Sync", "00:12"} {
+	out := stripANSI(strings.Join(progressLines(steps, 1, 12*time.Second, 40), "\n"))
+	for _, want := range []string{"[  OK  ] Prepare", "[  -   ] Write disk", "[      ] Sync", "00:12", " 40%"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("progressLines missing %q:\n%s", want, out)
 		}
+	}
+}
+
+// The bar shows what the number says in one piece, without gaps or dots.
+func TestProgressBar(t *testing.T) {
+	last := -1.0
+	for pct := 0.0; pct <= 100; pct += 0.5 {
+		bar := progressBar(pct, 34)
+		plain := stripANSI(bar)
+		if visLen(plain) != 34 || strings.Trim(plain, "█▌") != "" || strings.Count(plain, "▌") > 1 {
+			t.Fatalf("%.1f%%: %q", pct, plain)
+		}
+		_, rest, _ := strings.Cut(bar, fgBlueDark)
+		blue, _, _ := strings.Cut(rest, esc)
+		filled := float64(strings.Count(blue, "█"))
+		if strings.Contains(plain, "▌") {
+			filled += 0.5
+		}
+		if filled < last || filled-last > 0.5 && last >= 0 || filled > pct*34/100 || filled < pct*34/100-0.5 {
+			t.Errorf("%.1f%%: %.1f of 34 filled after %.1f", pct, filled, last)
+		}
+		last = filled
+	}
+	if last != 34 {
+		t.Errorf("at the end %.1f of 34 are filled", last)
 	}
 }
 
@@ -152,7 +177,7 @@ func TestHorizontalButtons(t *testing.T) {
 	}
 }
 
-func TestWideConsoleAndRecessedDialog(t *testing.T) {
+func TestWideConsole(t *testing.T) {
 	t.Setenv("GATENOVA_SSH", "1")
 	st := &agent.Status{
 		System:   agent.SystemInfo{Hostname: "gatenova", Version: "1.2.0", UptimeSec: 2*86400 + 14*3600, CPUPct: 18, MemUsed: 1360 << 20, MemTotal: 4096 << 20, Conntrack: 1834},
@@ -172,19 +197,6 @@ func TestWideConsoleAndRecessedDialog(t *testing.T) {
 		if !strings.Contains(rendered, want) {
 			t.Errorf("wide console missing %q:\n%s", want, rendered)
 		}
-	}
-	// Recessed dialog panel has dark-gray top/left bevel and white bottom/right bevel.
-	well := recessedBox([]string{" [●] 1  Install"}, 40)
-	if len(well) != 3 || !strings.Contains(well[0], fgDarkGray) || !strings.Contains(well[2], fgWhite) {
-		t.Errorf("recessedBox missing 3D bevel: %#v", well)
-	}
-	// Outer gray dialog slab should not use harsh fgBlack outer corners.
-	dlg := dialogFrameSized(25, 80, "GateNova 1.2.0 Installer | 1 / 5  Welcome", "Welcome", well, "↑↓ Move", true)
-	if strings.Contains(dlg, bgGray+fgBlack+"┐") || strings.Contains(dlg, bgGray+fgBlack+"┘") {
-		t.Errorf("outer dialog frame should not draw harsh black corners")
-	}
-	if !strings.Contains(stripANSI(dlg), "1 / 5  Welcome") {
-		t.Errorf("dialog top bar missing step indicator")
 	}
 }
 

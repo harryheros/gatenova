@@ -163,6 +163,7 @@ func installerStepBanner(version, step string) string {
 // ISO's default entry. It returns true if the user chooses to continue into
 // the live router console.
 func runInstaller(version string) bool {
+	defer leaveInstaller()
 	banner := installerBanner(version)
 	welcomeBanner := installerStepBanner(version, "1 / 5  Welcome")
 	for {
@@ -352,18 +353,17 @@ func Install() error {
 			desc += " · " + bus
 		}
 		desc += ")"
-		_, cols := termSize()
-		innerW := dialogWidth(cols) - 4
-		layoutRows := []string{
-			" Disk: " + desc,
+		plan := []string{
+			"Disk: " + desc,
 			"",
-			" " + dlgBlue("Partition layout"),
+			dlgBlue("Partition layout"),
 			fmt.Sprintf("  %-11s %-9s %s", "Boot", "512 MiB", "Boot loader and kernel"),
 			fmt.Sprintf("  %-11s %-9s %s", "System A", "1.5 GiB", "GateNova "+ver+", read-only"),
 			fmt.Sprintf("  %-11s %-9s %s", "System B", "1.5 GiB", "Empty, for updates"),
 			fmt.Sprintf("  %-11s %-9s %s", "Settings", "The rest", "Created on first boot"),
+			"",
+			dlgRed("All data on /dev/" + target.Name + " will be erased."),
 		}
-		plan := append(recessedBox(layoutRows, innerW), "", dlgRed("All data on /dev/"+target.Name+" will be erased."))
 		confirm := chooseDialogButtons(installerStepBanner(ver, "3 / 5  Confirm"), "Confirm installation", plan, []button{
 			{Label: "Back"},
 			{Label: "Install"},
@@ -405,6 +405,7 @@ func Install() error {
 }
 
 func installWithProgress(disk string, src source, ver, banner string) error {
+	enterInstaller()
 	steps := []progressStep{
 		{Label: "Prepare the partition layout", State: stepRunning},
 		{Label: "Write the boot partition and system A", State: stepPending},
@@ -412,28 +413,20 @@ func installWithProgress(disk string, src source, ver, banner string) error {
 	}
 	start := time.Now()
 	tick := 0
+	written := newDiskProgress(disk, src)
+	percent := 0.0 // shown; it follows what is written without jumps
 	lastR, lastC := -1, -1
 	draw := func() {
 		rows, cols := termSize()
 		fullClear := rows != lastR || cols != lastC
 		lastR, lastC = rows, cols
-		innerW := dialogWidth(cols) - 4
-		header := []string{
+		body := append([]string{
 			"Disk:     " + disk,
 			"Version:  GateNova " + ver,
 			"",
-		}
-		prog := progressLinesDialog(steps, tick, time.Since(start))
-		// Place the step checklist inside a 3D recessed well, with the progress bar below it.
-		var body []string
-		if len(prog) >= 2 {
-			well := recessedBox(prog[:len(prog)-2], innerW)
-			body = append(header, well...)
-			body = append(body, prog[len(prog)-2:]...)
-		} else {
-			body = append(header, prog...)
-		}
-		writeFrame(hideCur+dialogFrameSized(rows, cols, banner, "Installing GateNova", body, "Installing. Do not power off the machine.", fullClear), false)
+		}, progressLines(steps, tick, time.Since(start), percent)...)
+		fmt.Print(hideCur)
+		writeDialog(rows, cols, banner, "Installing GateNova", body, "Installing. Do not power off the machine.", fullClear, false)
 	}
 	defer fmt.Print(showCur)
 
@@ -464,6 +457,7 @@ func installWithProgress(disk string, src source, ver, banner string) error {
 			goto repartDone
 		case <-ticker.C:
 			tick++
+			percent += max(0, written.percent()-percent) / 3
 			draw()
 		}
 	}
@@ -490,14 +484,77 @@ repartDone:
 		select {
 		case <-syncDone:
 			steps[2].State = stepDone
+			for percent < 99.5 { // the last bit, in a moment
+				percent += (100 - percent) / 2
+				draw()
+				time.Sleep(60 * time.Millisecond)
+			}
+			percent = 100
 			draw()
 			time.Sleep(450 * time.Millisecond)
 			return nil
 		case <-ticker.C:
 			tick++
+			percent += max(0, written.percent()-percent) / 3
 			draw()
 		}
 	}
+}
+
+// diskProgress tells how much of an installation is on the disk, from what
+// the kernel counts as written to it: systemd-repart does not say.
+type diskProgress struct {
+	stat     string // the disk's counters
+	from     int64  // bytes written before
+	expected int64  // bytes the installation writes, about
+}
+
+func newDiskProgress(disk string, src source) *diskProgress {
+	p := &diskProgress{stat: "/sys/class/block/" + filepath.Base(disk) + "/stat"}
+	p.from = p.bytes()
+	size := func(partition string) int64 { // of a device in bytes
+		b, _ := os.ReadFile("/sys/class/block/" + filepath.Base(partition) + "/size")
+		n, _ := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+		return n * 512
+	}
+	if src.espDir != "" {
+		_ = filepath.WalkDir(src.espDir, func(_ string, d os.DirEntry, err error) error {
+			if err == nil && d.Type().IsRegular() {
+				if fi, err := d.Info(); err == nil {
+					p.expected += fi.Size()
+				}
+			}
+			return nil
+		})
+	} else {
+		p.expected += size(src.esp)
+	}
+	if src.root != "" {
+		if fi, err := os.Stat(src.root); err == nil {
+			p.expected += fi.Size()
+		}
+	} else if dev, err := exec.Command("findmnt", "-no", "SOURCE", "/").Output(); err == nil {
+		p.expected += size(strings.TrimSpace(string(dev)))
+	}
+	return p
+}
+
+// bytes is what was ever written to the disk.
+func (p *diskProgress) bytes() int64 {
+	b, _ := os.ReadFile(p.stat)
+	if f := strings.Fields(string(b)); len(f) > 6 {
+		n, _ := strconv.ParseInt(f[6], 10, 64) // sectors of 512 bytes, always
+		return n * 512
+	}
+	return 0
+}
+
+// percent stays below 100: only the end of the last step is the end.
+func (p *diskProgress) percent() float64 {
+	if p.expected <= 0 {
+		return 0
+	}
+	return max(0, min(99, 99*float64(p.bytes()-p.from)/float64(p.expected)))
 }
 
 func lastOutputLine(out string) string {

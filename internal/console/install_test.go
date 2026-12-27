@@ -1,6 +1,9 @@
 package console
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -99,7 +102,7 @@ func TestEightGBDiskIsATarget(t *testing.T) {
 // or bold+black (which turns washed-out gray on Linux tty1 VGA consoles).
 func TestDialogTextColoursReadable(t *testing.T) {
 	for name, s := range map[string]string{"muted": dlgMuted("x"), "red": dlgRed("x"), "green": dlgGreen("x"),
-		"progress": strings.Join(progressLinesDialog([]progressStep{{Label: "a", State: stepDone}, {Label: "b", State: stepFailed}, {Label: "c"}}, 0, 0), "\n")} {
+		"progress": strings.Join(progressLines([]progressStep{{Label: "a", State: stepDone}, {Label: "b", State: stepFailed}, {Label: "c"}}, 0, 0, 50), "\n")} {
 		for _, bad := range []string{bgRed, bgGreen, fgBlueDark + bold, fgBlack + bold} {
 			if strings.Contains(s, bad) {
 				t.Errorf("%s uses an overly loud or broken colour on the gray dialog: %q", name, s)
@@ -120,5 +123,38 @@ func TestDiskSizeInGiB(t *testing.T) {
 		if got := gib(b); got != want {
 			t.Errorf("gib(%d) = %q, want %q", b, got, want)
 		}
+	}
+}
+
+// The bar follows the bytes the kernel counts for the disk, and is not at
+// the end before the installation is.
+func TestDiskProgress(t *testing.T) {
+	stat := filepath.Join(t.TempDir(), "stat")
+	write := func(sectors int64) {
+		if err := os.WriteFile(stat, []byte(fmt.Sprintf(" 100 0 800 5 7 0 %d 9 0 5 9 0 0 0 0 1 2\n", sectors)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(1000)
+	p := &diskProgress{stat: stat, expected: 1000 * 512}
+	p.from = p.bytes()
+	for sectors, want := range map[int64]float64{1000: 0, 1500: 49.5, 2000: 99, 5000: 99} {
+		write(sectors)
+		if got := p.percent(); got != want {
+			t.Errorf("%d sectors: %v%%, want %v%%", sectors, got, want)
+		}
+	}
+	if got := (&diskProgress{stat: stat + "x"}).percent(); got != 0 {
+		t.Errorf("without counters: %v%%", got)
+	}
+	// From the installation disc: the size of what is on it.
+	esp := t.TempDir()
+	for _, f := range []string{"a", "b"} {
+		if err := os.WriteFile(filepath.Join(esp, f), make([]byte, 300), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p := newDiskProgress("/dev/none", source{espDir: esp, root: filepath.Join(esp, "a")}); p.expected != 900 {
+		t.Errorf("expected %d bytes, want 900", p.expected)
 	}
 }

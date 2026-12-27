@@ -57,8 +57,9 @@ const (
 	bgSel       = bgBlue + fgWhite + bold
 	bgSelDanger = bgRed + fgWhite + bold
 
-	// Classic installer dialog base (light gray window, black text).
-	dlgBody = bgGray + fgBlack
+	// The installer's window: its grey, and with text on it.
+	dlgGround = reset + bgGray
+	dlgBody   = bgGray + fgBlack
 
 	boxWidth  = 74
 	wideWidth = 108
@@ -177,7 +178,7 @@ func fit(s string, w int) string {
 		seen++
 	}
 	if w > 1 {
-		b.WriteString(reset + "…")
+		b.WriteString(reset + "~")
 	} else {
 		b.WriteString(reset)
 	}
@@ -334,182 +335,16 @@ func frameSizedMode(rows, cols int, title string, body []string, fullClear bool)
 	return b.String()
 }
 
-// dialogWidth returns the interior width of the classic installer dialog box.
+// dialogWidth returns the width of the installer's window without its edges;
+// its text is four columns narrower. A column of backdrop stays at each side.
 func dialogWidth(cols int) int {
-	w := dlgWidth
-	if cols-6 < w {
-		w = cols - 6
-	}
-	if w < 20 {
-		w = 20
-	}
-	return w
+	return max(20, min(dlgWidth, cols-2*dlgEdge+2))
 }
 
 // normalizeDialogLine keeps every reset inside a gray dialog body from leaking
 // back to a black background.
 func normalizeDialogLine(s string) string {
-	return dlgBody + strings.ReplaceAll(s, reset, reset+dlgBody)
-}
-
-// recessedBox wraps content lines in a 3D sunken inner panel inside the
-// light-gray dialog: dark-gray top/left bevel and bright-white bottom/right
-// bevel, creating a classic recessed well with zero black outer frame clutter.
-func recessedBox(lines []string, innerW int) []string {
-	if innerW < 8 {
-		return lines
-	}
-	w := innerW - 2
-	out := make([]string, 0, len(lines)+2)
-	out = append(out, fgDarkGray+"┌"+strings.Repeat("─", w)+fgWhite+"┐"+reset)
-	for _, l := range lines {
-		out = append(out, fgDarkGray+"│"+reset+normalizeDialogLine(fit(l, w))+fgWhite+"│"+reset)
-	}
-	out = append(out, fgDarkGray+"└"+fgWhite+strings.Repeat("─", w)+"┘"+reset)
-	return out
-}
-
-// dialogFrameSized renders a classic 3D-beveled installer screen:
-// full-screen blue backdrop, top bar with optional right-aligned step label
-// (split on "|" in banner), floating light-gray window with bright-white
-// top/left highlight, NO black border lines inside the gray block, and a
-// crisp black drop shadow on the blue canvas.
-// When fullClear is false it overwrites in place from cursor home (zero flicker).
-func dialogFrameSized(rows, cols int, banner, title string, body []string, footer string, fullClear bool) string {
-	if rows < 12 {
-		rows = 12
-	}
-	if cols < 26 {
-		cols = 26
-	}
-	w := dialogWidth(cols)
-	padded := make([]string, 0, len(body)+2)
-	padded = append(padded, "")
-	padded = append(padded, body...)
-	padded = append(padded, "")
-
-	boxH := len(padded) + 2 // top edge + body + bottom edge
-	availTop := 2           // row 0 banner, row 1 rule
-	availBot := rows - 1    // last row reserved for footer
-	if availBot-availTop < boxH {
-		padded = body
-		boxH = len(padded) + 2
-	}
-	top := availTop + (availBot-availTop-boxH)/2
-	if top < availTop {
-		top = availTop
-	}
-	left := (cols - w - 2) / 2
-	if left < 1 {
-		left = 1
-	}
-	rightStart := left + w + 2
-	shadowCols := 2
-	if rightStart+shadowCols > cols {
-		shadowCols = max(0, cols-rightStart)
-	}
-
-	bannerLeft, bannerRight, hasStep := strings.Cut(banner, "|")
-	bannerLeft = strings.TrimSpace(bannerLeft)
-	bannerRight = strings.TrimSpace(bannerRight)
-
-	var b strings.Builder
-	if fullClear {
-		b.WriteString(clear)
-	} else {
-		b.WriteString(home)
-	}
-
-	blueSpan := func(n int) string {
-		if n <= 0 {
-			return ""
-		}
-		return reset + bgBlue + strings.Repeat(" ", n)
-	}
-
-	for r := 0; r < rows; r++ {
-		switch {
-		case r == 0:
-			if hasStep && bannerRight != "" {
-				leftTxt := reset + bgBlue + fgCyan + bold + "  " + bannerLeft
-				rightTxt := reset + bgBlue + fgWhite + bannerRight + "  "
-				gap := cols - visLen(leftTxt) - visLen(rightTxt)
-				if gap >= 2 {
-					b.WriteString(leftTxt + reset + bgBlue + strings.Repeat(" ", gap) + rightTxt + reset)
-				} else {
-					b.WriteString(reset + bgBlue + fgCyan + bold + fit("  "+bannerLeft, cols) + reset)
-				}
-			} else {
-				b.WriteString(reset + bgBlue + fgCyan + bold + fit("  "+bannerLeft, cols) + reset)
-			}
-		case r == 1:
-			rule := " " + strings.Repeat("─", max(0, cols-2)) + " "
-			b.WriteString(reset + bgBlue + fgLightGray + fit(rule, cols) + reset)
-		case r == rows-1:
-			txt := "  " + footer
-			b.WriteString(reset + bgBlue + fgLightGray + fit(txt, cols) + reset)
-		case r == top:
-			// Raised light-gray top bevel: bright white highlight + centered dark-blue title,
-			// with NO black outer corner or border lines.
-			t := ""
-			if title != "" {
-				t = " " + title + " "
-				if visLen(t) > w-4 {
-					t = " " + trunc(title, max(1, w-6)) + " "
-				}
-			}
-			tl := visLen(t)
-			lDash := (w - tl) / 2
-			rDash := w - tl - lDash
-			b.WriteString(blueSpan(left))
-			b.WriteString(reset + bgGray + fgWhite + " " + strings.Repeat("─", lDash))
-			if t != "" {
-				b.WriteString(reset + bgGray + fgBlueDark + t)
-			}
-			b.WriteString(reset + bgGray + fgWhite + strings.Repeat("─", rDash) + " ")
-			b.WriteString(blueSpan(cols - rightStart))
-			b.WriteString(reset)
-		case r > top && r < top+boxH-1:
-			line := padded[r-top-1]
-			b.WriteString(blueSpan(left))
-			if line == boxSep {
-				b.WriteString(reset + bgGray + fgWhite + " " + fgWhite + strings.Repeat("─", w) + " ")
-			} else {
-				content := normalizeDialogLine(fit("  "+line, w))
-				b.WriteString(reset + bgGray + fgWhite + " " + reset + content + reset + bgGray + " ")
-			}
-			if shadowCols > 0 {
-				b.WriteString(reset + bgBlack + strings.Repeat(" ", shadowCols))
-			}
-			b.WriteString(blueSpan(cols - rightStart - shadowCols))
-			b.WriteString(reset)
-		case r == top+boxH-1:
-			// Clean borderless bottom edge of the floating gray slab above the drop shadow.
-			b.WriteString(blueSpan(left))
-			b.WriteString(reset + bgGray + strings.Repeat(" ", w+2))
-			if shadowCols > 0 {
-				b.WriteString(reset + bgBlack + strings.Repeat(" ", shadowCols))
-			}
-			b.WriteString(blueSpan(cols - rightStart - shadowCols))
-			b.WriteString(reset)
-		case r == top+boxH && top+boxH < rows-1:
-			// Bottom black drop shadow row.
-			shLeft := left + 2
-			shW := min(w+2, cols-shLeft)
-			b.WriteString(blueSpan(shLeft))
-			if shW > 0 {
-				b.WriteString(reset + bgBlack + strings.Repeat(" ", shW))
-			}
-			b.WriteString(blueSpan(cols - shLeft - max(0, shW)))
-			b.WriteString(reset)
-		default:
-			b.WriteString(reset + bgBlue + strings.Repeat(" ", cols) + reset)
-		}
-		if r < rows-1 {
-			b.WriteByte('\n')
-		}
-	}
-	return b.String()
+	return reset + dlgBody + strings.ReplaceAll(s, reset, reset+dlgBody)
 }
 
 // choose shows a dark-theme menu and returns the chosen index, or -1 for Esc/q.
@@ -520,6 +355,7 @@ func choose(title string, header []string, items []item, footer string) int {
 // chooseLive is choose with a header that is read again every interval
 // while no key is pressed, and the menu redrawn in place when it changed.
 func chooseLive(title string, headerFn func() []string, items []item, footer string, interval time.Duration) int {
+	leaveInstaller()
 	header := headerFn()
 	sel := 0
 	stty("raw", "-echo")
@@ -602,24 +438,21 @@ func chooseLive(title string, headerFn func() []string, items []item, footer str
 	}
 }
 
-// buildDialogMenuLines formats items inside a 3D recessed inner panel for
-// classic blue+gray installer menus.
+// buildDialogMenuLines formats the items of an installer menu.
 func buildDialogMenuLines(header []string, items []item, sel, inner int) []string {
 	body := append([]string{}, header...)
 	if len(header) > 0 {
 		body = append(body, "")
 	}
-	wellW := inner - 2
 	detailCol := 18
 	for _, it := range items {
 		if l := visLen(it.Label) + 9; l > detailCol {
 			detailCol = l
 		}
 	}
-	if detailCol > wellW/2 && wellW > 28 {
-		detailCol = wellW / 2
+	if detailCol > inner/2 && inner > 28 {
+		detailCol = inner / 2
 	}
-	menuRows := make([]string, 0, len(items))
 	for i, it := range items {
 		num := fmt.Sprintf("%d", i+1)
 		if i >= 9 {
@@ -630,11 +463,11 @@ func buildDialogMenuLines(header []string, items []item, sel, inner int) []strin
 			if it.Danger {
 				hl = bgRed + fgWhite + bold
 			}
-			row := fmt.Sprintf(" [●] %s  %s", num, it.Label)
+			row := fmt.Sprintf(" [*] %s  %s", num, it.Label)
 			if it.Detail != "" {
 				row = pad(row, detailCol) + it.Detail
 			}
-			menuRows = append(menuRows, hl+fit(row, wellW)+reset)
+			body = append(body, hl+fit(row, inner)+reset)
 		} else {
 			lbl := fgBlueDark + it.Label + dlgBody
 			if it.Danger {
@@ -644,16 +477,15 @@ func buildDialogMenuLines(header []string, items []item, sel, inner int) []strin
 			if it.Detail != "" {
 				row = pad(row, detailCol) + fgBlack + it.Detail
 			}
-			menuRows = append(menuRows, row)
+			body = append(body, row)
 		}
 	}
-	body = append(body, recessedBox(menuRows, inner)...)
 	return body
 }
 
-// chooseDialog shows a classic 3D-beveled blue+gray installer menu with a
-// recessed inner selection well and zero flicker.
+// chooseDialog shows an installer menu.
 func chooseDialog(banner, title string, header []string, items []item, footer string) int {
+	enterInstaller()
 	sel := 0
 	stty("raw", "-echo")
 	defer stty("sane")
@@ -665,10 +497,9 @@ func chooseDialog(banner, title string, header []string, items []item, footer st
 		rows, cols := termSize()
 		fullClear := rows != lastR || cols != lastC
 		lastR, lastC = rows, cols
-		w := dialogWidth(cols)
-		inner := w - 4 // 2 spaces left + 2 spaces right inside dialog
+		inner := dialogWidth(cols) - 4
 		body := buildDialogMenuLines(header, items, sel, inner)
-		writeFrame(dialogFrameSized(rows, cols, banner, title, body, footer, fullClear), true)
+		writeDialog(rows, cols, banner, title, body, footer, fullClear, true)
 		n, err := os.Stdin.Read(buf)
 		if err != nil {
 			return chooseEOF
@@ -733,9 +564,10 @@ func formatButtonRow(buttons []button, sel int, innerW int, dark bool) string {
 	return strings.Repeat(" ", padL) + strings.Join(parts, strings.Repeat(" ", gap))
 }
 
-// chooseDialogButtons shows a classic blue+gray dialog with horizontal appliance-style
-// confirmation buttons (←/→/Tab switch, Enter confirms, Esc cancels).
+// chooseDialogButtons shows a screen of the installer with a row of buttons
+// (←/→/Tab switch, Enter confirms, Esc cancels).
 func chooseDialogButtons(banner, title string, lines []string, buttons []button, defaultIdx int, footer string) int {
+	enterInstaller()
 	sel := defaultIdx
 	if sel < 0 || sel >= len(buttons) {
 		sel = 0
@@ -753,7 +585,7 @@ func chooseDialogButtons(banner, title string, lines []string, buttons []button,
 		inner := dialogWidth(cols) - 4
 		body := append([]string{}, lines...)
 		body = append(body, "", formatButtonRow(buttons, sel, inner, false))
-		writeFrame(dialogFrameSized(rows, cols, banner, title, body, footer, fullClear), true)
+		writeDialog(rows, cols, banner, title, body, footer, fullClear, true)
 		n, err := os.Stdin.Read(buf)
 		if err != nil {
 			return chooseEOF
@@ -774,6 +606,7 @@ func chooseDialogButtons(banner, title string, lines []string, buttons []button,
 
 // chooseDarkButtons shows a dark-theme dialog with horizontal confirmation buttons.
 func chooseDarkButtons(title string, lines []string, buttons []button, defaultIdx int, footer string) int {
+	leaveInstaller()
 	sel := defaultIdx
 	if sel < 0 || sel >= len(buttons) {
 		sel = 0
@@ -810,7 +643,7 @@ func chooseDarkButtons(title string, lines []string, buttons []button, defaultId
 	}
 }
 
-// screenDialog shows an informational classic installer dialog with a single < OK > button.
+// screenDialog shows a screen of the installer with a single < OK > button.
 func screenDialog(banner, title string, lines []string) {
 	_ = chooseDialogButtons(banner, title, lines, []button{{Label: "OK"}}, 0, "Enter Continue")
 }
@@ -851,6 +684,7 @@ func readLine() (string, error) {
 
 // screen shows a dark-theme message box and waits for Enter.
 func screen(title string, lines []string) {
+	leaveInstaller()
 	body := append(append([]string{}, lines...), boxSep, fgGray+"Press Enter to continue"+reset)
 	writeFrame(frame(title, body), false)
 	_, _ = readLine()
@@ -858,6 +692,7 @@ func screen(title string, lines []string) {
 
 // prompt shows a dark-theme box and reads one line of text below it.
 func prompt(title string, lines []string, label string) string {
+	leaveInstaller()
 	body := append(append([]string{}, lines...), "")
 	writeFrame(frame(title, body), false)
 	_, _ = os.Stdout.WriteString(showCur + "  " + bold + fgWhite + label + reset + " ")
@@ -885,74 +720,36 @@ func dlgRed(s string) string    { return fgRedDark + s + reset }
 func dlgGreen(s string) string  { return fgGreenDark + s + reset }
 func dlgStrong(s string) string { return fgBlack + s + reset }
 
-// progressLines formats installation steps and an activity bar for dark screens.
-func progressLines(steps []progressStep, tick int, elapsed time.Duration) []string {
-	return progressLinesStyled(steps, tick, elapsed, false)
-}
-
-// progressLinesDialog formats installation steps and a high-contrast progress
-// bar for the light-gray installer dialog box.
-func progressLinesDialog(steps []progressStep, tick int, elapsed time.Duration) []string {
-	return progressLinesStyled(steps, tick, elapsed, true)
-}
-
-func progressLinesStyled(steps []progressStep, tick int, elapsed time.Duration, light bool) []string {
+// progressLines formats the steps of the installation and a bar for percent,
+// from 0 to 100. That the work goes on shows in the turning stroke, too.
+func progressLines(steps []progressStep, tick int, elapsed time.Duration, percent float64) []string {
 	spin := []string{"/", "-", "\\", "|"}
-	out := make([]string, 0, len(steps)+3)
-	done := 0
-	running := false
-	okCol, runCol, failCol, mutedCol := fgGreen, fgCyan+bold, fgRed, fgGray
-	doneBar, activeBar, emptyBar := fgGreen, fgCyan, fgDarkGray
-	if light {
-		okCol, runCol, failCol, mutedCol = fgGreenDark, fgBlueDark, fgRedDark, fgBlack
-		doneBar, activeBar, emptyBar = fgBlueDark, fgBlack, fgDarkGray
-	}
+	out := make([]string, 0, len(steps)+2)
 	for _, st := range steps {
 		switch st.State {
 		case stepDone:
-			done++
-			out = append(out, okCol+"[  OK  ]"+reset+" "+st.Label)
+			out = append(out, fgGreenDark+"[  OK  ]"+reset+" "+st.Label)
 		case stepRunning:
-			running = true
-			lbl := strong(st.Label)
-			if light {
-				lbl = dlgStrong(st.Label)
-			}
-			out = append(out, runCol+"[  "+spin[tick%len(spin)]+"   ]"+reset+" "+lbl)
+			out = append(out, fgBlueDark+"[  "+spin[tick%len(spin)]+"   ]"+reset+" "+dlgStrong(st.Label))
 		case stepFailed:
-			if light {
-				out = append(out, failCol+"[ FAIL ]"+reset+" "+dlgStrong(st.Label))
-			} else {
-				out = append(out, failCol+"[ FAIL ]"+reset+" "+failCol+st.Label+reset)
-			}
+			out = append(out, fgRedDark+"[ FAIL ]"+reset+" "+dlgStrong(st.Label))
 		default:
-			out = append(out, mutedCol+"[      ] "+st.Label+reset)
-		}
-	}
-	barW := 34
-	filled := 0
-	pct := 0
-	if len(steps) > 0 {
-		filled = done * barW / len(steps)
-		pct = done * 100 / len(steps)
-		if running && pct < 95 {
-			pct += 100 / (len(steps) * 2)
-		}
-	}
-	var bar strings.Builder
-	for i := 0; i < barW; i++ {
-		switch {
-		case i < filled:
-			bar.WriteString(doneBar + "█" + reset)
-		case running && i == filled+(tick%max(1, barW-filled)):
-			bar.WriteString(activeBar + "█" + reset)
-		default:
-			bar.WriteString(emptyBar + "░" + reset)
+			out = append(out, fgBlack+"[      ] "+st.Label+reset)
 		}
 	}
 	sec := int(elapsed.Seconds())
-	out = append(out, "", fmt.Sprintf("  %s  %3d%%  %s", bar.String(), pct, mutedCol+fmt.Sprintf("%02d:%02d", sec/60, sec%60)+reset))
-	return out
+	return append(out, "", fmt.Sprintf("  %s  %3d%%  %02d:%02d", progressBar(percent, 34), int(percent), sec/60, sec%60))
+}
+
+// progressBar is a plain bar of w columns, which grows by half a column.
+func progressBar(percent float64, w int) string {
+	halves := max(0, min(2*w, int(percent*float64(2*w)/100)))
+	full, half := halves/2, halves%2
+	bar := reset + fgBlueDark + strings.Repeat("█", full)
+	if half == 1 {
+		bar += trackColour(true) + "▌" + reset
+	}
+	return bar + trackColour(false) + strings.Repeat("█", w-full-half) + reset
 }
 
 // largerFont switches a big screen to the kernel's 16x32 font. The console
@@ -967,9 +764,6 @@ func largerFont() {
 		return
 	}
 	name := []byte("TER16x32\x00")
-	op := struct {
-		op, flags, width, height, charcount uint32
-		data                                *byte
-	}{op: 2 /* KD_FONT_OP_SET_DEFAULT */, data: &name[0]}
-	_, _, _ = syscall.Syscall(syscall.SYS_IOCTL, os.Stdin.Fd(), 0x4B72 /* KDFONTOP */, uintptr(unsafe.Pointer(&op)))
+	op := fontOp{op: kdFontSetDefault, data: &name[0]}
+	_ = ttyIoctl(kdFontOp, unsafe.Pointer(&op))
 }
