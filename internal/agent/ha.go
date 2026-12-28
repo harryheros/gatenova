@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -60,12 +61,14 @@ type HAStatus struct {
 }
 
 type haEnvelope struct {
-	Timestamp  int64          `json:"timestamp"`
-	NodeName   string         `json:"node_name"`
-	Role       string         `json:"role"`
-	VRRPState  string         `json:"vrrp_state"`
-	ConfigHash string         `json:"config_hash"`
-	Config     *config.Config `json:"config,omitempty"`
+	Names      map[string]string `json:"network_names,omitempty"`
+	Addresses  map[string]string `json:"addresses,omitempty"`
+	Timestamp  int64             `json:"timestamp"`
+	NodeName   string            `json:"node_name"`
+	Role       string            `json:"role"`
+	VRRPState  string            `json:"vrrp_state"`
+	ConfigHash string            `json:"config_hash"`
+	Config     *config.Config    `json:"config,omitempty"`
 }
 
 type haState struct {
@@ -79,6 +82,8 @@ type haState struct {
 	lastSync      time.Time
 	lastHeartbeat time.Time
 	lastError     string
+	addressError  string
+	syncError     string
 
 	// maintenance: VRRP is stopped on this node on purpose, so the peer
 	// holds the virtual IPs until the administrator resumes it.
@@ -227,6 +232,74 @@ func haSyncHash(c *config.Config) string {
 	b, _ := json.Marshal(n)
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:8])
+}
+
+// Only the node itself can assign its unicast addresses. A matching
+// policy hash says nothing about these host bits.
+func haAddresses(c *config.Config) map[string]string {
+	addresses := make(map[string]string)
+	for _, l := range c.LANs {
+		addresses["LAN "+l.ID] = l.Address
+	}
+	for _, w := range c.WANs {
+		if w.Type == config.WANStatic && w.Static != nil {
+			addresses["WAN "+w.ID] = w.Static.Address
+		}
+	}
+	return addresses
+}
+
+func haNetworkNames(c *config.Config) map[string]string {
+	names := make(map[string]string)
+	for _, l := range c.LANs {
+		names["LAN "+l.ID] = "LAN " + l.Name + " (" + l.ID + ")"
+	}
+	for _, w := range c.WANs {
+		if w.Type == config.WANStatic {
+			names["WAN "+w.ID] = "WAN " + w.Name + " (" + w.ID + ")"
+		}
+	}
+	return names
+}
+
+func checkHAAddresses(local, primary, names map[string]string) error {
+	var missing []string
+	for name, address := range primary {
+		p, pe := netip.ParsePrefix(address)
+		l, le := netip.ParsePrefix(local[name])
+		if pe != nil || le != nil || p.Masked() != l.Masked() || p.Addr() == l.Addr() {
+			if label := names[name]; label != "" {
+				name = label
+			}
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		sort.Strings(missing)
+		return fmt.Errorf("Configure distinct standby addresses in the primary subnets for %s", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+// Called with the HA lock held. Keep refusals visible across heartbeats.
+func (h *haState) checkPeerAddresses(cfg *config.Config, peer haEnvelope) {
+	if peer.Addresses == nil {
+		return
+	}
+	local, primary := haAddresses(cfg), peer.Addresses
+	names := peer.Names
+	if cfg.HA.Role == config.HARolePrimary {
+		local, primary = primary, local
+		names = haNetworkNames(cfg)
+	}
+	h.addressError = ""
+	if err := checkHAAddresses(local, primary, names); err != nil {
+		h.addressError = err.Error()
+	} else if h.syncError != "" && peer.ConfigHash == haSyncHash(cfg) {
+		// Host-only corrections do not change the shared policy hash,
+		// so a matching heartbeat may be the only acknowledgement.
+		h.syncError = ""
+	}
 }
 
 // mergeHASyncConfig applies a Primary node's configuration onto a Standby
@@ -380,6 +453,8 @@ func (a *Agent) applyHA(cfg *config.Config) {
 		a.ha.peerRole = ""
 		a.ha.peerState = ""
 		a.ha.peerHash = ""
+		a.ha.addressError = ""
+		a.ha.syncError = ""
 		a.ha.lastError = ""
 		a.ha.mu.Unlock()
 		return
@@ -488,6 +563,8 @@ func (a *Agent) haSyncHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /ha/v1/heartbeat", a.handleHAHeartbeat)
 	mux.HandleFunc("POST /ha/v1/sync", a.handleHASyncPush)
+	// A legacy standby must reject a new push before attempting its unsafe merge.
+	mux.HandleFunc("POST /ha/v1/sync-local", a.handleHASyncPush)
 	return mux
 }
 
@@ -501,6 +578,8 @@ func (a *Agent) localHAEnvelope(cfg *config.Config, includeCfg bool) haEnvelope 
 		Role:       cfg.HA.Role,
 		VRRPState:  st,
 		ConfigHash: haSyncHash(cfg),
+		Addresses:  haAddresses(cfg),
+		Names:      haNetworkNames(cfg),
 	}
 	if includeCfg {
 		env.Config = cfg.Clone()
@@ -532,6 +611,7 @@ func (a *Agent) handleHAHeartbeat(w http.ResponseWriter, r *http.Request) {
 	a.ha.peerRole = env.Role
 	a.ha.peerState = env.VRRPState
 	a.ha.peerHash = env.ConfigHash
+	a.ha.checkPeerAddresses(cfg, env)
 	a.ha.lastHeartbeat = time.Now()
 	a.ha.lastError = ""
 	a.ha.mu.Unlock()
@@ -568,8 +648,8 @@ func (a *Agent) handleHASyncPush(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusUnauthorized)
 		return
 	}
-	if env.Config == nil {
-		http.Error(w, "missing config payload", http.StatusBadRequest)
+	if env.Config == nil || env.Role != config.HARolePrimary || env.Config.HA.Role != config.HARolePrimary {
+		http.Error(w, "expected a primary configuration", http.StatusBadRequest)
 		return
 	}
 	if err := a.applyHASyncedConfig(env); err != nil {
@@ -597,6 +677,14 @@ func (a *Agent) applyHASyncedConfig(env haEnvelope) error {
 	}
 	if !a.running.HA.Enabled || a.running.HA.Role != config.HARoleStandby {
 		return errors.New("node is not in HA standby role")
+	}
+	if env.Config.HA.Role == config.HARolePrimary {
+		if err := checkHAAddresses(haAddresses(a.running), haAddresses(env.Config), haNetworkNames(env.Config)); err != nil {
+			a.ha.mu.Lock()
+			a.ha.addressError = err.Error()
+			a.ha.mu.Unlock()
+			return err
+		}
 	}
 	merged := mergeHASyncConfig(a.running, env.Config)
 	if err := merged.Validate(); err != nil {
@@ -635,6 +723,8 @@ func (a *Agent) applyHASyncedConfig(env haEnvelope) error {
 	a.ha.peerHash = env.ConfigHash
 	a.ha.lastHeartbeat = now
 	a.ha.lastSync = now
+	a.ha.syncError = ""
+	a.ha.addressError = ""
 	a.ha.lastError = ""
 	a.ha.mu.Unlock()
 	return nil
@@ -664,6 +754,9 @@ func (a *Agent) sendHAEnvelope(cfg *config.Config, endpoint string, includeCfg b
 		return reply, err
 	}
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusNotFound && includeCfg {
+			return reply, errors.New("standby does not support address checks; upgrade it before syncing")
+		}
 		msg := strings.TrimSpace(string(raw))
 		if msg == "" {
 			msg = fmt.Sprintf("HTTP %d", resp.StatusCode)
@@ -673,10 +766,24 @@ func (a *Agent) sendHAEnvelope(cfg *config.Config, endpoint string, includeCfg b
 	return a.openHAEnvelope(cfg.HA.SharedSecret, raw)
 }
 
+// A push skipped during confirmation may still be due after a rollback.
+// The heartbeat loop retries if the peer is offline.
+func (a *Agent) syncCommittedLocked() {
+	if a.running.HA.Enabled && a.running.HA.Role == config.HARolePrimary {
+		go func() { _, _ = a.PushHASync() }()
+	}
+}
+
 // PushHASync pushes the primary node's encrypted running config to the standby
 // peer immediately.
 func (a *Agent) PushHASync() (*HAStatus, error) {
 	a.mu.Lock()
+	// The heartbeat may predate a pending change. Check and copy the
+	// configuration under the same lock for every caller.
+	if a.pending != nil {
+		a.mu.Unlock()
+		return a.HAStatus(), ErrConfirmPending
+	}
 	cfg := a.running.Clone()
 	a.mu.Unlock()
 	if !cfg.HA.Enabled {
@@ -692,18 +799,23 @@ func (a *Agent) PushHASync() (*HAStatus, error) {
 		a.ha.peerHash = haSyncHash(cfg)
 		a.ha.lastHeartbeat = now
 		a.ha.lastSync = now
+		a.ha.syncError = ""
 		a.ha.lastError = ""
 		a.ha.mu.Unlock()
 		a.events.Add(LevelInfo, "Synchronized configuration to standby node %s", cfg.HA.PeerAddress)
 		return a.HAStatus(), nil
 	}
-	reply, err := a.sendHAEnvelope(cfg, "/ha/v1/sync", true)
+	reply, err := a.sendHAEnvelope(cfg, "/ha/v1/sync-local", true)
 	if err != nil {
 		a.ha.mu.Lock()
-		a.ha.peerReachable = false
-		a.ha.lastError = err.Error()
+		// Heartbeats determine reachability. A rejected configuration
+		// can persist over many healthy heartbeat intervals.
+		changed := a.ha.syncError != err.Error()
+		a.ha.syncError = err.Error()
 		a.ha.mu.Unlock()
-		a.events.Add(LevelWarn, "HA configuration sync to %s failed: %v", cfg.HA.PeerAddress, err)
+		if changed {
+			a.events.Add(LevelWarn, "HA configuration sync to %s failed: %v", cfg.HA.PeerAddress, err)
+		}
 		return a.HAStatus(), err
 	}
 	now := time.Now()
@@ -713,8 +825,10 @@ func (a *Agent) PushHASync() (*HAStatus, error) {
 	a.ha.peerRole = reply.Role
 	a.ha.peerState = reply.VRRPState
 	a.ha.peerHash = reply.ConfigHash
+	a.ha.checkPeerAddresses(cfg, reply)
 	a.ha.lastHeartbeat = now
 	a.ha.lastSync = now
+	a.ha.syncError = ""
 	a.ha.lastError = ""
 	a.ha.mu.Unlock()
 	a.events.Add(LevelSuccess, "HA configuration synchronized to %s", reply.NodeName)
@@ -843,6 +957,7 @@ func (a *Agent) haLoop() {
 		a.ha.peerRole = reply.Role
 		a.ha.peerState = reply.VRRPState
 		a.ha.peerHash = reply.ConfigHash
+		a.ha.checkPeerAddresses(cfg, reply)
 		a.ha.lastHeartbeat = time.Now()
 		a.ha.lastError = ""
 		a.ha.mu.Unlock()
@@ -886,6 +1001,16 @@ func (a *Agent) HAStatus() *HAStatus {
 		LastHeartbeat:   a.ha.lastHeartbeat,
 		LastError:       a.ha.lastError,
 		VirtualIPs:      append([]config.HAVirtualIP{}, cfg.HA.VirtualIPs...),
+	}
+	if a.ha.syncError != "" {
+		st.InSync = false
+		if st.PeerReachable || st.LastError == "" {
+			st.LastError = a.ha.syncError
+		}
+	}
+	if a.ha.addressError != "" {
+		st.InSync = false
+		st.LastError = a.ha.addressError
 	}
 	a.ha.mu.Unlock()
 	return st

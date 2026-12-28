@@ -1,5 +1,20 @@
 # GateNova Changelog
 
+## 1.4.1 (2026-12-28)
+
+A change that did not take full effect says so, and two people can edit settings at the same time. The settings file is that of 1.4.0, so going back from the boot menu keeps every setting. With High Availability, update the standby first: a primary on this version waits until its standby has it too before it syncs again.
+
+- **Fixed: traffic shaping**: with shaping on, a new speed was refused and went back to the old one, and every other change brought a warning about shaping. New speeds apply, and shaping that is in place is left alone; a part that is missing is put back.
+- **Fixed: High Availability**: a network added on the primary, or moved to another subnet, reached the standby with the primary's own address, and both answered at it. The standby now refuses the sync and names every network that needs an address of its own there; once it has one, syncing goes on by itself. Changes that wait for confirmation are no longer sent to the standby.
+- **Several people, several windows**: settings changed elsewhere are no longer overwritten unnoticed. Edits to different items are combined; for the same item GateNova asks first. Changes made elsewhere are shown before they are applied or discarded, and an old window cannot confirm a newer change. The page follows changes made elsewhere, except while something is being edited.
+- **API**: scripts work as before. One that should not overwrite others sends `draft_id` from `GET /api/v1/state` as the header `X-GateNova-Version`, and gets 409 when the pending changes are no longer the ones it read.
+- **Country and threat lists**: they load together with the firewall rules, so there is no moment without them when a rule changes. If a list is damaged or does not load, the rest still does, and the page says what is missing.
+- **Turning a service off**: GateNova checks that PPPoE, encrypted DNS, UPnP, SSH or High Availability has really stopped. If it has not, the change is taken back and the message names the service; before, it was reported as done.
+- **Partly applied settings**: when the firewall and the network are up but something else could not be set, such as traffic shaping, a bar at the top names it. Loading the saved settings no longer reports success in that case.
+- **Confirmation**: also asked for static routes and High Availability, and, where the interface is reached over WireGuard, for country blocking, threat feeds and port forwards that could close the way in. No longer asked for the time zone, the name of a network or a shaping speed. A confirmation that comes too late is refused, and the message says that the change has been rolled back.
+- **Also fixed**: threat feeds chosen during a download were fetched only 12 hours later. An old configuration file that could not be removed was forgotten; it is reported and removed later.
+- **Tests**: traffic shaping is tested against what the kernel really answers, and edits from two windows against each other.
+
 ## 1.4.0 (2026-12-27)
 
 The installer has a new look, in line with OsNova's. What it asks and what it does is unchanged. The settings file is that of 1.3.9, so going back from the boot menu keeps every setting.

@@ -44,23 +44,50 @@ func (a *Agent) Handler() http.Handler {
 	m := http.NewServeMux()
 
 	m.HandleFunc("GET /v1/state", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, a.State()) })
-	m.HandleFunc("PUT /v1/candidate", func(w http.ResponseWriter, r *http.Request) {
-		var c config.Config
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&c); err != nil {
-			writeErr(w, 400, err)
-			return
+	// Reject stale requests before decoding uploads or reading history.
+	// editResponse checks again after the potentially slow read.
+	stale := func(w http.ResponseWriter, r *http.Request) bool {
+		a.mu.Lock()
+		ok := a.matchesLocked(r, false)
+		a.mu.Unlock()
+		if !ok {
+			writeErr(w, 409, errDraftChanged)
 		}
-		if err := a.SetCandidate(&c); err != nil {
-			writeErr(w, 422, err)
-			return
-		}
-		writeJSON(w, 200, a.State())
-	})
-	m.HandleFunc("POST /v1/discard", func(w http.ResponseWriter, r *http.Request) { respond(w, a.Discard(), a.State()) })
+		return !ok
+	}
+	save := func(w http.ResponseWriter, r *http.Request, c *config.Config) {
+		a.editResponse(w, r, false, func() error { return a.editLocked(c) })
+	}
+	// This local socket route is outside the web proxy allowlist.
+	for _, pattern := range []string{"PUT /v1/candidate", "POST /v1/console-apply"} {
+		m.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			if pattern == "PUT /v1/candidate" && stale(w, r) {
+				return
+			}
+			var c config.Config
+			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&c); err != nil {
+				writeErr(w, 400, err)
+				return
+			}
+			if pattern == "POST /v1/console-apply" {
+				respond(w, a.consoleApply(&c), struct{}{})
+				return
+			}
+			save(w, r, &c)
+		})
+	}
+	m.HandleFunc("POST /v1/discard", func(w http.ResponseWriter, r *http.Request) { a.editResponse(w, r, false, a.discardLocked) })
 	m.HandleFunc("POST /v1/apply", func(w http.ResponseWriter, r *http.Request) {
-		res, err := a.ApplyAs(sanitize(r.Header.Get("X-GateNova-User")))
+		a.mu.Lock()
+		if !a.matchesLocked(r, false) {
+			a.mu.Unlock()
+			writeErr(w, 409, errDraftChanged)
+			return
+		}
+		res, err := a.applyAsLocked(sanitize(r.Header.Get("X-GateNova-User")))
+		a.mu.Unlock()
 		switch {
 		case errors.Is(err, ErrNoChanges), errors.Is(err, ErrConfirmPending):
 			writeErr(w, 409, err)
@@ -70,8 +97,10 @@ func (a *Agent) Handler() http.Handler {
 			writeJSON(w, 200, res)
 		}
 	})
-	m.HandleFunc("POST /v1/confirm", func(w http.ResponseWriter, r *http.Request) { respond(w, a.Confirm(), a.State()) })
-	m.HandleFunc("POST /v1/revert", func(w http.ResponseWriter, r *http.Request) { respond(w, a.Revert(), a.State()) })
+	m.HandleFunc("POST /v1/confirm", func(w http.ResponseWriter, r *http.Request) { a.editResponse(w, r, true, a.confirmLocked) })
+	m.HandleFunc("POST /v1/revert", func(w http.ResponseWriter, r *http.Request) {
+		a.editResponse(w, r, true, func() error { return a.revertLocked("Changes reverted") })
+	})
 	m.HandleFunc("POST /v1/reapply", func(w http.ResponseWriter, r *http.Request) {
 		err := a.Reapply(sanitize(r.Header.Get("X-GateNova-User")))
 		if errors.Is(err, ErrConfirmPending) {
@@ -95,8 +124,16 @@ func (a *Agent) Handler() http.Handler {
 		writeJSON(w, 200, c)
 	})
 	m.HandleFunc("POST /v1/history/{id}/restore", func(w http.ResponseWriter, r *http.Request) {
+		if stale(w, r) {
+			return
+		}
 		id, _ := strconv.Atoi(r.PathValue("id"))
-		respond(w, a.Restore(id), a.State())
+		c, err := a.Snapshot(id)
+		if err != nil {
+			writeErr(w, 400, err)
+			return
+		}
+		save(w, r, c)
 	})
 
 	m.HandleFunc("GET /v1/status", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, a.Status()) })
@@ -401,6 +438,10 @@ func (a *Agent) Handler() http.Handler {
 	})
 	m.HandleFunc("POST /v1/ha/sync", func(w http.ResponseWriter, r *http.Request) {
 		st, err := a.PushHASync()
+		if errors.Is(err, ErrConfirmPending) {
+			writeErr(w, 409, err)
+			return
+		}
 		respond(w, err, st)
 	})
 	m.HandleFunc("POST /v1/ha/failover", func(w http.ResponseWriter, r *http.Request) {
@@ -532,6 +573,9 @@ func (a *Agent) Handler() http.Handler {
 		})
 	})
 	m.HandleFunc("POST /v1/system/backup/restore", func(w http.ResponseWriter, r *http.Request) {
+		if stale(w, r) {
+			return
+		}
 		var q struct {
 			Data       string `json:"data"`
 			Passphrase string `json:"passphrase"`
@@ -550,11 +594,7 @@ func (a *Agent) Handler() http.Handler {
 			writeErr(w, 400, err)
 			return
 		}
-		if err := a.SetCandidate(cfg); err != nil {
-			writeErr(w, 422, err)
-			return
-		}
-		writeJSON(w, 200, a.State())
+		save(w, r, cfg)
 	})
 
 	// Hooks from pppd and dnsmasq (root-only callers via the same socket).
@@ -885,4 +925,47 @@ func dirOf(p string) string {
 		return p[:i]
 	}
 	return "."
+}
+
+var errDraftChanged = errors.New("The draft changed. Review the latest changes.")
+
+// Omission is the 1.4.0 protocol. An empty or repeated header is not omission.
+func (a *Agent) matchesLocked(r *http.Request, change bool) bool {
+	ids := r.Header.Values("X-GateNova-Version")
+	if len(ids) == 0 {
+		return true
+	}
+	if len(ids) != 1 || ids[0] == "" {
+		return false
+	}
+	if change {
+		return a.pending != nil && a.pending.id == ids[0]
+	}
+	return a.draftID == ids[0]
+}
+
+// Check, mutate and capture the reply under one lock. A later writer must
+// never lend its version to the response for an earlier save.
+func (a *Agent) editResponse(w http.ResponseWriter, r *http.Request, change bool, edit func() error) {
+	a.mu.Lock()
+	if !a.matchesLocked(r, change) {
+		err := errDraftChanged
+		if change {
+			err = errors.New("This change is no longer pending.")
+			if a.expiryErr != nil && r.Header.Get("X-GateNova-Version") == a.expiredID {
+				err = a.expiryErr
+			}
+		}
+		a.mu.Unlock()
+		writeErr(w, 409, err)
+		return
+	}
+	err := edit()
+	state := a.stateLocked()
+	a.mu.Unlock()
+	if err != nil && (r.URL.Path == "/v1/candidate" || r.URL.Path == "/v1/system/backup/restore") {
+		writeErr(w, 422, err)
+		return
+	}
+	respond(w, err, state)
 }

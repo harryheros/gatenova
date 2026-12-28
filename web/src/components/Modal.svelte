@@ -45,6 +45,9 @@
   })
 
   function key(e: KeyboardEvent) {
+    // A conflict dialog can be above an editor. Escape closes only the top one.
+    const dialogs = document.querySelectorAll('.modal[role="dialog"]')
+    if (dialogs[dialogs.length - 1] !== el) return
     if (e.key === 'Escape') { onclose(); return }
     if (e.key !== 'Tab' || !el) return
     const focusable = [...el.querySelectorAll<HTMLElement>('a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])')]

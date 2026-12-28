@@ -71,20 +71,7 @@ func (c *client) do(method, path string, in, out any) error {
 // applyNow pushes a config and confirms it at once: at the console the
 // administrator is physically present, so there is nothing to roll back to.
 func (c *client) applyNow(cfg *config.Config) error {
-	if err := c.do("PUT", "/v1/candidate", cfg, nil); err != nil {
-		return err
-	}
-	var res agent.ApplyResult
-	if err := c.do("POST", "/v1/apply", nil, &res); err != nil {
-		if strings.Contains(err.Error(), "nothing to apply") {
-			return nil
-		}
-		return err
-	}
-	if res.Confirm != nil {
-		return c.do("POST", "/v1/confirm", nil, nil)
-	}
-	return nil
+	return c.do("POST", "/v1/console-apply", cfg, nil)
 }
 
 func Run(sock, version string) error {

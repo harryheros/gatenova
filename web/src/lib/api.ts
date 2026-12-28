@@ -16,16 +16,16 @@ export class ApiError extends Error {
 let onUnauthorized: () => void = () => {}
 export function setUnauthorizedHandler(fn: () => void) { onUnauthorized = fn }
 
-export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
+export async function api<T = unknown>(method: string, path: string, body?: unknown, version?: string): Promise<T> {
   const init: RequestInit = {
     method,
     credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', 'X-GateNova': '1' },
+    headers: { 'Content-Type': 'application/json', 'X-GateNova': '1', ...(version === undefined ? {} : { 'X-GateNova-Version': version }) },
     body: body === undefined ? undefined : JSON.stringify(body),
   }
   let res: Response
   try {
-    res = DEMO ? await (await import('./mock')).mockFetch(method, path, body) : await fetch('/api' + path, init)
+    res = DEMO ? await (await import('./mock')).mockFetch(method, path, body, version) : await fetch('/api' + path, init)
   } catch {
     throw new ApiError(0, 'Cannot reach GateNova.')
   }

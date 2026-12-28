@@ -79,7 +79,10 @@ const initial: Config = {
 
 let running = clone(initial)
 let candidate = clone(initial)
-let confirm: { deadline: number; seconds: number; prev: Config; next: Config; changes: Change[]; timer: number } | null = null
+const newID = () => Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0')).join('')
+let draftID = newID()
+let expired = ''
+let confirm: { id: string; deadline: number; seconds: number; prev: Config; next: Config; changes: Change[]; timer: number } | null = null
 let authed = false
 let password = ''
 let sshKeys: { type: string; fingerprint: string; comment: string }[] = []
@@ -166,19 +169,78 @@ function diff(a: Config, b: Config): Change[] {
   if (!eq(a.syslog, b.syslog)) out.push({ section: 'syslog', text: 'Remote syslog settings' })
   if (!eq(a.update, b.update)) out.push({ section: 'update', text: 'Update settings' })
   byId(a.wireguard.peers, b.wireguard.peers, p => p.id, p => p.name, 'VPN peer', 'peer', out)
+  if (!eq(a.ha, b.ha)) out.push({ section: 'ha', text: 'High Availability settings' })
   return out
 }
 // Like the router: a new LAN address allows at least three minutes.
 const confirmWindow = (a: Config, b: Config) =>
   a.lans.some(l => b.lans.find(x => x.id === l.id && x.address !== l.address)) ? Math.max(180, b.management.confirm_seconds) : b.management.confirm_seconds
-const needsConfirm = (c: Change[]) => c.some(x => ['wan', 'lan', 'rule', 'alias', 'management', 'system', 'vpn'].includes(x.section))
+// Keep this decision in step with internal/config/confirm.go.
+function needsConfirm(a: Config, b: Config, changes: Change[]) {
+  const changed = (x: unknown, y: unknown) => JSON.stringify(x) !== JSON.stringify(y)
+  const missing = (x: string[] = [], y: string[] = []) => x.some(v => !y.includes(v))
+  const m = a.management, n = b.management, w = a.wireguard, v = b.wireguard
+  const remote = w.enabled && m.allow_lans.includes('wg')
+  const routes = (c: Config) => c.routes.filter(r => r.enabled).map(r => [r.destination, r.gateway]).sort()
+  const ha = (c: Config) => ({ ...c.ha, shared_secret: '', sync_port: 0 })
+  return changes.some(({ section }) => {
+    switch (section) {
+      case 'system': return a.system.hostname !== b.system.hostname || a.system.domain !== b.system.domain
+      case 'wan': return changed(a.wans.map(({ name, qos, ...x }) => x), b.wans.map(({ name, qos, ...x }) => x))
+      case 'lan': return changed(a.lans.map(({ name, ...x }) => x), b.lans.map(({ name, ...x }) => x))
+      case 'alias': case 'rule': return true
+      case 'management': return m.https_port !== n.https_port || missing(m.allow_lans, n.allow_lans) ||
+        (m.ssh?.enabled && (!n.ssh?.enabled || m.ssh.port !== n.ssh.port || (!m.ssh.keys_only && n.ssh.keys_only)))
+      case 'ha': return (a.ha?.enabled || b.ha?.enabled) && changed(ha(a), ha(b))
+      case 'route': return changed(routes(a), routes(b))
+      case 'vpn': return w.enabled !== v.enabled || w.enabled &&
+        (w.address !== v.address || w.listen_port !== v.listen_port || w.private_key !== v.private_key)
+      case 'peer': return w.enabled && (w.peers.some(p => {
+        if (!p.enabled) return false
+        const q = v.peers.find(x => x.id === p.id)
+        return !q || changed({ ...p, name: q.name, full_tunnel: q.full_tunnel }, q)
+      }) || v.peers.some(p => p.enabled && p.networks?.length && !w.peers.some(x => x.enabled && x.id === p.id)))
+      case 'firewall_countries': {
+        const x = a.firewall.countries, y = b.firewall.countries
+        return remote && y?.enabled && (!x?.enabled || x.mode !== y.mode ||
+          (y.mode === 'allow' ? missing(x.codes, y.codes) : missing(y.codes, x.codes)))
+      }
+      case 'firewall_feeds': {
+        const x = a.firewall.threat_feeds, y = b.firewall.threat_feeds
+        return remote && y?.enabled && (!x?.enabled || y.malware && !x.malware || y.scanners && !x.scanners ||
+          missing(y.custom_lists, x.custom_lists) || missing(x.allowed_ips, y.allowed_ips))
+      }
+      case 'forward': return b.port_forwards.some(p => {
+        const old = a.port_forwards.find(x => x.id === p.id)
+        if (!p.enabled || old && !changed({ ...old, name: p.name }, p)) return false
+        if (!b.wans.some(x => x.enabled && (p.wan === 'any' || p.wan === x.id))) return false
+        const [lo, hi = lo] = p.external_port.split('-').map(Number)
+        const hits = (port: number) => lo <= port && port <= hi
+        return remote && p.protocol !== 'tcp' && hits(w.listen_port) ||
+          p.reflection && p.protocol !== 'udp' && (hits(m.https_port) || m.ssh?.enabled && hits(m.ssh.port))
+      })
+      default: return false
+    }
+  })
+}
+
+function expire(id: string) {
+  if (!confirm || confirm.id !== id) return
+  expired = id
+  running = confirm.prev
+  candidate = confirm.next
+  draftID = newID()
+  confirm = null
+  addEvent('warn', timeoutMessage)
+}
+const timeoutMessage = 'Changes were not confirmed in time and have been rolled back'
 
 function state(): RouterState {
   const changes = diff(running, candidate)
   return {
-    running: clone(running), candidate: clone(candidate), changes, needs_confirm: needsConfirm(changes), version: '1.4.0',
+    draft_id: draftID, running: clone(running), candidate: clone(candidate), changes, needs_confirm: needsConfirm(running, candidate, changes), version: '1.4.1',
     confirm_seconds: confirmWindow(running, candidate),
-    confirm: confirm ? { deadline: new Date(confirm.deadline).toISOString(), seconds: confirm.seconds, changes: confirm.changes } : undefined,
+    confirm: confirm ? { id: confirm.id, deadline: new Date(confirm.deadline).toISOString(), seconds: confirm.seconds, changes: confirm.changes } : undefined,
   }
 }
 
@@ -186,6 +248,7 @@ function commit(changes: Change[]) {
   const id = history[0].id + 1
   history.unshift({ id, time: new Date().toISOString(), summary: changes })
   snapshots.set(id, clone(running))
+  draftID = newID()
   candidate = clone(running)
 }
 
@@ -369,7 +432,7 @@ function status(): Status {
   const ips: Record<string, string> = { wan1: '203.0.113.45', wan2: '100.64.12.34', wan3: '192.0.2.10' }
   const balance = running.multiwan.mode === 'balance'
   return {
-    system: { hostname: running.system.hostname, version: '1.4.0', uptime_sec: Math.floor((Date.now() - started) / 1000), cpu_pct: Math.round(30 + Math.random() * 60) / 10, cpus: 4, mem_total: 8 * 1024 ** 3, mem_used: 612 * 1024 ** 2, load1: 0.12, temp_c: 41 + Math.random() * 2, conntrack: 1834 + Math.floor(Math.random() * 40), conntrack_max: 262144, kernel: '6.12.48-amd64', dry_run: true },
+    system: { hostname: running.system.hostname, version: '1.4.1', uptime_sec: Math.floor((Date.now() - started) / 1000), cpu_pct: Math.round(30 + Math.random() * 60) / 10, cpus: 4, mem_total: 8 * 1024 ** 3, mem_used: 612 * 1024 ** 2, load1: 0.12, temp_c: 41 + Math.random() * 2, conntrack: 1834 + Math.floor(Math.random() * 40), conntrack_max: 262144, kernel: '6.12.48-amd64', dry_run: true },
     wans: running.wans.map(w => {
       const down = heldWANs.has(w.id), connecting = (connectingWANs.get(w.id) ?? 0) > Date.now()
       const live = running.wans.filter(x => x.enabled && !heldWANs.has(x.id))
@@ -444,7 +507,7 @@ function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 }
 
-export async function mockFetch(method: string, path: string, body: any): Promise<Response> {
+export async function mockFetch(method: string, path: string, body: any, version?: string): Promise<Response> {
   await new Promise(r => setTimeout(r, 40 + Math.random() * 60))
   const p = path.split('?')[0]
   const q = new URLSearchParams(path.split('?')[1] ?? '')
@@ -471,6 +534,18 @@ export async function mockFetch(method: string, path: string, body: any): Promis
   }
   if (p === '/auth/logout') { authed = false; return json(200, { authenticated: false }) }
   if (!authed) return json(401, { error: 'Please sign in.' })
+  const decision = method === 'POST' && (p === '/v1/confirm' || p === '/v1/revert')
+  const edit = method === 'PUT' && p === '/v1/candidate' ||
+    method === 'POST' && (['/v1/apply', '/v1/discard', '/v1/system/backup/restore'].includes(p) || /^\/v1\/history\/\d+\/restore$/.test(p))
+  if (decision && version !== undefined && version !== confirm?.id)
+    return json(409, { error: expired && version === expired ? timeoutMessage : 'This change is no longer pending.' })
+  if (decision && confirm && Date.now() >= confirm.deadline) {
+    expire(confirm.id)
+    return json(400, { error: timeoutMessage })
+  }
+  if (edit && version !== undefined && version !== draftID)
+    return json(409, { error: 'The draft changed. Review the latest changes.' })
+  if (edit && confirm) return json(409, { error: 'A change is waiting for confirmation.' })
   if (p.startsWith('/auth/ssh-keys')) {
     if (method === 'POST') {
       const m = /^(ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa) (AAAA[0-9A-Za-z+/=]{20,})(?: (.*))?$/.exec((body?.key ?? '').trim())
@@ -554,12 +629,12 @@ export async function mockFetch(method: string, path: string, body: any): Promis
       cfg = raw as Config
     }
     const ch = diff(running, cfg)
-    return json(200, { encrypted, valid: true, hostname: cfg.system?.hostname ?? '', wans: cfg.wans?.length ?? 0, lans: cfg.lans?.length ?? 0, changes: ch, needs_confirm: needsConfirm(ch) })
+    return json(200, { encrypted, valid: true, hostname: cfg.system?.hostname ?? '', wans: cfg.wans?.length ?? 0, lans: cfg.lans?.length ?? 0, changes: ch, needs_confirm: needsConfirm(running, cfg, ch) })
   }
   if (p === '/v1/system/backup/restore' && method === 'POST') {
     const raw = JSON.parse(body?.data ?? '{}')
     const cfg = raw.gatenova_backup ? raw.payload as Config : raw as Config
-    candidate = clone(cfg)
+    draftID = newID(); candidate = clone(cfg)
     return json(200, state())
   }
   if (p === '/auth/password') {
@@ -635,23 +710,23 @@ export async function mockFetch(method: string, path: string, body: any): Promis
       }
       for (const [i, f] of c.port_forwards.entries()) if (!/^\d+(-\d+)?$/.test(f.external_port)) errs.push({ path: `port_forwards[${i}].external_port`, message: 'Invalid external port' })
       if (errs.length) return json(422, { error: 'Some settings need attention.', fields: errs })
-      candidate = clone(c); return json(200, state())
+      draftID = newID(); candidate = clone(c); return json(200, state())
     }
-    case 'POST /v1/discard': candidate = clone(running); return json(200, state())
+    case 'POST /v1/discard': draftID = newID(); candidate = clone(running); return json(200, state())
     case 'POST /v1/apply': {
       if (confirm) return json(409, { error: 'a previous change is waiting for confirmation' })
       const changes = diff(running, candidate)
       if (!changes.length) return json(409, { error: 'nothing to apply' })
       const reloaded = [...new Set(changes.map(c => ({ wan: 'interfaces', lan: 'interfaces', rule: 'firewall', alias: 'firewall', forward: 'firewall', dns: 'dhcp/dns', multiwan: 'firewall', management: 'firewall', system: 'firewall' } as Record<string, string>)[c.section] ?? 'firewall'))]
-      if (needsConfirm(changes)) {
+      if (needsConfirm(running, candidate, changes)) {
         const secs = confirmWindow(running, candidate)
         const prev = running
         running = clone(candidate)
-        confirm = { deadline: Date.now() + secs * 1000, seconds: secs, prev, next: clone(candidate), changes, timer: window.setTimeout(() => {
-          if (!confirm) return
-          running = confirm.prev; candidate = confirm.next; confirm = null
-          addEvent('warn', 'Changes were not confirmed in time and have been rolled back')
-        }, secs * 1000) }
+        draftID = newID()
+        expired = ''
+        const id = newID()
+        confirm = { id, deadline: Date.now() + secs * 1000, seconds: secs, prev, next: clone(candidate), changes,
+          timer: window.setTimeout(() => expire(id), secs * 1000) }
         addEvent('info', `Applied ${changes.length} change(s); waiting for confirmation`)
         return json(200, { changes, reloaded, confirm: state().confirm, duration: '38ms' })
       }
@@ -665,7 +740,7 @@ export async function mockFetch(method: string, path: string, body: any): Promis
     }
     case 'POST /v1/revert': {
       if (!confirm) return json(400, { error: 'nothing is waiting for confirmation' })
-      clearTimeout(confirm.timer); running = confirm.prev; candidate = confirm.next; confirm = null; addEvent('warn', 'Changes reverted')
+      clearTimeout(confirm.timer); draftID = newID(); running = confirm.prev; candidate = confirm.next; confirm = null; addEvent('warn', 'Changes reverted')
       return json(200, state())
     }
     case 'GET /v1/history': return json(200, history)
@@ -903,8 +978,8 @@ export async function mockFetch(method: string, path: string, body: any): Promis
         virtual_ips: ha.virtual_ips,
       })
     }
-    case 'GET /v1/system/update': return json(200, { current: '1.4.0', available: running.update.offline || mockInstalled ? '' : '1.4.1', installed: mockInstalled || undefined, output: '', supported: true, offline: running.update.offline, source: running.update.url, staged: staged ?? undefined })
-    case 'POST /v1/system/update': mockInstalled = '1.4.1'; addEvent('success', 'GateNova 1.4.1 installed; reboot to switch to it'); return json(200, { output: 'Installed 1.4.1.' })
+    case 'GET /v1/system/update': return json(200, { current: '1.4.1', available: running.update.offline || mockInstalled ? '' : '1.4.2', installed: mockInstalled || undefined, output: '', supported: true, offline: running.update.offline, source: running.update.url, staged: staged ?? undefined })
+    case 'POST /v1/system/update': mockInstalled = '1.4.2'; addEvent('success', 'GateNova 1.4.2 installed; reboot to switch to it'); return json(200, { output: 'Installed 1.4.2.' })
     case 'POST /v1/system/update/upload': {
       const m = /^gatenova-(\d[\w.+~-]*)\.update$/.exec(body?.name ?? '')
       if (!m) return json(422, { error: 'this is not a GateNova update file (gatenova-<version>.update)' })
@@ -926,7 +1001,7 @@ export async function mockFetch(method: string, path: string, body: any): Promis
   if (hm) {
     const snap = snapshots.get(Number(hm[1]))
     if (!snap) return json(404, { error: 'not found' })
-    if (hm[2] && method === 'POST') { candidate = clone(snap); return json(200, state()) }
+    if (hm[2] && method === 'POST') { draftID = newID(); candidate = clone(snap); return json(200, state()) }
     return json(200, snap)
   }
   return json(404, { error: 'not found' })

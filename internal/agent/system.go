@@ -115,6 +115,10 @@ func (d *Dry) RunStdin(stdin, name string, args ...string) (string, error) {
 	}
 	d.mu.Unlock()
 	slog.Debug("dry-run", "cmd", line)
+	// The dry agent has no running services to stop.
+	if strings.HasPrefix(line, "systemctl show --property=ActiveState --value gatenova-") {
+		return "inactive\n", nil
+	}
 	return "", nil
 }
 

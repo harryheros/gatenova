@@ -4,11 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
-	"strings"
 )
 
 // Change is one human-readable line in the "pending changes" list.
 type Change struct {
+	confirm bool   // Computed from the live configs, never from display text.
 	Section string `json:"section"`
 	Text    string `json:"text"`
 }
@@ -17,8 +17,12 @@ type Change struct {
 // for people, not machines: "Added port forward \"NAS\"" rather than a JSON patch.
 func Diff(a, b *Config) []Change {
 	var out []Change
+	risk := make(map[string]bool)
 	add := func(sec, format string, args ...any) {
-		out = append(out, Change{Section: sec, Text: fmt.Sprintf(format, args...)})
+		if _, ok := risk[sec]; !ok {
+			risk[sec] = confirmSection(a, b, sec)
+		}
+		out = append(out, Change{confirm: risk[sec], Section: sec, Text: fmt.Sprintf(format, args...)})
 	}
 
 	if !reflect.DeepEqual(a.System, b.System) {
@@ -121,13 +125,8 @@ func Diff(a, b *Config) []Change {
 // from the web UI. Those changes roll back automatically unless confirmed.
 func NeedsConfirm(changes []Change) bool {
 	for _, c := range changes {
-		switch c.Section {
-		case "wan", "lan", "rule", "alias", "management", "system", "vpn":
+		if c.confirm {
 			return true
-		case "peer":
-			if !strings.HasPrefix(c.Text, "Added ") {
-				return true
-			}
 		}
 	}
 	return false

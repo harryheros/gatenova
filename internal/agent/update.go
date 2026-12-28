@@ -264,33 +264,41 @@ func (a *Agent) InstallUpdate() (string, error) {
 // applyUpdateSource points online updates at a mirror: definitions in
 // /run/sysupdate.d take precedence over the image's. Without a mirror they
 // are removed, and the image's URL (GateNova's releases) applies.
-func (a *Agent) applyUpdateSource(u config.Update) {
+func (a *Agent) applyUpdateSource(u config.Update) bool {
 	if a.sys.DryRun() {
-		return
+		return true
 	}
 	entries, err := os.ReadDir(a.upd.defs)
 	if err != nil {
-		return
+		return false
 	}
+	ok := true
 	for _, e := range entries {
 		if !strings.HasSuffix(e.Name(), ".transfer") {
 			continue
 		}
 		dst := filepath.Join(a.upd.override, e.Name())
 		if u.URL == "" {
-			_ = os.Remove(dst)
+			if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
+				ok = false
+			}
 			continue
 		}
 		src, err := os.ReadFile(filepath.Join(a.upd.defs, e.Name()))
 		if err != nil {
+			ok = false
 			continue
 		}
 		if err := os.MkdirAll(a.upd.override, 0o755); err == nil {
 			if err := atomicWrite(dst, rewriteSource(src, "", u.URL), 0o644); err != nil {
+				ok = false
 				slog.Warn("update source", "err", err)
 			}
+		} else {
+			ok = false
 		}
 	}
+	return ok
 }
 
 // rewriteSource changes the [Source] section of a transfer definition: a

@@ -1,8 +1,8 @@
 <script lang="ts">
   import PageMark from '../components/PageMark.svelte'
-  import { app, readOnly, toast } from '../lib/store.svelte'
+  import { app, restoreDraft, readOnly, toast } from '../lib/store.svelte'
   import { post, ApiError } from '../lib/api'
-  import type { RouterState, BackupPreview } from '../lib/types'
+  import type { BackupPreview } from '../lib/types'
   import Icon from '../components/Icon.svelte'
   import Modal from '../components/Modal.svelte'
   import Toggle from '../components/Toggle.svelte'
@@ -55,7 +55,9 @@
     await runPreview('')
   }
 
+  let previewID = ''
   async function runPreview(passphrase: string) {
+    previewID = app.latest!.draft_id
     busy = true
     try {
       const res = await post<BackupPreview>('/v1/system/backup/preview', { data: rawData, passphrase })
@@ -82,11 +84,11 @@
   async function stageRestore() {
     busy = true
     try {
-      app.rs = await post<RouterState>('/v1/system/backup/restore', { data: rawData, passphrase: decPass })
-      app.rev++
+      await restoreDraft('/v1/system/backup/restore', previewID, { data: rawData, passphrase: decPass })
       closeRestore()
       toast('ok', 'Backup staged as pending changes. Review and apply.')
     } catch (err) {
+      if ((err as ApiError).status === 409) await runPreview(decPass)
       toast('err', (err as Error).message)
     } finally { busy = false }
   }

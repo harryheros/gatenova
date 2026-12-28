@@ -2,7 +2,7 @@
   import { app, confirmChanges, refreshState, revertChanges } from '../lib/store.svelte'
   import Icon from './Icon.svelte'
 
-  const c = $derived(app.rs?.confirm)
+  const c = $derived(app.latest?.confirm)
   let now = $state(Date.now())
   $effect(() => {
     if (!c) return
@@ -13,7 +13,7 @@
   const left = $derived(c ? Math.max(0, Math.ceil((new Date(c.deadline).getTime() - now) / 1000)) : 0)
   // The window the router actually gave this change (longer than the
   // setting when a LAN address changed).
-  const total = $derived(c?.seconds || app.rs?.running.management.confirm_seconds || 60)
+  const total = $derived(c?.seconds || app.latest?.running.management.confirm_seconds || 60)
   const progress = $derived(Math.min(1, Math.max(0, left / Math.max(1, total))))
   const urgency = $derived(left <= 10 ? 'crit' : left <= 20 ? 'warn' : '')
   let busy = $state(false)
@@ -31,16 +31,18 @@
     return parts.length === 4 && parts.every(p => /^\d{1,3}$/.test(p) && Number(p) <= 255)
   }
   // After a LAN address change this page's address stops working.
-  const newHost = $derived(app.rs?.candidate.lans[0]?.address.split('/')[0] ?? '')
-  const newPort = $derived(app.rs?.candidate.management.https_port || 443)
+  const newHost = $derived(app.latest?.candidate.lans[0]?.address.split('/')[0] ?? '')
+  const newPort = $derived(app.latest?.candidate.management.https_port || 443)
   const newUrl = $derived(validIPv4(newHost) ? `https://${newHost}${newPort === 443 ? '' : `:${newPort}`}/` : '')
   const moved = $derived(validIPv4(location.hostname) && newUrl !== '' && newHost !== location.hostname)
 
-  async function keep() { busy = true; await confirmChanges(); busy = false }
-  async function revert() { busy = true; await revertChanges(); busy = false }
+  async function keep(id: string) { busy = true; await confirmChanges(id); busy = false }
+  async function revert(id: string) { busy = true; await revertChanges(id); busy = false }
 </script>
 
 {#if c}
+  {#key c.id}
+  {@const id = c.id}
   <div class="backdrop">
     <div class="box card" role="alertdialog" aria-modal="true" aria-labelledby="cf-t" aria-describedby="cf-d">
       <div class="ring {urgency}">
@@ -58,11 +60,12 @@
         <div class="callout move"><Icon name="info" /><div>GateNova's address changed to <b>{newHost}</b>. Reconnect your device to obtain a new IP address, then open <a href={newUrl}>{newUrl.replace(/\/$/, '')}</a>, sign in, and confirm the change.</div></div>
       {/if}
       <div class="row btns">
-        <button class="btn" disabled={busy} onclick={revert}><Icon name="history" size={16} />Revert now</button>
-        <button class="btn primary" disabled={busy} onclick={keep}><Icon name="check" size={16} />Keep changes</button>
+        <button class="btn" disabled={busy} onclick={() => revert(id)}><Icon name="history" size={16} />Revert now</button>
+        <button class="btn primary" disabled={busy} onclick={() => keep(id)}><Icon name="check" size={16} />Keep changes</button>
       </div>
     </div>
   </div>
+  {/key}
 {/if}
 
 <style>

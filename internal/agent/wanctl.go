@@ -124,10 +124,14 @@ func (a *Agent) closeWANConnections(cfg *config.Config, id string) int {
 
 // reassertDisconnected keeps lines disconnected by hand down after an
 // apply, which may have brought their interfaces up again.
-func (a *Agent) reassertDisconnected(cfg *config.Config) {
+func (a *Agent) reassertDisconnected(cfg *config.Config) bool {
+	ok := true
 	for _, id := range a.health.Held() {
 		if w := cfg.FindWAN(id); w != nil && w.Enabled {
-			_ = a.wanDown(w)
+			if err := a.wanDown(w); err != nil {
+				ok = false
+			}
 		}
 	}
+	return ok
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -64,6 +65,7 @@ type threatFeedState struct {
 	ipv4    int
 	ipv6    int
 	lastErr string
+	loadErr string
 	busy    bool
 	// nextTry is when the lists are fetched again: 12 hours after a full
 	// refresh, sooner after a failure (see threatRetryDelay).
@@ -202,26 +204,6 @@ func readCachedList(sys System, path string) []string {
 	return out
 }
 
-// loadThreatSetsFromDisk populates the kernel threat sets from cached feed
-// files immediately after a firewall table reload so protection never lapses.
-func (a *Agent) loadThreatSetsFromDisk(cfg *config.Config) {
-	if a.sys.DryRun() || cfg == nil || !cfg.Firewall.ThreatFeeds.Enabled {
-		return
-	}
-	v4 := readCachedList(a.sys, threatV4StorePath)
-	v6 := readCachedList(a.sys, threatV6StorePath)
-	if len(v4) == 0 && len(v6) == 0 {
-		return
-	}
-	script := buildThreatNftScript(v4, v6)
-	if _, err := a.sys.RunStdin(script, "nft", "-f", "-"); err == nil {
-		a.threatFeeds.mu.Lock()
-		a.threatFeeds.ipv4 = len(v4)
-		a.threatFeeds.ipv6 = len(v6)
-		a.threatFeeds.mu.Unlock()
-	}
-}
-
 func (a *Agent) applyThreatFeeds(cfg *config.Config) {
 	if !cfg.Firewall.ThreatFeeds.Enabled {
 		a.threatFeeds.mu.Lock()
@@ -229,6 +211,7 @@ func (a *Agent) applyThreatFeeds(cfg *config.Config) {
 		a.threatFeeds.ipv4 = 0
 		a.threatFeeds.ipv6 = 0
 		a.threatFeeds.lastErr = ""
+		a.threatFeeds.loadErr = ""
 		a.threatFeeds.nextTry = time.Time{}
 		a.threatFeeds.failures = 0
 		a.threatFeeds.mu.Unlock()
@@ -379,23 +362,17 @@ func (a *Agent) RefreshThreatFeeds() (*ThreatFeedInfo, error) {
 	}
 	sort.Strings(v6)
 
-	_ = a.sys.WriteFile(threatV4StorePath, []byte(strings.Join(v4, "\n")+"\n"), 0o644)
-	_ = a.sys.WriteFile(threatV6StorePath, []byte(strings.Join(v6, "\n")+"\n"), 0o644)
-
-	if _, err := a.sys.RunStdin(buildThreatNftScript(v4, v6), "nft", "-f", "-"); err != nil {
+	if err := a.publishThreatSets(urls, v4, v6, errs); err != nil {
 		a.threatFeeds.mu.Lock()
-		a.threatFeeds.lastErr = err.Error()
+		if errors.Is(err, errListSettingsChanged) {
+			a.threatFeeds.nextTry = time.Now()
+		} else {
+			a.threatFeeds.lastErr = err.Error()
+		}
 		a.threatFeeds.mu.Unlock()
 		return a.ThreatFeedStatus(), fmt.Errorf("failed to load threat sets: %w", err)
 	}
 
-	a.threatFeeds.mu.Lock()
-	a.threatFeeds.key = strings.Join(urls, "\n")
-	a.threatFeeds.updated = time.Now()
-	a.threatFeeds.ipv4 = len(v4)
-	a.threatFeeds.ipv6 = len(v6)
-	a.threatFeeds.lastErr = strings.Join(errs, "; ")
-	a.threatFeeds.mu.Unlock()
 	a.events.Add(LevelInfo, "Threat IP feeds refreshed (%d IPv4, %d IPv6 entries)", len(v4), len(v6))
 	return a.ThreatFeedStatus(), nil
 }
@@ -445,6 +422,9 @@ func (a *Agent) ThreatFeedStatus() *ThreatFeedInfo {
 		Updated: a.threatFeeds.updated,
 		Error:   a.threatFeeds.lastErr,
 	}
+	if a.threatFeeds.loadErr != "" {
+		info.Error = listWarnings(a.threatFeeds.loadErr, info.Error)
+	}
 	a.threatFeeds.mu.Unlock()
 	if a.sys.DryRun() {
 		if info.IPv4 == 0 && info.IPv6 == 0 {
@@ -465,4 +445,35 @@ func (a *Agent) ThreatFeedStatus() *ThreatFeedInfo {
 		info.Blocked = c.Packets
 	}
 	return info
+}
+
+func (a *Agent) publishThreatSets(urls, v4, v6, errs []string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	tf := a.running.Firewall.ThreatFeeds
+	if !tf.Enabled || strings.Join(threatFeedURLs(tf), "\n") != strings.Join(urls, "\n") {
+		return errListSettingsChanged
+	}
+	if len(urls) > 0 && len(v4)+len(v6) == 0 {
+		return fmt.Errorf("no valid threat addresses")
+	}
+	if err := a.sys.WriteFile(threatV4StorePath, []byte(strings.Join(v4, "\n")+"\n"), 0o644); err != nil {
+		return err
+	}
+	if err := a.sys.WriteFile(threatV6StorePath, []byte(strings.Join(v6, "\n")+"\n"), 0o644); err != nil {
+		return err
+	}
+	if _, err := a.sys.RunStdin(buildThreatNftScript(v4, v6), "nft", "-f", "-"); err != nil {
+		return err
+	}
+	// Publish counts before a concurrent table replacement can supersede them.
+	a.threatFeeds.mu.Lock()
+	a.threatFeeds.key = strings.Join(urls, "\n")
+	a.threatFeeds.updated = time.Now()
+	a.threatFeeds.ipv4 = len(v4)
+	a.threatFeeds.ipv6 = len(v6)
+	a.threatFeeds.loadErr = ""
+	a.threatFeeds.lastErr = strings.Join(errs, "; ")
+	a.threatFeeds.mu.Unlock()
+	return nil
 }

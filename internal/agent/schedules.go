@@ -22,10 +22,11 @@ import (
 // connections it now decides are closed.
 
 type schedules struct {
-	mu   sync.Mutex
-	cfg  *config.Config  // the configuration whose ruleset is loaded
-	on   map[string]bool // rule ID -> its set holds the interface; known after a load
-	kick chan struct{}
+	loadFailed bool
+	mu         sync.Mutex
+	cfg        *config.Config  // the configuration whose ruleset is loaded
+	on         map[string]bool // rule ID -> its set holds the interface; known after a load
+	kick       chan struct{}
 }
 
 func newSchedules() *schedules {
@@ -123,10 +124,12 @@ func (a *Agent) syncSchedulesLocked(now time.Time) {
 	if tx.Len() > 0 {
 		if _, err := a.sys.RunStdin(tx.String(), "nft", "-f", "-"); err != nil {
 			// Left as the kernel has it; the next minute tries again.
+			a.sched.loadFailed = true
 			slog.Error("scheduled rules", "err", err)
 			return
 		}
 	}
+	a.sched.loadFailed = false
 	a.sched.on = next
 	for _, ch := range changes {
 		name := ch.rule.Description

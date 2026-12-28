@@ -5,11 +5,14 @@
 package agent
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/netip"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -27,18 +30,25 @@ type Agent struct {
 	Version string
 
 	mu        sync.Mutex
+	draftID   string
+	expiredID string
 	running   *config.Config
 	candidate *config.Config
 	applied   *gen.Output
+	cleanup   map[string]string // obsolete path to component, independent of applied
 	pending   *pendingConfirm
+	expiryErr error // Result for a confirmation arriving after the timer.
 	bootTime  time.Time
 	// degraded is set when the router could not get back to its saved
 	// settings (a failed rollback, or a firewall that did not load at
 	// boot): what runs may be a mix of settings. Reapply clears it.
-	degraded *Degraded
+	degraded      *Degraded
+	applyWarnings []string // non-fatal steps in the last completed apply
+	linkWarning   string   // until the next networkd reload
 	// configWarn holds the validation messages when a running config saved
 	// by an earlier version passed ValidateSaved but not Validate.
-	configWarn string
+	configWarn  string
+	listWarning string // last list warning during firewall replacement, under mu
 
 	events  *Events
 	stats   *Stats
@@ -75,6 +85,7 @@ type Degraded struct {
 }
 
 type pendingConfirm struct {
+	id       string
 	previous *config.Config
 	next     *config.Config
 	changes  []config.Change
@@ -143,6 +154,7 @@ func (a *Agent) Load() error {
 		a.events.Add(LevelWarn, "The saved settings include %d from a newer GateNova version (%s); this version ignores them, and they are dropped if you apply a change here.", len(u), strings.Join(u, ", "))
 	}
 	a.running = c
+	a.draftID = newVersion()
 	a.candidate = c.Clone()
 	if cand, err := a.store.loadConfig(CandidatePath); err == nil && cand.Validate() == nil {
 		a.candidate = cand
@@ -196,13 +208,16 @@ func (a *Agent) Boot() error {
 	a.syncBlocklistOnBoot()
 	for _, name := range out.ComponentNames() {
 		for _, f := range out.Components[name] {
+			if f.Path == gen.NftPath {
+				continue
+			}
 			if err := a.writeFile(f); err != nil {
 				return err
 			}
 		}
 	}
 	a.applySysctl(out)
-	if _, err := a.sys.Run("nft", "-f", gen.NftPath); err != nil {
+	if err := a.installFirewall(a.running, out.Components["nft"][0].Content, false); err != nil {
 		// Never come up without a firewall: load a minimal lockdown set.
 		slog.Error("ruleset failed, loading lockdown", "err", err)
 		if _, lerr := a.sys.RunStdin(lockdownRulesetFor(a.running), "nft", "-f", "-"); lerr != nil {
@@ -223,8 +238,7 @@ func (a *Agent) Boot() error {
 		a.degraded = &Degraded{Since: time.Now(), Reason: "The firewall rules failed to load at startup: " + err.Error()}
 		return err
 	}
-	a.loadThreatSetsFromDisk(a.running)
-	a.loadCountrySets(a.running)
+
 	a.schedulesApplied(a.running, true)
 	a.pausesLoaded()
 	a.applied = out
@@ -259,34 +273,41 @@ func (a *Agent) Start() {
 
 // State is what the UI needs to render the pending-changes banner.
 type State struct {
+	DraftID      string          `json:"draft_id"`
 	Running      *config.Config  `json:"running"`
 	Candidate    *config.Config  `json:"candidate"`
 	Changes      []config.Change `json:"changes"`
 	NeedsConfirm bool            `json:"needs_confirm"`
 	// ConfirmSeconds is how long applying the candidate would wait for
 	// confirmation (longer than the setting when a LAN address changes).
-	ConfirmSeconds int           `json:"confirm_seconds"`
-	Confirm        *ConfirmState `json:"confirm,omitempty"`
-	Degraded       *Degraded     `json:"degraded,omitempty"`
-	Version        string        `json:"version"`
+	ConfirmSeconds  int           `json:"confirm_seconds"`
+	Confirm         *ConfirmState `json:"confirm,omitempty"`
+	Degraded        *Degraded     `json:"degraded,omitempty"`
+	RecoveryWarning string        `json:"recovery_warning,omitempty"`
+	Version         string        `json:"version"`
 }
 
 type ConfirmState struct {
+	ID       string          `json:"id"`
 	Deadline time.Time       `json:"deadline"`
 	Seconds  int             `json:"seconds"` // the whole window, for the countdown ring
 	Changes  []config.Change `json:"changes"`
 }
 
 func (p *pendingConfirm) state() *ConfirmState {
-	return &ConfirmState{Deadline: p.deadline, Seconds: int(p.window.Round(time.Second) / time.Second), Changes: p.changes}
+	return &ConfirmState{ID: p.id, Deadline: p.deadline, Seconds: int(p.window.Round(time.Second) / time.Second), Changes: p.changes}
 }
 
 func (a *Agent) State() State {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.stateLocked()
+}
+
+func (a *Agent) stateLocked() State {
 	ch := config.Diff(a.running, a.candidate)
-	st := State{Running: a.running, Candidate: a.candidate, Changes: ch, NeedsConfirm: config.NeedsConfirm(ch), Version: a.Version,
-		ConfirmSeconds: int(confirmWindow(a.running, a.candidate) / time.Second), Degraded: a.degraded}
+	st := State{DraftID: a.draftID, Running: a.running, Candidate: a.candidate, Changes: ch, NeedsConfirm: config.NeedsConfirm(ch), Version: a.Version,
+		ConfirmSeconds: int(confirmWindow(a.running, a.candidate) / time.Second), Degraded: a.degraded, RecoveryWarning: a.recoveryWarningLocked()}
 	if a.pending != nil {
 		st.Confirm = a.pending.state()
 	}
@@ -299,12 +320,16 @@ func (a *Agent) State() State {
 // SetCandidate stores an edited config. It must validate; partial or
 // broken configs are never stored.
 func (a *Agent) SetCandidate(c *config.Config) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.editLocked(c)
+}
+
+func (a *Agent) editLocked(c *config.Config) error {
 	c.Normalize()
 	if err := c.Validate(); err != nil {
 		return err
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
 	if a.pending != nil {
 		return ErrConfirmPending
 	}
@@ -317,6 +342,7 @@ func (a *Agent) setCandidateLocked(c *config.Config) error {
 	if err := a.store.saveConfig(CandidatePath, c); err != nil {
 		return fmt.Errorf("the pending changes could not be saved and stay as they were: %w", err)
 	}
+	a.draftID = newVersion()
 	a.candidate = c
 	return nil
 }
@@ -324,6 +350,10 @@ func (a *Agent) setCandidateLocked(c *config.Config) error {
 func (a *Agent) Discard() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.discardLocked()
+}
+
+func (a *Agent) discardLocked() error {
 	if a.pending != nil {
 		return ErrConfirmPending
 	}
@@ -356,6 +386,10 @@ func by(user string) string {
 func (a *Agent) ApplyAs(user string) (*ApplyResult, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.applyAsLocked(user)
+}
+
+func (a *Agent) applyAsLocked(user string) (*ApplyResult, error) {
 	if a.pending != nil {
 		return nil, ErrConfirmPending
 	}
@@ -380,9 +414,12 @@ func (a *Agent) ApplyAs(user string) (*ApplyResult, error) {
 	go a.closeNewlyBlocked(a.running.Clone(), next.Clone())
 	if config.NeedsConfirm(changes) {
 		d := confirmWindow(a.running, next)
-		p := &pendingConfirm{previous: a.running, next: next, changes: changes, deadline: time.Now().Add(d), window: d, user: user}
+		a.draftID = newVersion()
+		p := &pendingConfirm{id: newVersion(), previous: a.running, next: next, changes: changes, deadline: time.Now().Add(d), window: d, user: user}
 		p.timer = time.AfterFunc(d, func() { a.confirmTimeout(p) })
 		a.pending = p
+		a.expiryErr = nil
+		a.expiredID = ""
 		a.running = next
 		a.degraded = nil
 		res.Confirm = p.state()
@@ -404,9 +441,7 @@ func (a *Agent) ApplyAs(user string) (*ApplyResult, error) {
 		a.recordLocked(changes, "", user)
 		a.events.Add(LevelSuccess, "Applied %d change(s)%s", len(changes), by(user))
 		a.notifyChanges(changes, user)
-		if next.HA.Enabled && next.HA.Role == config.HARolePrimary {
-			go func() { _, _ = a.PushHASync() }()
-		}
+		a.syncCommittedLocked()
 	}
 	res.Duration = time.Since(start).Round(time.Millisecond).String()
 	return res, nil
@@ -450,6 +485,56 @@ func (a *Agent) rollBackLocked(cfg *config.Config, cause error) error {
 	return fmt.Errorf("%w. Going back to the saved settings did not complete either: %w", cause, err)
 }
 
+// A warning must not force every later edit through a full reload. Read
+// retryable features under their own locks so a successful retry clears
+// the warning without an unrelated edit. The caller holds a.mu.
+func (a *Agent) recoveryWarningLocked() string {
+	if a.degraded != nil {
+		return ""
+	}
+	parts := append([]string(nil), a.applyWarnings...)
+	if len(a.cleanup) > 0 {
+		var paths []string
+		for path := range a.cleanup {
+			paths = append(paths, path)
+		}
+		sort.Strings(paths)
+		parts = append(parts, "Removal of "+strings.Join(paths, ", "))
+	}
+	if a.linkWarning != "" {
+		parts = append(parts, a.linkWarning)
+	}
+	a.health.mu.Lock()
+	if a.health.ruleWarning {
+		parts = append(parts, "Routing rules")
+	}
+	a.health.mu.Unlock()
+	a.sched.mu.Lock()
+	if a.sched.loadFailed {
+		parts = append(parts, "Scheduled rules")
+	}
+	a.sched.mu.Unlock()
+	a.pause.mu.Lock()
+	if a.pause.loadFailed {
+		parts = append(parts, "Paused devices")
+	}
+	a.pause.mu.Unlock()
+	a.country.mu.Lock()
+	if a.country.loadErr != "" {
+		parts = append(parts, "Country lists")
+	}
+	a.country.mu.Unlock()
+	a.threatFeeds.mu.Lock()
+	if a.threatFeeds.loadErr != "" {
+		parts = append(parts, "Threat lists")
+	}
+	a.threatFeeds.mu.Unlock()
+	if len(parts) == 0 {
+		return ""
+	}
+	return "Not fully applied: " + strings.Join(parts, ", ") + "."
+}
+
 // Reapply loads the saved settings onto the system again, every part of
 // them. It is the way out of a degraded state.
 func (a *Agent) Reapply(user string) error {
@@ -461,7 +546,9 @@ func (a *Agent) Reapply(user string) error {
 	if err := a.restoreLocked(a.running); err != nil {
 		return err
 	}
-	a.events.Add(LevelSuccess, "Saved settings loaded again%s", by(user))
+	if a.recoveryWarningLocked() == "" {
+		a.events.Add(LevelSuccess, "Saved settings loaded again%s", by(user))
+	}
 	return nil
 }
 
@@ -469,18 +556,31 @@ func (a *Agent) Reapply(user string) error {
 func (a *Agent) Confirm() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.confirmLocked()
+}
+
+func (a *Agent) confirmLocked() error {
 	if a.pending == nil {
+		if a.expiryErr != nil {
+			return a.expiryErr
+		}
 		return errors.New("nothing is waiting for confirmation")
 	}
 	p := a.pending
+	// The timer may be waiting for this same lock.
+	if !time.Now().Before(p.deadline) {
+		return a.expireLocked()
+	}
 	p.timer.Stop()
 	a.pending = nil
 	if err := a.store.saveConfig(RunningPath, p.next); err != nil {
 		// Unsaved, the change would vanish at the next restart anyway.
+		a.draftID = newVersion()
 		a.candidate = p.next
 		if err := a.rollBackLocked(p.previous, fmt.Errorf("the settings could not be saved: %w", err)); err != nil {
 			return err
 		}
+		a.syncCommittedLocked()
 		a.events.Add(LevelError, "The confirmed changes could not be saved and were rolled back: %v", err)
 		return fmt.Errorf("the settings could not be saved, so the change was rolled back: %w", err)
 	}
@@ -488,9 +588,7 @@ func (a *Agent) Confirm() error {
 	a.recordLocked(p.changes, "", p.user)
 	a.events.Add(LevelSuccess, "Changes confirmed%s", by(p.user))
 	a.notifyChanges(p.changes, p.user)
-	if p.next.HA.Enabled && p.next.HA.Role == config.HARolePrimary {
-		go func() { _, _ = a.PushHASync() }()
-	}
+	a.syncCommittedLocked()
 	return nil
 }
 
@@ -509,7 +607,18 @@ func (a *Agent) confirmTimeout(p *pendingConfirm) {
 	if a.pending == nil || a.pending != p {
 		return
 	}
-	_ = a.revertLocked("Changes were not confirmed in time and have been rolled back")
+	a.expireLocked()
+}
+
+func (a *Agent) expireLocked() error {
+	a.expiredID = a.pending.id
+	const msg = "Changes were not confirmed in time and have been rolled back"
+	if err := a.revertLocked(msg); err != nil {
+		a.expiryErr = fmt.Errorf("confirmation expired and rollback failed: %w", err)
+	} else {
+		a.expiryErr = errors.New(msg)
+	}
+	return a.expiryErr
 }
 
 func lanAddressChanged(a, b *config.Config) bool {
@@ -533,11 +642,13 @@ func (a *Agent) revertLocked(msg string) error {
 	p.timer.Stop()
 	a.pending = nil
 	// The rejected change stays as the candidate so the user can fix it.
+	a.draftID = newVersion()
 	a.candidate = p.next
 	_ = a.store.saveConfig(CandidatePath, a.candidate)
 	if err := a.restoreLocked(p.previous); err != nil {
 		return err
 	}
+	a.syncCommittedLocked()
 	a.events.Add(LevelWarn, "%s", msg)
 	return nil
 }
@@ -546,6 +657,7 @@ func (a *Agent) revertLocked(msg string) error {
 // running settings and the change goes into the history. Neither is part
 // of the change itself, so a failure here is reported but not returned.
 func (a *Agent) recordLocked(changes []config.Change, note, user string) {
+	a.draftID = newVersion()
 	a.candidate = a.running.Clone()
 	_ = a.store.saveConfig(CandidatePath, a.candidate)
 	if _, err := a.store.addHistory(a.running, changes, note, user); err != nil {
@@ -570,18 +682,17 @@ func (a *Agent) Restore(id int) error {
 // applyLocked renders cfg and pushes only the components whose output
 // changed. force reloads everything (used for rollback).
 func (a *Agent) applyLocked(cfg *config.Config, force bool) ([]string, error) {
-	out, err := gen.Render(cfg)
-	if err != nil {
-		return nil, err
-	}
 	old := a.applied
 	healthy := a.health.HealthySet()
 	st := &gen.NftState{HealthyWANs: healthy}
 	if !a.sys.DryRun() {
 		st.WANNets4, st.WANNets6 = wanNets(cfg)
 	}
-	nft := gen.RenderNft(cfg, st)
-	out.Components["nft"][0].Content = nft
+	out, err := gen.RenderWithNftState(cfg, st)
+	if err != nil {
+		return nil, err
+	}
+	nft := out.Components["nft"][0].Content
 	// In a High Availability pair only the MASTER serves DHCP.
 	out.Components["dnsmasq"] = gen.RenderDnsmasq(cfg, a.haDHCPActive(cfg))
 
@@ -611,20 +722,12 @@ func (a *Agent) applyLocked(cfg *config.Config, force bool) ([]string, error) {
 		a.applied = track
 	}
 
-	// 1. Firewall first: validate with nft -c so a bad ruleset never loads.
+	// 1. Firewall first. Install the rules and cached lists together.
 	nftLoaded := false
 	if changed("nft") {
-		if err := a.sys.WriteFile(gen.NftPath, []byte(nft), 0o600); err != nil {
+		if err := a.installFirewall(cfg, nft, true); err != nil {
 			return nil, err
 		}
-		if _, err := a.sys.Run("nft", "-c", "-f", gen.NftPath); err != nil {
-			return nil, fmt.Errorf("firewall check failed: %w", err)
-		}
-		if _, err := a.sys.Run("nft", "-f", gen.NftPath); err != nil {
-			return nil, fmt.Errorf("firewall load failed: %w", err)
-		}
-		a.loadThreatSetsFromDisk(cfg)
-		a.loadCountrySets(cfg)
 		a.pausesLoaded()
 		nftLoaded = true
 		markApplied("nft")
@@ -633,10 +736,14 @@ func (a *Agent) applyLocked(cfg *config.Config, force bool) ([]string, error) {
 	// Scheduled rules follow the new settings, also when only their times
 	// changed (which leaves the ruleset as it was).
 	a.schedulesApplied(cfg, nftLoaded)
-	a.applySysctl(out)
+	var warnings []string
+	if !a.applySysctl(out) {
+		warnings = append(warnings, "Kernel settings")
+	}
 
 	// 2. Interfaces.
-	if changed("networkd") {
+	reloadNetwork := a.retryCleanup(out)
+	if changed("networkd") || reloadNetwork {
 		if err := a.syncFiles(old, out, "networkd"); err != nil {
 			markApplied("networkd")
 			return reloaded, err
@@ -646,8 +753,12 @@ func (a *Agent) applyLocked(cfg *config.Config, force bool) ([]string, error) {
 		if _, err := a.sys.Run("networkctl", "reload"); err != nil {
 			return reloaded, err
 		}
+		a.linkWarning = ""
 		for _, l := range linksOf(out) {
-			_, _ = a.sys.Run("networkctl", "reconfigure", l)
+			if _, err := a.sys.Run("networkctl", "reconfigure", l); err != nil {
+				a.linkWarning = "Interface configuration"
+				slog.Warn("reconfigure interface", "link", l, "err", err)
+			}
 		}
 		reloaded = append(reloaded, "interfaces")
 	}
@@ -673,7 +784,9 @@ func (a *Agent) applyLocked(cfg *config.Config, force bool) ([]string, error) {
 		id := strings.TrimPrefix(n, "ppp:")
 		unit := "gatenova-ppp@" + id + ".service"
 		if _, ok := out.Components[n]; !ok {
-			_, _ = a.sys.Run("systemctl", "stop", unit)
+			if err := a.stopUnit(unit); err != nil {
+				return reloaded, err
+			}
 			_ = a.syncFiles(old, out, n)
 			markApplied(n)
 			reloaded = append(reloaded, "pppoe "+id+" stopped")
@@ -707,7 +820,9 @@ func (a *Agent) applyLocked(cfg *config.Config, force bool) ([]string, error) {
 			}
 			reloaded = append(reloaded, "encrypted dns")
 		} else {
-			_, _ = a.sys.Run("systemctl", "stop", dnsProxyUnit)
+			if err := a.stopUnit(dnsProxyUnit); err != nil {
+				return reloaded, err
+			}
 		}
 	}
 	if changed("dnsmasq") {
@@ -738,7 +853,9 @@ func (a *Agent) applyLocked(cfg *config.Config, force bool) ([]string, error) {
 				return reloaded, err
 			}
 		} else {
-			_, _ = a.sys.Run("systemctl", "stop", "gatenova-upnp.service")
+			if err := a.stopUnit("gatenova-upnp.service"); err != nil {
+				return reloaded, err
+			}
 			_, _ = a.sys.Run("nft", "delete", "table", "inet", gen.UPnPTable)
 		}
 		reloaded = append(reloaded, "upnp")
@@ -756,7 +873,9 @@ func (a *Agent) applyLocked(cfg *config.Config, force bool) ([]string, error) {
 				return reloaded, err
 			}
 		} else {
-			_, _ = a.sys.Run("systemctl", "stop", sshUnit)
+			if err := a.stopUnit(sshUnit); err != nil {
+				return reloaded, err
+			}
 		}
 		reloaded = append(reloaded, "ssh")
 	}
@@ -777,7 +896,9 @@ func (a *Agent) applyLocked(cfg *config.Config, force bool) ([]string, error) {
 				}
 			}
 		} else {
-			_, _ = a.sys.Run("systemctl", "stop", haUnit)
+			if err := a.stopUnit(haUnit); err != nil {
+				return reloaded, err
+			}
 		}
 		reloaded = append(reloaded, "ha")
 	}
@@ -793,19 +914,26 @@ func (a *Agent) applyLocked(cfg *config.Config, force bool) ([]string, error) {
 		if qosChanged && !force {
 			return reloaded, err
 		}
+		warnings = append(warnings, "Traffic shaping")
 		a.events.Add(LevelWarn, "Traffic shaping could not be set up: %v", err)
-	}
-	if qosChanged {
+	} else if qosChanged {
 		reloaded = append(reloaded, "qos")
 	}
-	a.applySystem(cfg)
+	if !a.applySystem(cfg) {
+		warnings = append(warnings, "System settings")
+	}
 	a.applySyslog(cfg.Syslog, cfg.System.Hostname)
-	a.applyUpdateSource(cfg.Update)
+	if !a.applyUpdateSource(cfg.Update) {
+		warnings = append(warnings, "Update source")
+	}
 	a.applyDNSFilter(cfg)
 	a.applyThreatFeeds(cfg)
 	a.applyCountries(cfg)
 	a.applyHA(cfg)
-	a.reassertDisconnected(cfg)
+	if !a.reassertDisconnected(cfg) {
+		warnings = append(warnings, "Disconnected WANs")
+	}
+	a.applyWarnings = warnings
 	return reloaded, nil
 }
 
@@ -859,6 +987,44 @@ func (a *Agent) writeFile(f gen.File) error {
 	return nil
 }
 
+// Keep failed removals even after the component disappears from applied.
+// Repeated attempts at the same path share one warning until resolved.
+func (a *Agent) removeOldFile(name, path string) bool {
+	if err := a.sys.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if a.cleanup == nil {
+			a.cleanup = make(map[string]string)
+		}
+		if _, pending := a.cleanup[path]; !pending {
+			a.events.Add(LevelWarn, "Could not remove %s: %v", path, err)
+		}
+		a.cleanup[path] = name
+		return false
+	}
+	delete(a.cleanup, path)
+	return true
+}
+
+// A rollback or later edit may need a previously obsolete file again.
+// Only a successful rewrite clears the pending removal in that case.
+func (a *Agent) retryCleanup(out *gen.Output) bool {
+	if len(a.cleanup) == 0 {
+		return false
+	}
+	wanted := make(map[string]bool)
+	for _, files := range out.Components {
+		for _, f := range files {
+			wanted[f.Path] = true
+		}
+	}
+	reload := false
+	for path, name := range a.cleanup {
+		if !wanted[path] && a.removeOldFile(name, path) && name == "networkd" {
+			reload = true
+		}
+	}
+	return reload
+}
+
 // syncFiles writes a component's files and removes files it no longer owns.
 func (a *Agent) syncFiles(old, out *gen.Output, name string) error {
 	keep := map[string]bool{}
@@ -867,11 +1033,12 @@ func (a *Agent) syncFiles(old, out *gen.Output, name string) error {
 		if err := a.writeFile(f); err != nil {
 			return err
 		}
+		delete(a.cleanup, f.Path)
 	}
 	if old != nil {
 		for _, f := range old.Components[name] {
 			if !keep[f.Path] {
-				_ = a.sys.Remove(f.Path)
+				a.removeOldFile(name, f.Path)
 			}
 		}
 	}
@@ -918,7 +1085,8 @@ func linksOf(out *gen.Output) []string {
 	return links
 }
 
-func (a *Agent) applySysctl(out *gen.Output) {
+func (a *Agent) applySysctl(out *gen.Output) bool {
+	ok := true
 	keys := make([]string, 0, len(out.Sysctl))
 	for k := range out.Sysctl {
 		keys = append(keys, k)
@@ -930,23 +1098,31 @@ func (a *Agent) applySysctl(out *gen.Output) {
 			continue
 		}
 		if err := writeProc(path, out.Sysctl[k]); err != nil {
+			if got, e := a.sys.ReadFile(path); e != nil || strings.TrimSpace(string(got)) != out.Sysctl[k] {
+				ok = false
+			}
 			slog.Debug("sysctl", "key", k, "err", err)
 		}
 	}
+	return ok
 }
 
-func (a *Agent) applySystem(c *config.Config) {
+func (a *Agent) applySystem(c *config.Config) bool {
 	if a.sys.DryRun() {
-		return
+		return true
 	}
+	ok := true
 	if err := setHostname(c.System.Hostname); err != nil {
+		ok = false
 		slog.Warn("hostname", "err", err)
 	}
 	// /etc/localtime points at /var/lib/gatenova/localtime (writable).
 	_ = a.sys.Remove(StateDir + "/localtime")
 	if err := symlink("/usr/share/zoneinfo/"+c.System.Timezone, StateDir+"/localtime"); err != nil {
+		ok = false
 		slog.Warn("timezone", "err", err)
 	}
+	return ok
 }
 
 func sameFiles(a, b []gen.File) bool {
@@ -1008,3 +1184,53 @@ func lockdownRulesetFor(cfg *config.Config) string {
 
 // FlushRules clears policy-routing rules left by a previous agent run.
 func (a *Agent) FlushRules() { a.health.FlushRules() }
+
+// A successful stop job alone does not establish the final unit state.
+// The units we manage are shipped with the image, including PPP instances.
+func (a *Agent) stopUnit(unit string) error {
+	if _, err := a.sys.Run("systemctl", "stop", unit); err != nil {
+		return fmt.Errorf("stop %s: %w", unit, err)
+	}
+	state, err := a.sys.Run("systemctl", "show", "--property=ActiveState", "--value", unit)
+	if err != nil {
+		return fmt.Errorf("check %s after stop: %w", unit, err)
+	}
+	// A failed unit has stopped too. In particular, pppd exits with
+	// status 5 on SIGTERM and systemd can retain that result.
+	switch strings.TrimSpace(state) {
+	case "inactive", "failed":
+		return nil
+	case "active", "activating", "deactivating", "reloading":
+		return fmt.Errorf("%s is still %s after stop", unit, strings.TrimSpace(state))
+	default:
+		return fmt.Errorf("cannot verify stop of %s (ActiveState=%q)", unit, strings.TrimSpace(state))
+	}
+}
+
+// Versions are runtime-only. Loading a saved draft starts a fresh identity.
+func newVersion() string {
+	var b [16]byte
+	rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+// The console owns the whole recovery operation. No web save can intervene
+// between replacing the draft and committing the supplied settings.
+func (a *Agent) consoleApply(c *config.Config) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.editLocked(c); err != nil {
+		return err
+	}
+	r, err := a.applyAsLocked("")
+	if errors.Is(err, ErrNoChanges) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if r.Confirm != nil {
+		return a.confirmLocked()
+	}
+	return nil
+}

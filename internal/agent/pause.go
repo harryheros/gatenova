@@ -37,10 +37,11 @@ type pauseEntry struct {
 }
 
 type pauses struct {
-	mu     sync.Mutex
-	path   string
-	list   map[string]pauseEntry // by lower-case MAC
-	timers map[string]*time.Timer
+	loadFailed bool
+	mu         sync.Mutex
+	path       string
+	list       map[string]pauseEntry // by lower-case MAC
+	timers     map[string]*time.Timer
 }
 
 func newPauses(path string) *pauses {
@@ -221,15 +222,20 @@ func (a *Agent) writePausesLocked(now time.Time) error {
 		tx += "add element inet gatenova paused_macs { " + strings.Join(elems, ", ") + " }\n"
 	}
 	_, err := a.sys.RunStdin(tx, "nft", "-f", "-")
+	if err == nil {
+		a.pause.loadFailed = false
+	}
 	return err
 }
 
 // pausesLoaded fills the set again after a ruleset load emptied it.
 func (a *Agent) pausesLoaded() {
 	a.pause.mu.Lock()
+	a.pause.loadFailed = false
 	defer a.pause.mu.Unlock()
 	if len(a.pause.list) > 0 {
 		if err := a.writePausesLocked(time.Now()); err != nil {
+			a.pause.loadFailed = true
 			a.events.Add(LevelError, "Paused devices could not be restored after the firewall reload: %v", err)
 		}
 	}

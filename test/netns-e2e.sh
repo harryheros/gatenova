@@ -157,7 +157,17 @@ cat > "$WORK/bin/systemctl" <<'EOF'
 # GateNova's systemd units are not installed on the host.
 for arg in "$@"; do
     case "$arg" in
-        gatenova-*.service) exit 0 ;;
+        gatenova-*.service)
+            state="${0%/*}/$arg.active"
+            case "$1" in
+                start|restart|reload-or-restart) : > "$state" ;;
+                stop) rm -f "$state" ;;
+                show)
+                    if [ -f "$state" ]; then echo active; else echo inactive; fi
+                    ;;
+            esac
+            exit 0
+            ;;
     esac
 done
 exec /usr/bin/systemctl "$@"

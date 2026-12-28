@@ -234,13 +234,14 @@ export interface WGKeys { private_key: string; public_key: string; preshared_key
 
 export interface Change { section: string; text: string }
 /** seconds: the whole confirmation window, for the countdown. */
-export interface ConfirmState { deadline: string; seconds: number; changes: Change[] }
+export interface ConfirmState { id: string; deadline: string; seconds: number; changes: Change[] }
 export interface Degraded { since: string; reason: string }
 export type HealthLevel = 'healthy' | 'warning' | 'critical'
 export interface HealthCheck { id: string; level: HealthLevel; title: string; detail?: string; page?: string }
 export interface HealthSummary { level: HealthLevel; checks: HealthCheck[] }
 
 export interface RouterState {
+  draft_id: string
   running: Config
   candidate: Config
   changes: Change[]
@@ -250,6 +251,7 @@ export interface RouterState {
   confirm?: ConfirmState
   /** The router could not get back to its saved settings; see Reapply. */
   degraded?: Degraded
+  recovery_warning?: string
   version: string
 }
 

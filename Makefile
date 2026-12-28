@@ -1,7 +1,7 @@
 # GateNova build. Needs Go 1.27+ (see go.mod) and Node 20.19+ / 22+; `make image` also needs mkosi
 # (v25+) and root, `make vm-images` needs qemu-img, `make release-assets`
 # needs xz.
-VERSION       ?= 1.4.0
+VERSION       ?= 1.4.1
 GN_UPDATE_URL ?= https://github.com/harryheros/gatenova/releases/latest/download/
 MKOSI         ?= mkosi
 # Public key that updates must be signed with (gpg --export), and for
@@ -28,7 +28,7 @@ novad: web
 
 # Everything that must pass before a push.
 check: web/node_modules
-	cd web && npm run check && npm run build
+	cd web && npm run check && npm test && npm run build
 	go vet ./...
 	go test ./...
 	CGO_ENABLED=0 go build -o /dev/null ./cmd/novad

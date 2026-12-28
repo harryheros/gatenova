@@ -81,6 +81,11 @@ type QoSPlan struct {
 }
 
 func Render(c *config.Config) (*Output, error) {
+	return RenderWithNftState(c, nil)
+}
+
+// RenderWithNftState includes current WAN health and networks in the firewall.
+func RenderWithNftState(c *config.Config, st *NftState) (*Output, error) {
 	if err := c.ValidateSaved(); err != nil {
 		return nil, err
 	}
@@ -91,7 +96,7 @@ func Render(c *config.Config) (*Output, error) {
 	if f := renderDNSProxy(c); f != nil {
 		out.Components["dnsproxy"] = f
 	}
-	out.Components["nft"] = []File{{Path: NftPath, Content: RenderNft(c, nil), Mode: 0o600}}
+	out.Components["nft"] = []File{{Path: NftPath, Content: RenderNft(c, st), Mode: 0o600}}
 	if f := renderUPnP(c); f != nil {
 		out.Components["upnp"] = f
 	}

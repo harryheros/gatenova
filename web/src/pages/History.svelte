@@ -1,8 +1,8 @@
 <script lang="ts">
   import PageMark from '../components/PageMark.svelte'
-  import { app, ask, readOnly, toast } from '../lib/store.svelte'
-  import { get, post } from '../lib/api'
-  import type { HistoryEntry, RouterState, Config } from '../lib/types'
+  import { app, restoreDraft, ask, readOnly, toast } from '../lib/store.svelte'
+  import { get } from '../lib/api'
+  import type { HistoryEntry, Config } from '../lib/types'
   import Icon from '../components/Icon.svelte'
   import Modal from '../components/Modal.svelte'
 
@@ -17,10 +17,10 @@
 
   async function restore(id: number) {
     if (readOnly()) return
+    const version = app.latest!.draft_id
     if (!(await ask('Restore configuration', `Stage version #${id} as pending changes? Any unapplied edits will be replaced.`, 'Restore', false))) return
     try {
-      app.rs = await post<RouterState>(`/v1/history/${id}/restore`)
-      app.rev++
+      await restoreDraft(`/v1/history/${id}/restore`, version)
       toast('info', `Version #${id} staged as pending changes. Review and apply.`)
     } catch (e) {
       toast('err', (e as Error).message)

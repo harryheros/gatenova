@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { app, saveCandidate, applyChanges, clone } from '../lib/store.svelte'
+  import { app, applyPending, saveCandidate, clone } from '../lib/store.svelte'
   import { get } from '../lib/api'
   import type { NIC, WAN, FieldError } from '../lib/types'
   import Icon from '../components/Icon.svelte'
@@ -97,9 +97,9 @@
       }
     }, '')
     if (errs.length) { busy = false; step = errs.some(e => e.path.startsWith('lans')) ? 2 : 1; return }
-    if (app.rs?.changes.length) await applyChanges()
+    if (app.latest?.changes.length) await applyPending()
     busy = false
-    if (!app.rs?.changes.length || app.rs?.confirm) app.wizard = false
+    if (!app.latest?.changes.length || app.latest.confirm || app.review) app.wizard = false
   }
   const e = (p: string) => errs.find(x => x.path === p)?.message ?? ''
   const vlanErrPath = () => (wan.type === 'pppoe' ? 'wans[0].pppoe.vlan' : 'wans[0].vlan')

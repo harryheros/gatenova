@@ -103,8 +103,9 @@ func jitter(h []float64) float64 {
 // Health probes every WAN, keeps policy routing in sync and moves traffic
 // off lines that stop answering.
 type Health struct {
-	a  *Agent
-	mu sync.Mutex
+	ruleWarning bool
+	a           *Agent
+	mu          sync.Mutex
 
 	cfg      *config.Config
 	out      *gen.Output
@@ -658,8 +659,9 @@ func (h *Health) reconcileRules() {
 	h.mu.Unlock()
 
 	sys := h.a.sys
+	var routeErr error
 	if wgPBR && !sys.DryRun() && ifindex(config.WGIfName) > 0 {
-		_, _ = sys.Run("ip", "-4", "route", "replace", "default", "dev", config.WGIfName, "table", strconv.Itoa(gen.WGPolicyTable))
+		_, routeErr = sys.Run("ip", "-4", "route", "replace", "default", "dev", config.WGIfName, "table", strconv.Itoa(gen.WGPolicyTable))
 	}
 	prios := map[int]bool{}
 	for p := range want {
@@ -700,6 +702,7 @@ func (h *Health) reconcileRules() {
 		}
 	}
 	h.mu.Lock()
+	h.ruleWarning = routeErr != nil || len(next) != len(want)
 	h.rules = next
 	h.mu.Unlock()
 	// The router's own traffic now leaves by another WAN: connections the

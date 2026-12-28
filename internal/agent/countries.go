@@ -79,6 +79,7 @@ type countryState struct {
 	nextTry  time.Time
 	failures int
 	lastErr  string
+	loadErr  string
 	busy     bool
 	// idx: every country's ranges, for the log, built the first time it
 	// is asked for; idxNext: when to try again after the lists failed.
@@ -165,16 +166,20 @@ func safeCountryBlocks(in []string) []string {
 func setScript(set4, set6 string, v4, v6 []string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "flush set inet gatenova %s\nflush set inet gatenova %s\n", set4, set6)
+	setElements(&b, set4, set6, v4, v6)
+	return b.String()
+}
+
+func setElements(b io.Writer, set4, set6 string, v4, v6 []string) {
 	for _, s := range []struct {
 		name  string
 		items []string
 	}{{set4, v4}, {set6, v6}} {
 		for i := 0; i < len(s.items); i += threatBatchSize {
 			end := min(i+threatBatchSize, len(s.items))
-			fmt.Fprintf(&b, "add element inet gatenova %s { %s }\n", s.name, strings.Join(s.items[i:end], ", "))
+			fmt.Fprintf(b, "add element inet gatenova %s { %s }\n", s.name, strings.Join(s.items[i:end], ", "))
 		}
 	}
-	return b.String()
 }
 
 func countryKey(cb config.Countries) string {
@@ -214,37 +219,55 @@ func (a *Agent) noteSnapshot(l *countries.Lists) {
 	a.country.snapVer, a.country.snapDate, a.country.codes = l.Version, l.Date, l.Codes
 }
 
-// loadCountrySets fills the country sets: after the ruleset is loaded
-// (which empties them) and when the chosen countries change.
-func (a *Agent) loadCountrySets(cfg *config.Config) {
+func (a *Agent) countryBlocks(codes []string) (v4, v6 []string, err error) {
+	sel, err := a.readCountries(codes)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, code := range codes {
+		v4 = append(v4, sel.V4[code]...)
+		v6 = append(v6, sel.V6[code]...)
+	}
+	sort.Strings(v4)
+	sort.Strings(v6)
+	return v4, v6, nil
+}
+
+func (a *Agent) countryLoaded(cb config.Countries, n4, n6 int) {
+	a.country.mu.Lock()
+	defer a.country.mu.Unlock()
+	a.country.key = countryKey(cb)
+	a.country.ipv4, a.country.ipv6 = n4, n6
+	a.country.loadErr = ""
+}
+
+func (a *Agent) countryLoadError(err error) error {
+	err = fmt.Errorf("The country lists could not be loaded: %w", err)
+	a.country.mu.Lock()
+	changed := a.country.loadErr != err.Error()
+	a.country.loadErr = err.Error()
+	a.country.mu.Unlock()
+	if changed {
+		a.events.Add(LevelWarn, "%v", err)
+	}
+	return err
+}
+
+// Refresh only the sets when the table itself has not changed.
+func (a *Agent) loadCountrySets(cfg *config.Config) error {
 	if a.sys.DryRun() || cfg == nil || !gen.CountryBlocking(cfg) {
-		return
+		return nil
 	}
 	cb := cfg.Firewall.Countries
-	sel, err := a.readCountries(cb.Codes)
+	v4, v6, err := a.countryBlocks(cb.Codes)
 	if err == nil {
-		var v4, v6 []string
-		for _, l := range sel.V4 {
-			v4 = append(v4, l...)
-		}
-		for _, l := range sel.V6 {
-			v6 = append(v6, l...)
-		}
-		sort.Strings(v4)
-		sort.Strings(v6)
-		if _, err = a.sys.RunStdin(setScript("country_v4", "country_v6", v4, v6), "nft", "-f", "-"); err == nil {
-			a.country.mu.Lock()
-			a.country.key = countryKey(cb)
-			a.country.ipv4, a.country.ipv6 = len(v4), len(v6)
-			a.country.mu.Unlock()
-			return
-		}
+		_, err = a.sys.RunStdin(setScript("country_v4", "country_v6", v4, v6), "nft", "-f", "-")
 	}
-	a.country.mu.Lock()
-	a.country.key = ""
-	a.country.lastErr = "The country lists could not be loaded: " + err.Error()
-	a.country.mu.Unlock()
-	a.events.Add(LevelWarn, "The country lists could not be loaded: %v", err)
+	if err != nil {
+		return a.countryLoadError(err)
+	}
+	a.countryLoaded(cb, len(v4), len(v6))
+	return nil
 }
 
 // applyCountries follows a change of settings: other countries are loaded
@@ -253,6 +276,7 @@ func (a *Agent) applyCountries(cfg *config.Config) {
 	if !gen.CountryBlocking(cfg) {
 		a.country.mu.Lock()
 		a.country.key, a.country.ipv4, a.country.ipv6 = "", 0, 0
+		a.country.loadErr = ""
 		a.country.lastErr, a.country.nextTry, a.country.failures = "", time.Time{}, 0
 		a.country.mu.Unlock()
 		return
@@ -262,7 +286,7 @@ func (a *Agent) applyCountries(cfg *config.Config) {
 	changed := a.country.key != countryKey(cb)
 	a.country.mu.Unlock()
 	if changed {
-		a.loadCountrySets(cfg)
+		_ = a.loadCountrySets(cfg) // A list error is reported separately from the configuration.
 	}
 	a.country.mu.Lock()
 	if !cb.Update {
@@ -303,8 +327,8 @@ func (a *Agent) RefreshCountries() (*CountryInfo, error) {
 	}
 	cb := cfg.Firewall.Countries
 	if !cb.Update {
-		a.loadCountrySets(cfg)
-		return a.CountryStatus(), nil
+		err := a.refreshCountrySets(cfg, nil)
+		return a.CountryStatus(), err
 	}
 	a.country.mu.Lock()
 	if a.country.busy {
@@ -337,13 +361,18 @@ func (a *Agent) RefreshCountries() (*CountryInfo, error) {
 			errs = append(errs, feedHost(base)+": "+ferr.Error())
 			continue
 		}
-		if l != nil {
-			var buf bytes.Buffer
-			if werr := l.Write(&buf); werr == nil {
-				werr = a.sys.WriteFile(countryOnlinePath, buf.Bytes(), 0o644)
+		if err := a.refreshCountrySets(cfg, l); err != nil {
+			if !errors.Is(err, errListSettingsChanged) {
+				// Not every minute: each attempt may download the lists.
+				a.country.mu.Lock()
+				a.country.failures++
+				a.country.nextTry = time.Now().Add(threatRetryDelay(a.country.failures))
+				a.country.mu.Unlock()
 			}
+			return a.CountryStatus(), err
+		}
+		if l != nil {
 			a.events.Add(LevelInfo, "Country lists updated to IPNova %s (%s)", l.Version, l.Date.Format("2006-01-02"))
-			a.loadCountrySets(cfg)
 		}
 		a.country.mu.Lock()
 		a.country.checked = time.Now()
@@ -606,6 +635,7 @@ func (a *Agent) countryInfo(cfg *config.Config) *CountryInfo {
 			info.IPv4, info.IPv6, info.Blocked = 1840*len(cb.Codes), 610*len(cb.Codes), 64
 			a.country.mu.Lock()
 			info.Checked = a.country.checked
+			info.Error = a.country.loadErr
 			a.country.mu.Unlock()
 		}
 		return info
@@ -630,7 +660,7 @@ func (a *Agent) countryInfo(cfg *config.Config) *CountryInfo {
 		Inbound:   inbound,
 	}
 	if on {
-		info.IPv4, info.IPv6, info.Error = a.country.ipv4, a.country.ipv6, a.country.lastErr
+		info.IPv4, info.IPv6, info.Error = a.country.ipv4, a.country.ipv6, listWarnings(a.country.loadErr, a.country.lastErr)
 	}
 	a.country.mu.Unlock()
 	if !on {
@@ -649,4 +679,24 @@ func (a *Agent) countryInfo(cfg *config.Config) *CountryInfo {
 		info.Blocked = c.Packets
 	}
 	return info
+}
+
+// Downloads run without the configuration lock. Serialize only publication
+// with table replacement and discard results for a superseded selection.
+func (a *Agent) refreshCountrySets(cfg *config.Config, l *countries.Lists) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !gen.CountryBlocking(a.running) || countryKey(cfg.Firewall.Countries) != countryKey(a.running.Firewall.Countries) {
+		return errListSettingsChanged
+	}
+	if l != nil {
+		var buf bytes.Buffer
+		if err := l.Write(&buf); err != nil {
+			return a.countryLoadError(err)
+		}
+		if err := a.sys.WriteFile(countryOnlinePath, buf.Bytes(), 0o644); err != nil {
+			return a.countryLoadError(err)
+		}
+	}
+	return a.loadCountrySets(cfg)
 }

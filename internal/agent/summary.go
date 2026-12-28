@@ -46,16 +46,17 @@ type HealthSummary struct {
 // healthInputs is everything the summary is computed from, gathered
 // separately so the rules can be tested without a router.
 type healthInputs struct {
-	WANs           []WANStatus
-	Degraded       *Degraded
-	ConfigWarning  string
-	DNS            *EncryptedInfo
-	FailedUnits    []string
-	Conntrack      [2]uint64 // count, max
-	Mem            [2]uint64 // available, total
-	Storage        *storageInfo
-	TempC, TempMax float64 // hottest sensor and its critical point (0 = unknown)
-	HA             *HAStatus
+	WANs            []WANStatus
+	Degraded        *Degraded
+	ConfigWarning   string
+	RecoveryWarning string
+	DNS             *EncryptedInfo
+	FailedUnits     []string
+	Conntrack       [2]uint64 // count, max
+	Mem             [2]uint64 // available, total
+	Storage         *storageInfo
+	TempC, TempMax  float64 // hottest sensor and its critical point (0 = unknown)
+	HA              *HAStatus
 }
 
 type storageInfo struct {
@@ -144,6 +145,8 @@ func summarize(in healthInputs) HealthSummary {
 	if in.Degraded != nil {
 		add(HealthCheck{ID: "settings", Level: HealthCritical, Title: "Settings not fully loaded", Page: "/system/history",
 			Detail: in.Degraded.Reason})
+	} else if in.RecoveryWarning != "" {
+		add(HealthCheck{ID: "settings", Level: HealthWarning, Title: "Some settings were not applied", Detail: in.RecoveryWarning})
 	}
 
 	if d := in.DNS; d != nil {
@@ -395,8 +398,9 @@ func (a *Agent) healthSummary(cfg *config.Config, wans []WANStatus, si SystemInf
 	a.mu.Lock()
 	deg := a.degraded
 	cfgWarn := a.configWarn
+	recovery := a.recoveryWarningLocked()
 	a.mu.Unlock()
-	in := healthInputs{WANs: wans, Degraded: deg, ConfigWarning: cfgWarn, DNS: a.encryptedInfo(cfg),
+	in := healthInputs{WANs: wans, Degraded: deg, RecoveryWarning: recovery, ConfigWarning: cfgWarn, DNS: a.encryptedInfo(cfg),
 		Conntrack: [2]uint64{si.Conntrack, si.ConntrackMax},
 		Mem:       [2]uint64{si.MemTotal - si.MemUsed, si.MemTotal},
 		HA:        a.HAStatus()}

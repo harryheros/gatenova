@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { app, applyChanges, discardChanges, reapplySettings, logout, go, ask, toast } from '../lib/store.svelte'
+  import { app, applyChanges, applyPending, discardChanges, reviewChanges, reapplySettings, logout, go, ask, toast } from '../lib/store.svelte'
   import { post } from '../lib/api'
   import { duration, bps, lossPct } from '../lib/format'
   import Icon from './Icon.svelte'
@@ -11,7 +11,12 @@
   import { tick } from 'svelte'
   import { theme, setTheme, setGlass, setLayout, type ThemePref, type LayoutPref } from '../lib/theme.svelte'
 
-  let showChanges = $state(false)
+  function applyReviewed() {
+    if (!app.review) return
+    const id = app.review.draft_id
+    app.review = null
+    void applyChanges(id)
+  }
   let menu = $state(false)
   const changes = $derived(app.rs?.changes ?? [])
   // Problems from the health summary (a line down, a stopped service, a
@@ -124,10 +129,14 @@
   </div>
 </header>
 
-{#if app.rs?.degraded}
-  <div class="pending degraded" class:tl={top} role="alert">
+{#if app.rs && (app.rs.degraded || (app.rs.recovery_warning && !changes.length && !app.rs.confirm))}
+  <div class="pending" class:degraded={!!app.rs.degraded} class:partial={!app.rs.degraded} class:tl={top} role={app.rs.degraded ? 'alert' : 'status'}>
     <Icon name="alert" size={18} />
-    <span class="ptxt"><b>Settings not fully loaded.</b> {app.rs.degraded.reason.replace(/\.+$/, '')}. Parts of the system may still run the previous failed change.</span>
+    {#if app.rs.degraded}
+      <span class="ptxt"><b>Settings not fully loaded.</b> {app.rs.degraded.reason.replace(/\.+$/, '')}. Parts of the system may still run the previous failed change.</span>
+    {:else}
+      <span class="ptxt">{app.rs.recovery_warning}</span>
+    {/if}
     <div class="grow"></div>
     {#if app.me?.role !== 'viewer'}
       <button class="btn primary sm" disabled={app.applying} onclick={reapplySettings}>{app.applying ? 'Loading…' : 'Load saved settings'}</button>
@@ -137,10 +146,10 @@
   <div class="pending" class:tl={top}>
     <Icon name="info" size={18} />
     <span class="ptxt"><b>{changes.length}</b> pending {changes.length === 1 ? 'change' : 'changes'}<span class="long">&nbsp;not applied yet</span></span>
-    <button class="btn ghost sm" onclick={() => (showChanges = true)}>Review</button>
+    <button class="btn ghost sm" onclick={reviewChanges}>Review</button>
     <div class="grow"></div>
     <button class="btn sm" onclick={discardChanges}>Discard</button>
-    <button class="btn primary sm" disabled={app.applying} onclick={applyChanges}>
+    <button class="btn primary sm" disabled={app.applying} onclick={applyPending}>
       {app.applying ? 'Applying…' : 'Apply changes'}
     </button>
   </div>
@@ -164,17 +173,17 @@
   </div>
 {/if}
 
-{#if showChanges}
-  <Modal title="Pending changes" onclose={() => (showChanges = false)}>
+{#if app.review}
+  <Modal title="Pending changes" onclose={() => (app.review = null)}>
     <ul class="changes">
-      {#each changes as c}<li>{c.text}</li>{/each}
+      {#each app.review.changes as c}<li>{c.text}</li>{/each}
     </ul>
-    {#if app.rs?.needs_confirm}
-      <div class="callout"><Icon name="info" /><div>Pending changes affect how GateNova is reached. After applying, confirm within {app.rs.confirm_seconds || app.rs.candidate.management.confirm_seconds} seconds or the previous settings come back automatically.</div></div>
+    {#if app.review.needs_confirm}
+      <div class="callout"><Icon name="info" /><div>Pending changes affect how GateNova is reached. After applying, confirm within {app.review.confirm_seconds || app.review.candidate.management.confirm_seconds} seconds or the previous settings come back automatically.</div></div>
     {/if}
     {#snippet footer()}
-      <button class="btn" onclick={() => (showChanges = false)}>Close</button>
-      <button class="btn primary" onclick={() => { showChanges = false; applyChanges() }}>Apply changes</button>
+      <button class="btn" onclick={() => (app.review = null)}>Close</button>
+      <button class="btn primary" onclick={applyReviewed} disabled={app.applying}>Apply changes</button>
     {/snippet}
   </Modal>
 {/if}
@@ -239,6 +248,8 @@
   .pending :global(svg) { color: var(--accent-text); }
   .pending.degraded { background: linear-gradient(var(--red-soft), var(--red-soft)), var(--card); border-bottom-color: var(--red); }
   .pending.degraded :global(svg) { color: var(--red-text); }
+  .pending.partial { background: linear-gradient(var(--amber-soft), var(--amber-soft)), var(--card); border-bottom-color: var(--amber); }
+  .pending.partial :global(svg) { color: var(--amber-text); }
   .pending.upd-ready { background: linear-gradient(var(--green-soft), var(--green-soft)), var(--card); border-bottom-color: var(--green); }
   .pending.upd-ready :global(svg) { color: var(--green-text, var(--green)); }
   .pending.upd-ready .ptxt { white-space: normal; }
@@ -265,8 +276,8 @@
     .user { display: none; }
     .demo { height: 19px; font-size: 10.5px; padding: 0 6px; }
     .pending { top: calc(57px + env(safe-area-inset-top)); padding-top: 8px; padding-bottom: 8px; padding-left: max(14px, env(safe-area-inset-left)); padding-right: max(14px, env(safe-area-inset-right)); gap: 8px; flex-wrap: wrap; font-size: 13px; }
-    .pending.degraded { flex-wrap: wrap; }
-    .pending.degraded .ptxt { white-space: normal; }
+    .pending.degraded, .pending.partial { flex-wrap: wrap; }
+    .pending.degraded .ptxt, .pending.partial .ptxt { white-space: normal; }
     .pending .long { display: none; }
     .pending :global(svg) { display: none; }
     .ptxt { white-space: nowrap; }
