@@ -51,6 +51,7 @@ type healthInputs struct {
 	ConfigWarning   string
 	RecoveryWarning string
 	DNS             *EncryptedInfo
+	DNSResolver     *HealthCheck
 	FailedUnits     []string
 	Conntrack       [2]uint64 // count, max
 	Mem             [2]uint64 // available, total
@@ -149,15 +150,21 @@ func summarize(in healthInputs) HealthSummary {
 		add(HealthCheck{ID: "settings", Level: HealthWarning, Title: "Some settings were not applied", Detail: in.RecoveryWarning})
 	}
 
+	dnsAlertAdded := false
 	if d := in.DNS; d != nil {
 		switch d.State {
 		case "down":
+			dnsAlertAdded = true
 			add(HealthCheck{ID: "dns", Level: HealthCritical, Title: "Encrypted DNS is not answering", Page: "/services/dns",
 				Detail: "No DNS server can be reached, so names do not resolve"})
 		case "fallback":
+			dnsAlertAdded = true
 			add(HealthCheck{ID: "dns", Level: HealthWarning, Title: "DNS is not encrypted right now", Page: "/services/dns",
 				Detail: "The encrypted servers cannot be reached; the ISP's servers answer meanwhile"})
 		}
+	}
+	if in.DNSResolver != nil && (!dnsAlertAdded || in.DNSResolver.ID != "dns") {
+		add(*in.DNSResolver)
 	}
 
 	if len(in.FailedUnits) > 0 {
@@ -258,6 +265,9 @@ func summarize(in healthInputs) HealthSummary {
 				detail = ha.LastError
 			}
 			add(HealthCheck{ID: "ha", Level: HealthWarning, Title: "HA peer unreachable", Page: "/system/ha", Detail: detail})
+		case ha.SyncPaused:
+			add(HealthCheck{ID: "ha", Level: HealthWarning, Title: "HA sync paused", Page: "/system/ha",
+				Detail: ha.LastError})
 		case !ha.InSync:
 			add(HealthCheck{ID: "ha", Level: HealthWarning, Title: "HA settings out of sync", Page: "/system/ha",
 				Detail: "The standby node's settings differ from the primary's"})
@@ -401,9 +411,10 @@ func (a *Agent) healthSummary(cfg *config.Config, wans []WANStatus, si SystemInf
 	recovery := a.recoveryWarningLocked()
 	a.mu.Unlock()
 	in := healthInputs{WANs: wans, Degraded: deg, RecoveryWarning: recovery, ConfigWarning: cfgWarn, DNS: a.encryptedInfo(cfg),
-		Conntrack: [2]uint64{si.Conntrack, si.ConntrackMax},
-		Mem:       [2]uint64{si.MemTotal - si.MemUsed, si.MemTotal},
-		HA:        a.HAStatus()}
+		DNSResolver: a.dnsNovaHealthCheck(cfg),
+		Conntrack:   [2]uint64{si.Conntrack, si.ConntrackMax},
+		Mem:         [2]uint64{si.MemTotal - si.MemUsed, si.MemTotal},
+		HA:          a.HAStatus()}
 	if !a.sys.DryRun() {
 		in.FailedUnits = a.failed.get(a.sys, a.events)
 		in.Storage = settingsStorage()

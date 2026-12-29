@@ -138,10 +138,12 @@
   const countries = $derived(cfg?.firewall.countries)
   const countriesOn = $derived(Boolean(countries?.enabled && countries.codes.length))
   const many = (n: number, one: string, more: string) => `${n.toLocaleString()} ${n === 1 ? one : more}`
+  const dnssecOn = $derived(!!s?.dns.dnssec)
+  const dnssecPendingRec = $derived(!dnssecOn && Boolean(cfg?.dns.dnssec && !cfg?.dns.recursive?.enabled))
   // What each protection holds, where the status says so.
   const checks = $derived([
     { ok: dnsEncOk, text: encLabel, path: '/services/dns', value: '' },
-    { ok: !!s?.dns.dnssec, text: s?.dns.dnssec ? 'DNSSEC on' : 'DNSSEC off', path: '/services/dns', value: '' },
+    { ok: dnssecOn, text: dnssecOn ? 'DNSSEC on' : 'DNSSEC off', path: '/services/dns', value: dnssecPendingRec ? 'needs recursion' : '' },
     { ok: threatsOn, text: threatsOn ? 'Threat feeds on' : 'Threat feeds off', path: '/firewall/threats', value: threatsOn && s?.firewall.threat_ranges ? many(s.firewall.threat_ranges, 'range', 'ranges') : '' },
     ...(countriesOn ? [{ ok: true, text: 'Country blocking on', path: '/firewall/countries', value: countries!.mode === 'allow' ? many(countries!.codes.length, 'country allowed', 'countries allowed') : many(countries!.codes.length, 'country', 'countries') }] : []),
     { ok: dnsFilterOn, text: dnsFilterOn ? 'DNS filtering on' : 'DNS filtering off', path: '/services/dns', value: dnsFilterOn && s?.dns.filter?.rules ? many(s.dns.filter.rules, 'domain', 'domains') : '' },

@@ -424,13 +424,13 @@ func TestDNSFilterRendersProxyWithPlainUpstream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.Components["dnsmasq"][0].Content, "server=127.0.0.1#5053") {
-		t.Error("dnsmasq should forward to local proxy when DNS filter is enabled")
+	if !strings.Contains(out.Components["dnsmasq"][0].Content, "port=0\n") || strings.Contains(out.Components["dnsmasq"][0].Content, "server=") {
+		t.Error("dnsmasq should run pure DHCP (port=0) when DNS filter is enabled")
 	}
-	proxy := out.Components["dnsproxy"][0].Content
-	for _, want := range []string{`"plain_upstreams"`, `"127.0.0.53:53"`, `"blocklist_file"`, `"bad.example.com"`, `"ok.example.com"`} {
-		if !strings.Contains(proxy, want) {
-			t.Errorf("dnsproxy config missing %q:\n%s", want, proxy)
+	toml := out.Components["dns"][0].Content
+	for _, want := range []string{`primary = ["udp://127.0.0.53:53"]`, `[filter]`, `enabled = true`, `all = true`, `"bad.example.com"`, `"ok.example.com"`} {
+		if !strings.Contains(toml, want) {
+			t.Errorf("dnsnova config missing %q:\n%s", want, toml)
 		}
 	}
 }

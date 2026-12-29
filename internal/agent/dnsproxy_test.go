@@ -30,6 +30,9 @@ func logIndex(log []string, line string) int {
 
 func TestEncryptedDNSApplyStartsForwarderFirst(t *testing.T) {
 	a, d := newDry(t)
+	d.mu.Lock()
+	d.Log = nil
+	d.mu.Unlock()
 	c := a.State().Candidate.Clone()
 	c.DNS.Upstream = config.DNSEncrypted
 	c.DNS.Encrypted = config.EncryptedDNS{Provider: config.EncCloudflare, Protocol: "dot", Servers: []string{}}
@@ -40,17 +43,22 @@ func TestEncryptedDNSApplyStartsForwarderFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Confirm != nil || strings.Join(res.Reloaded, ",") != "encrypted dns,dhcp/dns" {
+	if res.Confirm != nil || strings.Join(res.Reloaded, ",") != "dns" {
 		t.Fatalf("reloaded %v, confirm %v", res.Reloaded, res.Confirm)
 	}
-	fi, err := os.Stat(d.path(gen.DNSProxyPath))
-	if err != nil || fi.Mode().Perm() != 0o600 {
-		t.Fatalf("forwarder settings: %v %v", fi, err)
+	fi, err := os.Stat(d.path(gen.DNSNovaPath))
+	if err != nil || fi.Mode().Perm() != 0o640 {
+		t.Fatalf("dnsnova settings: %v %v", fi, err)
 	}
 	log := dryLog(d)
-	p, m := logIndex(log, "systemctl restart "+dnsProxyUnit), logIndex(log, "systemctl restart gatenova-dnsmasq.service")
-	if p < 0 || m < 0 || p > m {
-		t.Fatalf("forwarder must start before dnsmasq: %d, %d\n%s", p, m, strings.Join(log, "\n"))
+	if logIndex(log, "systemctl reload-or-restart "+dnsNovaUnit) < 0 {
+		t.Fatalf("dnsnova not reloaded:\n%s", strings.Join(log, "\n"))
+	}
+	if logIndex(log, "systemctl restart gatenova-dnsmasq.service") >= 0 {
+		t.Fatalf("DNS-only change must not restart DHCP:\n%s", strings.Join(log, "\n"))
+	}
+	if logIndex(log, "systemctl restart "+dnsProxyUnit) >= 0 {
+		t.Fatalf("legacy dns-proxy must not be started:\n%s", strings.Join(log, "\n"))
 	}
 
 	c = a.State().Candidate.Clone()
@@ -61,11 +69,9 @@ func TestEncryptedDNSApplyStartsForwarderFirst(t *testing.T) {
 	if _, err := a.Apply(); err != nil {
 		t.Fatal(err)
 	}
-	if logIndex(dryLog(d), "systemctl stop "+dnsProxyUnit) < 0 {
-		t.Fatal("forwarder not stopped")
-	}
-	if _, err := os.Stat(d.path(gen.DNSProxyPath)); !os.IsNotExist(err) {
-		t.Fatal("forwarder settings left behind")
+	b, err := d.ReadFile(gen.DNSNovaPath)
+	if err != nil || !strings.Contains(string(b), `primary = ["udp://127.0.0.53:53"]`) {
+		t.Fatalf("auto upstream not restored in dnsnova.toml: %v\n%s", err, b)
 	}
 }
 
@@ -171,7 +177,7 @@ func TestWANChangeResetsEncryptedDNS(t *testing.T) {
 	cfg.DNS.Upstream = config.DNSEncrypted
 	h.a.running = cfg
 	h.a.health = h
-	hup := "systemctl kill --signal=SIGHUP --kill-whom=main " + dnsProxyUnit
+	hup := "systemctl kill --signal=SIGHUP --kill-whom=main " + dnsNovaUnit
 	count := func() int {
 		n := 0
 		for _, l := range dryLog(k.Dry) {
@@ -212,8 +218,18 @@ func TestEncryptedStatusInDryRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := a.Status().DNS
-	if st.Encrypted == nil || st.Encrypted.State != "ok" || len(st.Encrypted.Servers) != 2 || !st.DNSSEC || st.Servers[0] != "1.1.1.1" {
+	if st.Encrypted == nil || st.Encrypted.State != "ok" || len(st.Encrypted.Servers) != 2 || st.DNSSEC || st.Servers[0] != "1.1.1.1" {
 		t.Fatalf("%+v", st)
+	}
+	c.DNS.Recursive = &config.RecursiveDNS{Enabled: true, QNameMinimisation: true, IPv6: true, Fallback: true}
+	if err := a.SetCandidate(c); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Apply(); err != nil {
+		t.Fatal(err)
+	}
+	if st = a.Status().DNS; !st.DNSSEC || st.Recursive == nil || !st.Recursive.DNSSEC {
+		t.Fatalf("expected active local DNSSEC in recursive mode: %+v", st)
 	}
 	if a.encryptedInfo(config.Default(nil)) != nil {
 		t.Fatal("no encrypted status unless chosen")

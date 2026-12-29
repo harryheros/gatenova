@@ -17,17 +17,33 @@ const rules: [RegExp, string][] = [
 // doorbell ("ring"), and "Panasonic" no NAS.
 const vendorRules: [RegExp, string][] = rules.map(([r, k]) => [new RegExp(`\\b(?:${r.source})\\b`), k])
 
-/** Display label for a device: its hostname, else its card's maker, else
- *  its MAC address, as most routers show it. */
+export const deviceCategories: { value: string; label: string }[] = [
+  { value: '', label: 'Automatic' },
+  { value: 'phone', label: 'Phone' },
+  { value: 'laptop', label: 'Laptop' },
+  { value: 'desktop', label: 'Desktop' },
+  { value: 'server', label: 'Server' },
+  { value: 'tv', label: 'TV' },
+  { value: 'gamepad', label: 'Game console' },
+  { value: 'printer', label: 'Printer' },
+  { value: 'camera', label: 'Camera' },
+  { value: 'speaker', label: 'Speaker' },
+  { value: 'chip', label: 'Smart device / IoT' },
+]
+
+/** Display label for a device: its custom label, else its hostname, else its
+ *  card's maker, else its MAC address. Custom labels stay in the UI and are
+ *  never published to DNS. */
 export function deviceName(d: Device): string {
-  return d.hostname || (d.vendor && d.vendor !== 'Private MAC' ? d.vendor : '') || d.mac || 'Unknown device'
+  return d.custom_name || d.hostname || (d.vendor && d.vendor !== 'Private MAC' ? d.vendor : '') || d.mac || 'Unknown device'
 }
 
 /** "Active", "Idle" or "Offline". */
 export const stateName = (d: Device) => d.state[0].toUpperCase() + d.state.slice(1)
 
-/** Icon name for a device, guessed from its hostname, else its hardware vendor. */
+/** Icon name for a device: custom category if set, else guessed from hostname or hardware vendor. */
 export function kind(d: Device): string {
+  if (d.category) return d.category
   const h = (d.hostname || '').toLowerCase()
   const v = (d.vendor || '').toLowerCase()
   return (h && rules.find(([r]) => r.test(h))?.[1]) || (v && vendorRules.find(([r]) => r.test(v))?.[1]) || 'devices'

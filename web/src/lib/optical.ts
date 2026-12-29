@@ -43,16 +43,16 @@ float grain(vec2 off) { return tri((texture2D(noise, (gl_FragCoord.xy + off) / 6
 void main() {
   vec2 v = vec2(gl_FragCoord.x, res.y - gl_FragCoord.y) / res;
   vec4 t = vec4(.22, .40, .46, .50), k = vec4(136., 38., 6., 0.) / 255.;
-  vec3 a = mix(vec3(9., 29., 64.), vec3(17., 93., 152.), glow(v, vec2(.5, 1.1), vec4(.26, .46, .53, .56), vec4(132., 38., 6., 0.) / 255.));
-  a = mix(a, vec3(63., 67., 138.), glow(v, vec2(.90, .38), t, k));
-  a = mix(a, vec3(4., 101., 134.), glow(v, vec2(.09, .2), t, k));
+  vec3 a = mix(vec3(7., 23., 53.), vec3(15., 91., 159.), glow(v, vec2(.5, 1.1), vec4(.26, .46, .53, .56), vec4(132., 38., 6., 0.) / 255.));
+  a = mix(a, vec3(59., 62., 148.), glow(v, vec2(.90, .38), t, k));
+  a = mix(a, vec3(3., 105., 144.), glow(v, vec2(.09, .2), t, k));
   // The side menu: its fill, top glow and bottom glow over the background.
   vec2 p = vec2(gl_FragCoord.x, res.y - gl_FragCoord.y) / dpr;
   if (p.x < side) {
     float H = res.y / dpr;
     vec2 dir = vec2(.08715574, .99619470);
     float tt = clamp(dot(p - vec2(side, H) * .5, dir) / (side * dir.x + H * dir.y) + .5, 0., 1.);
-    a = mix(a, mix(vec3(14., 40., 82.), vec3(9., 29., 64.), tt), 245. / 255.);
+    a = mix(a, mix(vec3(12., 34., 72.), vec3(7., 23., 53.), tt), 245. / 255.);
     if (p.y < 204.) {
       vec4 c = ramp(length((p - vec2(.15 * side, 91.8)) / vec2(.94 * side, 106.08)), .485, .97, vec4(0., 207., 255., 1.) * (32. / 255.), vec4(0., 207., 255., 1.) * (16. / 255.), .1);
       a = a * (1. - c.a) + c.rgb;
@@ -194,7 +194,7 @@ const INK = .45
 export function bannerPixels(W: number, H: number, cw: number, ch: number, radius: number, ink = INK): Uint8ClampedArray<ArrayBuffer> {
   tables ??= {
     edge: table([[0, [110, 231, 183, .6]], [.4, [125, 180, 255, .2]], [1, [125, 180, 255, 41 / 255]]], .06),
-    pane: table([[0, [84, 148, 201, 52 / 255]], [.54, [10, 37, 78, 173 / 255]], [1, [22, 36, 77, 168 / 255]]], .14),
+    pane: table([[0, [46, 94, 146, 52 / 255]], [.54, [10, 31, 68, 184 / 255]], [1, [17, 30, 66, 188 / 255]]], .14),
     green: table([[0, [16, 185, 129, 77 / 255]], [.38, [16, 185, 129, 15 / 255]], [.6, [16, 185, 129, 0]]], .06),
   }
   const { edge, pane, green } = tables

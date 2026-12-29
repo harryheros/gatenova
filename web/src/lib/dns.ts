@@ -7,14 +7,20 @@ export const providers = [
   { id: 'google', name: 'Google', host: 'dns.google', addrs: ['8.8.8.8', '8.8.4.4'], note: '' },
 ] as const
 
-export const protoName = (p: string) => (p === 'doh' ? 'DNS over HTTPS' : 'DNS over TLS')
-export const protoShort = (p: string) => (p === 'doh' ? 'HTTPS' : 'TLS')
+export const protoName = (p: string) => (p === 'doq' ? 'DNS over QUIC' : p === 'doh' ? 'DNS over HTTPS' : 'DNS over TLS')
+export const protoShort = (p: string) => (p === 'doq' ? 'QUIC' : p === 'doh' ? 'HTTPS' : 'TLS')
 
 /** Short name for what the running config uses, e.g. "Cloudflare · TLS". */
 export function encryptedLabel(dns: Config['dns']): string {
   const e = dns.encrypted
+  if (dns.doq?.enabled) {
+    if (dns.doq.servers?.length) return 'Custom servers · QUIC'
+    if (e.provider === 'dnsnova') return 'Your DNSNova · QUIC'
+    return 'Custom servers · QUIC'
+  }
+  const proto = protoShort(e.protocol)
   const p = providers.find(x => x.id === e.provider)
-  if (p) return `${p.name} · ${protoShort(e.protocol)}`
+  if (p) return `${p.name} · ${proto}`
   if (e.provider === 'dnsnova') return 'Your DNSNova'
   return 'Custom servers'
 }

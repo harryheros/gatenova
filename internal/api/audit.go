@@ -3,6 +3,7 @@ package api
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -64,6 +65,16 @@ func (al *auditLog) load() {
 }
 
 func (al *auditLog) record(e AuditEntry) {
+	_ = al.recordErr(e, false)
+}
+
+// recordRequired persists e synchronously to disk (with fsync) and returns any
+// error, including when persistent audit storage is unconfigured.
+func (al *auditLog) recordRequired(e AuditEntry) error {
+	return al.recordErr(e, true)
+}
+
+func (al *auditLog) recordErr(e AuditEntry, requireDisk bool) error {
 	if e.Time.IsZero() {
 		e.Time = time.Now().UTC()
 	}
@@ -76,10 +87,16 @@ func (al *auditLog) record(e AuditEntry) {
 	slog.Info("audit", "user", e.User, "role", e.Role, "ip", e.IP, "via", e.Via, "action", e.Action, "outcome", e.Outcome, "detail", e.Detail)
 	al.mu.Lock()
 	defer al.mu.Unlock()
-	al.entries = append(al.entries, e)
 	if al.path == "" {
-		return
+		al.entries = append(al.entries, e)
+		if requireDisk {
+			err := errors.New("audit log storage is not configured")
+			al.failed = err
+			return err
+		}
+		return nil
 	}
+	al.entries = append(al.entries, e)
 	var err error
 	if len(al.entries) > maxAuditEntries {
 		al.entries = al.entries[len(al.entries)-maxAuditEntries:]
@@ -91,6 +108,7 @@ func (al *auditLog) record(e AuditEntry) {
 		slog.Error("audit log not saved", "err", err)
 	}
 	al.failed = err
+	return err
 }
 
 func (al *auditLog) appendLocked(e AuditEntry) error {
@@ -106,6 +124,10 @@ func (al *auditLog) appendLocked(e AuditEntry) error {
 		return err
 	}
 	if _, err := f.Write(append(b, '\n')); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
 		_ = f.Close()
 		return err
 	}

@@ -26,24 +26,26 @@ html[data-glass="on"] {
   --frost: blur(16px) saturate(125%);
 }
 html[data-glass="on"][data-theme="dark"] {
-  --wash: radial-gradient(ellipse at 9% 20%,#046586,transparent 47%),
-          radial-gradient(ellipse at 90% 38%,#3f438a,transparent 47%),
-          radial-gradient(ellipse at 50% 110%,#115d98,transparent 54%),#091d40;
-  --pane: linear-gradient(125deg,#5494c94a,#0a254e86 54%,#16244d84);
-  --veil: #071c37db;
-  --rim: #a6d4ff70;
-  --gleam: #e5f9ff38;
-  --gleam-ring: #cfeaff42;
-  --depth: #000b244d;
-  --refract: #00071a26;
-  --contact: #00071a4d;
-  --spec: #def4ffc7;
-  --spec-2: #a8dcff70;
-  --spec-off: #bbdeff1f;
+  --wash: radial-gradient(ellipse at 9% 20%,#036990,transparent 47%),
+          radial-gradient(ellipse at 90% 38%,#3b3e94,transparent 47%),
+          radial-gradient(ellipse at 50% 110%,#0f5b9f,transparent 54%),#071735;
+  --pane: linear-gradient(125deg,#2e5e9234,#0a1f44b8 54%,#111e42bc);
+  --veil: #071834d1;
+  --rim: #9ed6ff57;
+  --gleam: #e0f6ff38;
+  --gleam-ring: #c0e6ff29;
+  --depth: #00081c94;
+  --refract: #00071838;
+  --contact: #00071885;
+  --spec: #dcf5ffc2;
+  --spec-2: #a0d8ff6b;
+  --spec-off: #a0d8ff1a;
   /* The lit edge is brightest on the map and the banner; other cards stand back. */
-  --spec-dim: .66;
-  --muted: #d0e0fc;
-  --dim: #b8cef2;
+  --spec-dim: .64;
+  --frost: blur(18px) saturate(158%);
+  --muted: #d2e4fc;
+  --dim: #bdd2f0;
+  --red-text: #ffb8c0;
 }
 html[data-glass="on"] body::before {background:var(--wash)}
 html[data-glass="on"] :is(header.top,aside) {
@@ -86,18 +88,20 @@ html[data-glass="on"] main .card:not(.modal):has(table) {--card-fill:linear-grad
   html[data-glass="on"] { --frost:none }
   html[data-glass="on"] body::before {background:var(--bg)}
   html[data-glass="on"] :is(header.top,aside,main .card:not(.warn,.bad,.issues,.modal,.menu,.hits,.drop,.backdrop *)) {
+    --card-fill: var(--card);
     background:var(--card);backdrop-filter:none;box-shadow:none;border-color:var(--border)
   }
-  /* The map has a fill of its own, by a longer selector. */
+  /* The map and banner have fills of their own, by longer selectors. */
   html[data-glass="on"][data-theme] main .card:is(.cmd-card,.phone-map) {background:var(--card);box-shadow:none;border-color:var(--border)}
+  html[data-glass="on"][data-theme="dark"] main .card.hero-banner:not(.warn):not(.bad) {background:var(--card);box-shadow:none;border-color:var(--border)}
   html[data-glass="on"] main .card::after {display:none}
 }
 
 /* Keep navigation independent of the changing backdrop. */
 @media screen and (forced-colors:none) {
   html[data-glass="on"][data-theme="dark"] aside {
-    background:linear-gradient(175deg,#0e2852f5,#091d40f5);
-    border-right-color:#8dbaff25;
+    background:linear-gradient(175deg,#0c2248f5,#071735f5);
+    border-right-color:#94ceff2e;
   }
   html[data-glass="on"][data-theme="dark"] aside::after {opacity:.42}
   html[data-glass="on"][data-theme="light"] aside {background:#f4f8fffa}

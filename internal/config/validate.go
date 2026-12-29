@@ -91,6 +91,27 @@ var (
 	reObjID = regexp.MustCompile(`^[a-zA-Z0-9_\-]{1,40}$`)
 )
 
+// validDomainName enforces strict RFC 1035 label syntax (1..253 bytes total,
+// each dot-separated label 1..63 bytes of [a-zA-Z0-9-] with no leading or
+// trailing hyphen) matching DNSNova's parser.
+func validDomainName(s string) bool {
+	if len(s) == 0 || len(s) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(s, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			ch := label[i]
+			if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // validTZ accepts IANA zone names that exist. The zone database is
 // embedded (time/tzdata) so the answer does not depend on the host.
 func validTZ(tz string) bool {
@@ -117,7 +138,7 @@ func (c *Config) validate(saved bool) error {
 	if !reHostname.MatchString(c.System.Hostname) {
 		v.add("system.hostname", "Hostname may only contain letters, digits and hyphens")
 	}
-	if !reDomain.MatchString(c.System.Domain) {
+	if !reDomain.MatchString(c.System.Domain) || (!v.saved && (!validDomainName(c.System.Domain) || isReservedLocalDomain(c.System.Domain))) {
 		v.add("system.domain", "Invalid domain name")
 	}
 	if !validTZ(c.System.Timezone) {
@@ -389,10 +410,13 @@ func (c *Config) validate(saved bool) error {
 		seenDNS := map[netip.Addr]bool{}
 		for _, d := range l.DHCP.DNS {
 			a, err := netip.ParseAddr(d)
+			if err == nil {
+				a = a.Unmap()
+			}
 			switch {
 			case err != nil || a.Zone() != "":
 				v.add(p+".dhcp.dns", "%q is not an IP address", d)
-			case a.IsUnspecified() || a.IsLoopback() || a.IsMulticast() || a.IsLinkLocalUnicast():
+			case a.IsUnspecified() || a.IsLoopback() || a.IsMulticast() || a.IsLinkLocalUnicast() || a == netip.AddrFrom4([4]byte{255, 255, 255, 255}):
 				v.add(p+".dhcp.dns", "%s cannot be a DNS server for devices", d)
 			case seenDNS[a]:
 				v.add(p+".dhcp.dns", "%s is listed twice", d)
@@ -436,6 +460,7 @@ func (c *Config) validate(saved bool) error {
 	c.validateIPTV(v)
 
 	c.validateDNS(v)
+	c.validateDevices(v)
 
 	aliasNames := map[string]bool{}
 	for i, a := range c.Firewall.Aliases {

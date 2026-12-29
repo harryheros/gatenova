@@ -1,10 +1,13 @@
 # Source code of the disk image
 
-The GateNova disk image combines two kinds of software:
+The GateNova disk image combines three kinds of software:
 
 - **GateNova itself**: the `novad` binary (with the web interface) and the
   files under `image/` in this repository, under the AGPL-3.0 (LICENSE).
   Its source is this repository at the release's tag.
+- **DNSNova**: the `dnsnova` binary (`/usr/bin/dnsnova`, pinned to v2.5.0
+  in `Makefile`), under the AGPL-3.0. Its source is
+  https://github.com/harryheros/dnsnova at tag `v2.5.0`.
 - **Unmodified Debian packages** from Debian 13 "trixie": the Linux kernel,
   systemd, nftables, dnsmasq, ppp, wireguard-tools, miniupnpd and their
   dependencies. Each keeps its own license, many of them GPL-2.0 or

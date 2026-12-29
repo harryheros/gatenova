@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"os/user"
 	"sort"
 	"strings"
 	"sync"
@@ -60,6 +61,8 @@ type Agent struct {
 	quality *Quality
 
 	dnsProxy    *dnsProxyState
+	dnsNova     *dnsNovaState
+	dnsActivity *dnsActivityTracker
 	blocklists  *blocklistState
 	threatFeeds *threatFeedState
 	country     *countryState
@@ -96,7 +99,7 @@ type pendingConfirm struct {
 }
 
 func New(sys System, version string) *Agent {
-	a := &Agent{sys: sys, store: &store{sys: sys}, Version: version, bootTime: time.Now(), ddns: &ddnsState{last: map[string]DDNSStatus{}}, notify: newNotifier(), syslog: &syslogState{}, usage: newUsage(UsagePath), quality: newQuality(QualityPath), dnsProxy: &dnsProxyState{}, blocklists: &blocklistState{}, threatFeeds: &threatFeedState{}, country: &countryState{}, ha: newHAState(), upd: newUpdater(), sched: newSchedules(), pause: newPauses(PausePath), known: newKnownDevices(KnownPath), newDeviceKick: make(chan struct{}, 1), wake: sendWake}
+	a := &Agent{sys: sys, store: &store{sys: sys}, Version: version, bootTime: time.Now(), ddns: &ddnsState{last: map[string]DDNSStatus{}}, notify: newNotifier(), syslog: &syslogState{}, usage: newUsage(UsagePath), quality: newQuality(QualityPath), dnsProxy: &dnsProxyState{}, dnsNova: newDNSNovaState(), dnsActivity: newDNSActivityTracker(), blocklists: newBlocklistState(), threatFeeds: &threatFeedState{}, country: &countryState{}, ha: newHAState(), upd: newUpdater(), sched: newSchedules(), pause: newPauses(PausePath), known: newKnownDevices(KnownPath), newDeviceKick: make(chan struct{}, 1), wake: sendWake}
 	if sys.DryRun() {
 		a.wake = dryWake
 		a.notify.deliver = func(_ config.Notify, _, ch string, m message) error {
@@ -201,11 +204,26 @@ func firstBootOrder(nics []NIC, detect func([]NIC) string) []string {
 func (a *Agent) Boot() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.syncBlocklistOnBoot()
 	out, err := gen.Render(a.running)
 	if err != nil {
 		return err
 	}
-	a.syncBlocklistOnBoot()
+	rt, ifindexes, missingV6 := a.collectDNSRuntimeWithSeam(a.running)
+	dnsFiles, revName := gen.RenderDNSNova(a.running, rt)
+	out.Components["dns"] = dnsFiles
+	out.DNSRevName = revName
+	hostsContent := gen.RenderHosts(a.running, a.readDHCPLeases())
+	out.Components["hosts"] = []gen.File{{Path: gen.HostsPath, Content: hostsContent, Mode: 0o644}}
+	a.dnsNova.mu.Lock()
+	a.dnsNova.lastIfIndex = ifindexes
+	a.dnsNova.pendingIfRebind = map[string]bool{}
+	a.dnsNova.rebindErr = ""
+	a.dnsNova.missingIPv6 = missingV6
+	a.dnsNova.mu.Unlock()
+	a.dnsNova.hostsMu.Lock()
+	a.dnsNova.lastHosts = hostsContent
+	a.dnsNova.hostsMu.Unlock()
 	for _, name := range out.ComponentNames() {
 		for _, f := range out.Components[name] {
 			if f.Path == gen.NftPath {
@@ -260,6 +278,8 @@ func (a *Agent) Start() {
 	go a.notifyLoop()
 	go a.usageLoop()
 	go a.dnsWatchLoop()
+	go a.dnsReconcileLoop()
+	go a.hostsSyncLoop()
 	go a.blocklistLoop()
 	go a.threatFeedLoop()
 	go a.countryLoop()
@@ -712,6 +732,7 @@ func (a *Agent) applyLocked(cfg *config.Config, force bool) ([]string, error) {
 		}
 		track.QoS = old.QoS
 		track.WANs = old.WANs
+		track.DNSRevName = old.DNSRevName
 	}
 	markApplied := func(name string) {
 		if fs, ok := out.Components[name]; ok {
@@ -805,25 +826,52 @@ func (a *Agent) applyLocked(cfg *config.Config, force bool) ([]string, error) {
 		}
 	}
 
-	// 4. DHCP and DNS. The encrypted DNS forwarder first, so dnsmasq has
-	// somewhere to send questions as soon as it starts.
-	if changed("dnsproxy") {
-		if err := a.syncFiles(old, out, "dnsproxy"); err != nil {
-			markApplied("dnsproxy")
+	// 4. DNS (DNSNova) and DHCP (pure-DHCP dnsmasq).
+	// Retire legacy dns-proxy if an earlier state still tracked it.
+	if old != nil && len(old.Components["dnsproxy"]) > 0 && len(out.Components["dnsproxy"]) == 0 {
+		if err := a.stopUnit(dnsProxyUnit); err != nil {
 			return reloaded, err
 		}
+		_ = a.syncFiles(old, out, "dnsproxy")
 		markApplied("dnsproxy")
-		if len(out.Components["dnsproxy"]) > 0 {
-			a.dnsProxy.restarted(time.Now())
-			if _, err := a.sys.Run("systemctl", "restart", dnsProxyUnit); err != nil {
-				return reloaded, err
-			}
-			reloaded = append(reloaded, "encrypted dns")
-		} else {
-			if err := a.stopUnit(dnsProxyUnit); err != nil {
-				return reloaded, err
+	}
+	// Recompute DNSNova config with live interface state (after any networkd
+	// changes above) and current hosts file before starting/reloading DNS.
+	dnsRT, dnsIfIdx, dnsMissingV6 := a.collectDNSRuntimeWithSeam(cfg)
+	dnsFiles, dnsRev := gen.RenderDNSNova(cfg, dnsRT)
+	out.Components["dns"] = dnsFiles
+	out.DNSRevName = dnsRev
+	hostsContent := gen.RenderHosts(cfg, a.readDHCPLeases())
+	out.Components["hosts"] = []gen.File{{Path: gen.HostsPath, Content: hostsContent, Mode: 0o644}}
+	pendingIfs := a.dnsNova.observeIfIndexes(cfg, dnsIfIdx, dnsMissingV6)
+
+	if changed("hosts") {
+		a.dnsNova.hostsMu.Lock()
+		herr := a.syncFiles(old, out, "hosts")
+		if herr == nil {
+			a.dnsNova.lastHosts = hostsContent
+		}
+		a.dnsNova.hostsMu.Unlock()
+		if herr != nil {
+			markApplied("hosts")
+			return reloaded, herr
+		}
+		markApplied("hosts")
+	}
+	if changed("dns") {
+		if err := a.applyDNSNovaLocked(old, out); err != nil {
+			return reloaded, err
+		}
+		markApplied("dns")
+		track.DNSRevName = dnsRev
+		if len(pendingIfs) > 0 {
+			if !a.verifyAndCommitIfRebind(pendingIfs, dnsIfIdx, dnsRT.LinkLocals, dnsRev) {
+				a.kickDNSReconcile()
 			}
 		}
+		reloaded = append(reloaded, "dns")
+	} else if len(pendingIfs) > 0 || a.dnsNova.hasPendingRebind() {
+		a.kickDNSReconcile()
 	}
 	if changed("dnsmasq") {
 		if err := a.syncFiles(old, out, "dnsmasq"); err != nil {
@@ -834,7 +882,10 @@ func (a *Agent) applyLocked(cfg *config.Config, force bool) ([]string, error) {
 		if _, err := a.sys.Run("systemctl", "restart", "gatenova-dnsmasq.service"); err != nil {
 			return reloaded, err
 		}
-		reloaded = append(reloaded, "dhcp/dns")
+		reloaded = append(reloaded, "dhcp")
+	}
+	if changed("networkd") {
+		a.kickDNSReconcile()
 	}
 
 	// 4b. UPnP: its own table survives firewall reloads; recreating it
@@ -938,9 +989,9 @@ func (a *Agent) applyLocked(cfg *config.Config, force bool) ([]string, error) {
 }
 
 func (a *Agent) startServices(out *gen.Output) {
-	if len(out.Components["dnsproxy"]) > 0 {
-		a.dnsProxy.restarted(time.Now())
-		_, _ = a.sys.Run("systemctl", "start", dnsProxyUnit)
+	if len(out.Components["dns"]) > 0 {
+		a.dnsNova.markRestarted(time.Now())
+		_, _ = a.sys.Run("systemctl", "start", dnsNovaUnit)
 	}
 	_, _ = a.sys.Run("systemctl", "start", "gatenova-dnsmasq.service")
 	if len(out.Components["upnp"]) > 0 {
@@ -980,6 +1031,12 @@ func (a *Agent) writeFile(f gen.File) error {
 		return err
 	}
 	if f.Group != "" {
+		if !a.sys.DryRun() {
+			if _, err := user.LookupGroup(f.Group); err != nil {
+				slog.Warn("group not found; keeping root ownership", "group", f.Group, "path", f.Path)
+				return nil
+			}
+		}
 		if _, err := a.sys.Run("chgrp", f.Group, f.Path); err != nil {
 			return err
 		}

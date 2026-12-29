@@ -8,7 +8,7 @@
   import SectionIcon from '../components/SectionIcon.svelte'
   import Modal from '../components/Modal.svelte'
   import UsageBars from '../components/UsageBars.svelte'
-  import { kind, byAddress, deviceName, stateName } from '../lib/devices'
+  import { kind, byAddress, deviceName, stateName, deviceCategories } from '../lib/devices'
 
   import DeviceSnapshot from '../components/DeviceSnapshot.svelte'
   let selected = $state<Device | null>(null)
@@ -29,7 +29,18 @@
   let hist = $state<UsageHistory | null>(null)
   let histErr = $state(false)
   let histSpan = $state<'hours' | 'days'>('hours')
-  let edit = $state<{ d: Device; name: string; ip: string; pin: boolean } | null>(null)
+  let edit = $state<{
+    d: Device
+    customName: string
+    category: string
+    notes: string
+    name: string
+    ip: string
+    origName: string
+    origIP: string
+    pin: boolean
+    origPin: boolean
+  } | null>(null)
   let errs = $state<FieldError[]>([])
 
   async function load() {
@@ -44,7 +55,7 @@
   const shown = $derived(
     devices
       .filter(d => filter === 'all' || (filter === 'online') === d.online)
-      .filter(d => !q || [d.hostname, d.vendor, d.ip, d.mac, ...(d.ipv6 ?? [])].some(v => v?.toLowerCase().includes(q.toLowerCase())))
+      .filter(d => !q || [d.custom_name, d.hostname, d.notes, d.category, d.vendor, d.ip, d.mac, ...(d.ipv6 ?? [])].some(v => v?.toLowerCase().includes(q.toLowerCase())))
       .sort((a, b) => order === 'usage' ? used(b) - used(a) || byAddress(a, b) : byAddress(a, b))
   )
   const onlineCount = $derived(devices.filter(d => d.online).length)
@@ -90,7 +101,7 @@
     if (readOnly()) return
     const mac = d.mac.toLowerCase()
     const currently = isQuarantined(d)
-    const label = d.hostname || d.vendor || d.ip || d.mac
+    const label = deviceName(d)
     if (!currently) {
       if (!(await ask('Quarantine device', `Block ${label} (${mac}) from the internet and other networks? It can still reach GateNova. Open connections are closed when you apply changes.`, 'Quarantine', true))) return
     }
@@ -114,7 +125,24 @@
   function open(d: Device) {
     if (readOnly()) return
     errs = []
-    edit = { d, name: d.hostname || '', ip: d.ip, pin: true }
+    const mac = d.mac.toLowerCase()
+    const meta = (app.rs?.candidate.devices ?? []).find(m => m.mac.toLowerCase() === mac)
+    const lan = app.rs!.candidate.lans.find(l => l.id === d.lan)
+    const sl = lan?.dhcp.static_leases.find(s => s.mac.toLowerCase() === mac)
+    const hostVal = sl?.name ?? d.hostname ?? ''
+    const ipVal = sl?.ip ?? d.ip ?? ''
+    edit = {
+      d,
+      customName: meta?.name ?? d.custom_name ?? '',
+      category: meta?.category ?? d.category ?? '',
+      notes: meta?.notes ?? d.notes ?? '',
+      name: hostVal,
+      ip: ipVal,
+      origName: hostVal,
+      origIP: ipVal,
+      pin: !!sl,
+      origPin: !!sl,
+    }
     loadHistory(d)
   }
   async function loadHistory(d: Device) {
@@ -128,22 +156,46 @@
   }
   async function save() {
     if (!edit) return
-    const { d, name, ip } = edit
-    const li = Math.max(0, app.rs!.candidate.lans.findIndex(l => l.id === d.lan))
+    const { d, customName, category, notes, name, ip, origName, origIP, pin, origPin } = edit
+    const mac = d.mac.toLowerCase()
+    const candLan = app.rs!.candidate.lans.find(l => l.id === d.lan)
+    const relayed = !!(candLan?.dhcp.enabled && candLan.dhcp.mode === 'relay')
     const clean = cleanHost(name)
+    const leaseFieldsChanged = clean !== cleanHost(origName) || ip.trim() !== origIP.trim()
+    const wantPin = pin || (!origPin && leaseFieldsChanged)
+    const dhcpChanged = !relayed && ((wantPin !== origPin) || (wantPin && leaseFieldsChanged))
     errs = await saveCandidate(c => {
-      const list = c.lans[li].dhcp.static_leases
-      const j = list.findIndex(s => s.mac.toLowerCase() === d.mac.toLowerCase())
-      const entry = { mac: d.mac, ip, name: clean }
-      if (j >= 0) list[j] = entry; else list.push(entry)
-    }, 'Saved. Apply to reserve the address.')
+      const list = (c.devices ?? []).filter(m => m.mac.toLowerCase() !== mac)
+      const dn = customName.trim(), cat = category.trim(), nt = notes.trim()
+      if (dn || cat || nt) {
+        list.push({ mac, ...(dn ? { name: dn } : {}), ...(cat ? { category: cat } : {}), ...(nt ? { notes: nt } : {}) })
+      }
+      c.devices = list.length ? list : undefined
+
+      if (dhcpChanged) {
+        const lan = c.lans.find(l => l.id === d.lan)
+        if (lan) {
+          const leases = lan.dhcp.static_leases
+          const j = leases.findIndex(s => s.mac.toLowerCase() === mac)
+          if (!wantPin) {
+            if (j >= 0) leases.splice(j, 1)
+          } else {
+            const entry = { mac: d.mac, ip: ip.trim(), name: clean }
+            if (j >= 0) leases[j] = entry; else leases.push(entry)
+          }
+        }
+      }
+    }, dhcpChanged ? 'Saved. Apply to update the device.' : 'Device details saved. Apply to keep them (DNS will not reload).')
     if (!errs.length) edit = null
   }
   async function unpin(d: Device): Promise<boolean> {
     if (readOnly()) return false
-    if (!(await ask('Release fixed IP', `Remove the fixed IP reservation for ${d.hostname || d.ip || d.mac}?`, 'Release'))) return false
-    const li = Math.max(0, app.rs!.candidate.lans.findIndex(l => l.id === d.lan))
-    const fe = await saveCandidate(c => { c.lans[li].dhcp.static_leases = c.lans[li].dhcp.static_leases.filter(s => s.mac.toLowerCase() !== d.mac.toLowerCase()) })
+    if (!(await ask('Release fixed IP', `Remove the fixed IP reservation for ${deviceName(d)}?`, 'Release'))) return false
+    const mac = d.mac.toLowerCase()
+    const fe = await saveCandidate(c => {
+      const lan = c.lans.find(l => l.id === d.lan)
+      if (lan) lan.dhcp.static_leases = lan.dhcp.static_leases.filter(s => s.mac.toLowerCase() !== mac)
+    })
     return fe.length === 0
   }
   function copy(t: string) { navigator.clipboard?.writeText(t).then(() => toast('ok', 'Copied ' + t)).catch(() => {}) }
@@ -169,7 +221,7 @@
           <span class="ms"><span class="dot {d.state}" title={stateHelp[d.state]}></span><span class="mono">{addr(d)}</span>{#if d.static}<span class="fx" title="Fixed address" aria-label="Fixed address"><Icon name="pin" size={11} /></span>{/if}{#if d.hostname && d.vendor}<span class="vd">· {d.vendor}</span>{/if}</span>
         </span>
         <span class="mu">{#if d.rx_bps > 0}<span class="live">↓ {bps(d.rx_bps)}</span>{/if}<span class="muted">{bytes(used(d))}{order === 'address' ? ' today' : ''}</span></span>
-        {#if !readOnly()}<Icon name="chevron" size={16} />{/if}
+        <Icon name="chevron" size={16} />
       </button>
     {:else}
       <div class="empty">{loaded ? 'No devices match.' : 'Loading…'}</div>
@@ -221,18 +273,38 @@
 {/if}
 
 {#if edit}
-  {@const ipErr = errs.find(e => e.path.endsWith('.ip'))?.message ?? ''}
-  {@const nmErr = errs.find(e => e.path.endsWith('.name'))?.message ?? ''}
+  {@const ipErr = errs.find(e => e.path.includes('static_leases') && e.path.endsWith('.ip'))?.message ?? ''}
+  {@const nmErr = errs.find(e => e.path.includes('static_leases') && e.path.endsWith('.name'))?.message ?? ''}
+  {@const dnErr = errs.find(e => e.path.startsWith('devices[') && e.path.endsWith('.name'))?.message ?? ''}
+  {@const catErr = errs.find(e => e.path.startsWith('devices[') && e.path.endsWith('.category'))?.message ?? ''}
+  {@const ntErr = errs.find(e => e.path.startsWith('devices[') && e.path.endsWith('.notes'))?.message ?? ''}
+  {@const devErr = errs.find(e => e.path === 'devices' || (e.path.startsWith('devices[') && e.path.endsWith('.mac')))?.message ?? ''}
   {@const relayed = app.rs!.candidate.lans.find(l => l.id === edit!.d.lan && l.dhcp.enabled && l.dhcp.mode === 'relay')}
-  <Modal title={relayed ? (edit.d.hostname || edit.d.ip || 'Device') : 'Edit device'} onclose={() => (edit = null)}>
+  <Modal title="Edit device" onclose={() => (edit = null)}>
     <div class="stack">
+      {#if devErr}<span class="err">{devErr}</span>{/if}
+      <div class="grid2">
+        <div class="field"><label for="dcn">Display name</label><input id="dcn" class="input" bind:value={edit.customName} placeholder={edit.d.hostname || 'Living Room TV'} maxlength="64" class:invalid={dnErr} />
+          <span class="err">{dnErr}</span>
+          <span class="hint">Shown in GateNova only; does not change DNS records.</span></div>
+        <div class="field"><label for="dcat">Category</label>
+          <select id="dcat" class="input" bind:value={edit.category} class:invalid={catErr}>
+            {#each deviceCategories as cat}<option value={cat.value}>{cat.label}</option>{/each}
+          </select>
+          <span class="err">{catErr}</span>
+        </div>
+      </div>
+      <div class="field"><label for="dnt">Notes</label><input id="dnt" class="input" bind:value={edit.notes} placeholder="Optional location or owner note" maxlength="256" class:invalid={ntErr} />
+        <span class="err">{ntErr}</span>
+      </div>
       {#if relayed}
-        <p class="muted rl">Names and fixed addresses on {relayed.name} come from its DHCP server, <span class="mono">{(relayed.dhcp.relay ?? []).join(', ')}</span>.</p>
+        <p class="muted rl">Hostnames and fixed addresses on {relayed.name} come from its DHCP server, <span class="mono">{(relayed.dhcp.relay ?? []).join(', ')}</span>.</p>
       {:else}
-      <div class="field"><label for="dn">Hostname</label><input id="dn" class="input" bind:value={edit.name} placeholder="living-room-tv" class:invalid={nmErr} />
+      <label class="row pin-row"><input type="checkbox" bind:checked={edit.pin} /><span>Reserve fixed IPv4 address via DHCP</span></label>
+      <div class="field"><label for="dn">Hostname</label><input id="dn" class="input" bind:value={edit.name} oninput={() => { if (edit) edit.pin = true }} placeholder="living-room-tv" class:invalid={nmErr} />
         <span class="err">{nmErr}</span>
-        <span class="hint">Reachable as <span class="mono">{cleanHost(edit.name) || 'name'}.{app.rs!.candidate.system.domain}</span></span></div>
-      <div class="field"><label for="di">Fixed IPv4 address</label><input id="di" class="input mono" bind:value={edit.ip} placeholder="192.168.1.50" class:invalid={ipErr} />
+        <span class="hint">Reachable as <span class="mono">{cleanHost(edit.name) || 'name'}.{app.rs!.candidate.system.domain}</span> when reserved</span></div>
+      <div class="field"><label for="di">Fixed IPv4 address</label><input id="di" class="input mono" bind:value={edit.ip} oninput={() => { if (edit) edit.pin = true }} placeholder="192.168.1.50" class:invalid={ipErr} />
         <span class="err">{ipErr}</span>
         <span class="hint">Assigns a static DHCP lease for port forwards and firewall rules.</span></div>
       {/if}
@@ -261,10 +333,10 @@
       <div class="muted mono">{edit.d.mac}</div>
       <div class="row gap">
         <button type="button" class="btn sm" class:q-btn={!isQuarantined(edit.d)} onclick={async () => { await toggleQuarantine(edit!.d); edit = null }}>{isQuarantined(edit.d) ? 'Restore access' : 'Quarantine device'}</button>
-        {#if edit.d.static && !relayed}<button type="button" class="btn ghost sm rel" onclick={async () => { if (await unpin(edit!.d)) edit = null }}><Icon name="x" size={14} />Release fixed IP</button>{/if}
+        {#if (edit.pin || edit.d.static) && !relayed}<button type="button" class="btn ghost sm rel" onclick={async () => { if (await unpin(edit!.d)) edit = null }}><Icon name="x" size={14} />Release fixed IP</button>{/if}
       </div>
     </div>
-    {#snippet footer()}{#if relayed}<button class="btn" onclick={() => (edit = null)}>Close</button>{:else}<button class="btn" onclick={() => (edit = null)}>Cancel</button><button class="btn primary" onclick={save}>Save</button>{/if}{/snippet}
+    {#snippet footer()}<button class="btn" onclick={() => (edit = null)}>Cancel</button><button class="btn primary" onclick={save}>Save</button>{/snippet}
   </Modal>
 {/if}
 

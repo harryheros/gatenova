@@ -1,5 +1,20 @@
 # GateNova Changelog
 
+## 2.0.0 (2026-12-29)
+
+DNS is now served by a sandboxed DNSNova v2.5.0 core with built-in recursive resolution, DNS over QUIC, conditional forwarding, per-network policies, and per-device DNS activity, while keeping `config.json` at `SchemaVersion = 1` so rolling back to 1.4.1 from the boot menu preserves all prior settings. With High Availability, update the standby node first: mixed `2.0.0` / `1.4.1` pairs pause sync cleanly until both nodes match.
+
+- **Sandboxed DNSNova core**: `gatenova-dnsnova.service` runs as an unprivileged `dnsnova` user listening explicitly on LAN, live IPv6 link-local, WireGuard, and HA virtual IP addresses (never WAN), while `dnsmasq` runs as pure DHCP (`port=0`). Active DHCP leases, static reservations, and host overrides sync atomically to `/run/gatenova/hosts` with canonical PTR grouping. Every DNS reload validates with `dnsnova -t` and verifies a per-revision local record before succeeding, with symmetric rollback on failure.
+- **Boot verification**: `gatenova-boot-check.service` (`novad boot-check`) verifies direct UDP and TCP local DNS resolution on the management LAN before a new version counts as good; if that fails on three starts, the previous version starts again.
+- **Built-in recursive DNS & DoQ**: resolve directly from root servers with local DNSSEC validation and optional QNAME minimisation and upstream fallback, or use DNS over QUIC (`quic://`) alongside DoT and DoH. In forwarding mode, DNSSEC validation depends on your DNS provider; local DNSSEC validation on GateNova requires enabling the built-in recursive resolver (any previously enabled `dns.dnssec` setting is preserved in `config.json` and shown with a notice on the DNS page).
+- **Conditional forwarding & per-network DNS policies**: forward private internal or reverse zones to designated servers with strict anti-loop checks (including IPv4-mapped IPv6), and configure per-LAN/VLAN filtering, custom allow/block rules, and guest local-name isolation.
+- **DNS diagnostics & privacy controls**: CNAME-cloaked tracker blocking, interactive filter rule lookup (`POST /api/v1/dns/filter/why`), informational Newly Observed Domains (`First seen`), and an admin-only, RAM-only temporary query log that writes an fsynced Audit Log entry before capture begins.
+- **Mixed-version HA protection**: `2.0.0` Primary and Standby nodes detect `2.0.0` / `1.4.1` version mismatches, refuse mixed-version sync, and display a `Sync paused` status notice until both nodes run `2.0.0` (the `1.4.1` node reports sync failure/out-of-sync while paused).
+- **Devices & DNS activity**: assign custom display names, categories, and notes per device (stored in `config.json` without reloading DNS or publishing DNS records). The device modal now offers `Overview`, `DNS` (`DNS activity`), and `Connections` tabs with strictly RAM-only counts and blocked domains protected by a lease-reassignment, ARP-conflict, and resolver-restart attribution gate.
+- **Dark by default**: the web interface opens in the dark theme. A theme already chosen in the account menu is kept.
+- **Dark Glass refinement**: higher contrast and clarity on the dark sapphire theme without changing the brand palette, preserving GPU/CPU dithered gradients and reduced-transparency accessibility.
+- **Tests**: full 76-check `netns-e2e.sh` (including UPnP and DHCP relay/options), live Linux `netns` DNSNova parity and per-client checks, 500k-rule and recursive memory benchmarks, and untouched `v1.4.1` binary rollback verification for every new feature individually and combined.
+
 ## 1.4.1 (2026-12-28)
 
 A change that did not take full effect says so, and two people can edit settings at the same time. The settings file is that of 1.4.0, so going back from the boot menu keeps every setting. With High Availability, update the standby first: a primary on this version waits until its standby has it too before it syncs again.

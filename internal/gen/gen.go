@@ -51,11 +51,14 @@ type File struct {
 // can reload each one independently.
 type Output struct {
 	// Components maps a component name ("nft", "networkd", "dnsmasq",
-	// "dnsproxy", "ppp:wan1") to the files it owns.
+	// "dns", "hosts", "ppp:wan1") to the files it owns.
 	Components map[string][]File
 	WANs       []WANPlan
 	QoS        []QoSPlan
 	Sysctl     map[string]string
+	// DNSRevName is the deterministic verification domain embedded in the
+	// rendered dnsnova.toml so the agent can confirm a reload took effect.
+	DNSRevName string
 }
 
 // WANPlan is what the agent needs at runtime for routing and health checks.
@@ -93,9 +96,10 @@ func RenderWithNftState(c *config.Config, st *NftState) (*Output, error) {
 
 	out.Components["networkd"] = renderNetworkd(c)
 	out.Components["dnsmasq"] = renderDnsmasq(c, DHCPActive(c))
-	if f := renderDNSProxy(c); f != nil {
-		out.Components["dnsproxy"] = f
-	}
+	dnsFiles, revName := RenderDNSNova(c, DNSNovaRuntime{})
+	out.Components["dns"] = dnsFiles
+	out.DNSRevName = revName
+	out.Components["hosts"] = []File{{Path: HostsPath, Content: RenderHosts(c, nil), Mode: 0o644}}
 	out.Components["nft"] = []File{{Path: NftPath, Content: RenderNft(c, st), Mode: 0o600}}
 	if f := renderUPnP(c); f != nil {
 		out.Components["upnp"] = f

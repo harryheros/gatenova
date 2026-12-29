@@ -15,8 +15,12 @@ licensed commercially (see COMMERCIAL.md).
 | qrcode-generator | 2.0.4 | MIT | web interface, in novad |
 | oui-data | 2.1.84 | BSD-2-Clause | list of network card makers, compiled into novad |
 
-The disk image is made of Debian packages, which keep their own licenses
-(many of them GPL): see docs/SOURCES.md for the list and their source code.
+The disk image also includes the `dnsnova` binary (DNSNova 2.5.0,
+https://github.com/harryheros/dnsnova) at `/usr/bin/dnsnova`, licensed
+under the GNU Affero General Public License v3.0 (see "DNSNova" below
+and docs/SOURCES.md), as well as Debian packages, which keep their own
+licenses (many of them GPL): see docs/SOURCES.md for the list and their
+source code.
 
 Two kinds of data are not part of GateNova or of novad, and are not under
 a permissive license. The disk image carries IPNova's country lists, used
@@ -145,6 +149,19 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+## DNSNova
+
+DNSNova 2.5.0, Copyright (c) 2026 Harry (https://github.com/harryheros/dnsnova),
+licensed under the GNU Affero General Public License v3.0 (same license
+text as GateNova's LICENSE).
+
+The GateNova disk image ships the pinned `dnsnova` binary at
+`/usr/bin/dnsnova` as GateNova's built-in DNS resolver (`gatenova-dnsnova.service`).
+Its source code is at https://github.com/harryheros/dnsnova at tag `v2.5.0`,
+and its own third-party notices live in that repository. Commercial
+licensing for DNSNova is available under the same terms at
+https://novaod.com/licensing or licensing@novaod.com.
 
 ## IPNova country lists
 

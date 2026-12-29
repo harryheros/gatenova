@@ -460,11 +460,14 @@ func readUint(p string) uint64 {
 
 // Device is a LAN client.
 type Device struct {
-	MAC      string `json:"mac"`
-	IP       string `json:"ip"`
-	Hostname string `json:"hostname"`
-	Vendor   string `json:"vendor,omitempty"`
-	LAN      string `json:"lan"`
+	MAC        string `json:"mac"`
+	IP         string `json:"ip"`
+	Hostname   string `json:"hostname"`
+	CustomName string `json:"custom_name,omitempty"`
+	Category   string `json:"category,omitempty"`
+	Notes      string `json:"notes,omitempty"`
+	Vendor     string `json:"vendor,omitempty"`
+	LAN        string `json:"lan"`
 	// IPv6 lists the device's IPv6 addresses (not link-local) seen in the
 	// neighbor table.
 	IPv6 []string `json:"ipv6"`
@@ -526,9 +529,14 @@ func Devices(sys System, cfg *config.Config) []Device {
 		return ""
 	}
 	if b, err := sys.ReadFile(gen.LeaseFile); err == nil {
+		nowSec := time.Now().Unix()
 		for _, line := range strings.Split(string(b), "\n") {
 			f := strings.Fields(line)
 			if len(f) < 4 {
+				continue
+			}
+			exp, _ := strconv.ParseInt(f[0], 10, 64)
+			if exp > 0 && exp <= nowSec {
 				continue
 			}
 			d := get(lanForIP(f[2]), f[1])
@@ -536,7 +544,7 @@ func Devices(sys System, cfg *config.Config) []Device {
 			if f[3] != "*" {
 				d.Hostname = f[3]
 			}
-			d.LeaseEnd, _ = strconv.ParseInt(f[0], 10, 64)
+			d.LeaseEnd = exp
 		}
 	}
 	for i := range cfg.LANs {
@@ -591,6 +599,11 @@ func Devices(sys System, cfg *config.Config) []Device {
 			}
 		}
 		d.Vendor = oui.Lookup(d.MAC)
+		if meta := cfg.FindDeviceMeta(d.MAC); meta != nil {
+			d.CustomName = meta.Name
+			d.Category = meta.Category
+			d.Notes = meta.Notes
+		}
 		if d.State == "" {
 			d.State = DeviceOffline
 		}
@@ -689,6 +702,11 @@ func demoDevices(cfg *config.Config) []Device {
 		}
 		if i%3 == 0 {
 			d.IPv6 = []string{"2001:db8:4a1:0:" + strconv.FormatInt(int64(0x3e00+i*17), 16) + "::" + strconv.Itoa(i+2)}
+		}
+		if meta := cfg.FindDeviceMeta(d.MAC); meta != nil {
+			d.CustomName = meta.Name
+			d.Category = meta.Category
+			d.Notes = meta.Notes
 		}
 		out = append(out, d)
 	}

@@ -96,6 +96,80 @@ export interface DNSFilterStatus {
   error?: string
   top_blocked?: { domain: string; count: number }[]
 }
+export interface RecursiveDNS {
+  enabled: boolean
+  qname_minimisation: boolean
+  ipv6: boolean
+  fallback: boolean
+}
+export interface DoQConfig {
+  enabled: boolean
+  servers?: string[]
+}
+export interface DNSForward {
+  domain: string
+  servers: string[]
+}
+export interface DNSGroup {
+  lan: string
+  filter?: '' | 'on' | 'off'
+  isolate_local?: boolean
+  blocked_domains?: string[]
+  allowed_domains?: string[]
+}
+export interface NODConfig {
+  enabled: boolean
+  ignore?: string[]
+}
+export interface RecursiveStatus {
+  enabled: boolean
+  dnssec: boolean
+  fallback: boolean
+  healthy: boolean
+  queries: number
+  secure: number
+  insecure: number
+  bogus: number
+  fallbacks: number
+  intercepted?: boolean
+  p50_ms: number
+  p95_ms: number
+}
+export interface DNSFilterWhy {
+  enabled: boolean
+  blocked: boolean
+  blocked_by: string[]
+  allowed_by: string[]
+}
+export interface DNSNODEntry {
+  time: string
+  domain: string
+  name: string
+  client: string
+  type: string
+}
+export interface DNSNODStatus {
+  on: boolean
+  state: { learning: boolean; learn_until?: string; total: number; since?: string }
+  domains: DNSNODEntry[]
+}
+export interface DNSQueryLogEntry {
+  time: string
+  client: string
+  proto: string
+  name: string
+  type: string
+  rcode: string
+  source: string
+  ms: number
+  filtered: boolean
+  group?: string
+  new_domain?: boolean
+}
+export interface DNSQueryLogResponse {
+  state: { on: boolean; until?: string; full_ip: boolean; stopped?: string; count: number }
+  entries: DNSQueryLogEntry[]
+}
 export interface DNSConfig {
   upstream: 'auto' | 'custom' | 'encrypted'
   servers: string[]
@@ -103,16 +177,50 @@ export interface DNSConfig {
   filter?: DNSFilter
   dnssec: boolean
   hosts: { name: string; ip: string }[]
+  recursive?: RecursiveDNS
+  doq?: DoQConfig
+  forward?: DNSForward[]
+  groups?: DNSGroup[]
+  nod?: NODConfig
 }
 /** One encrypted DNS server as the forwarder reports it. */
 export interface EncryptedServer {
-  proto: 'dot' | 'doh'; host: string; addr?: string; port: number; path?: string
+  proto: 'dot' | 'doh' | 'doq'; host: string; addr?: string; port: number; path?: string
   state: 'unknown' | 'ok' | 'failing'; latency_ms: number; answers: number; errors: number
   last_ok?: string; last_error?: string; last_error_at?: string
 }
 export interface EncryptedStatus {
   state: 'starting' | 'ok' | 'fallback' | 'down'; message?: string; fallback: boolean
   servers: EncryptedServer[]; encrypted: number; clear: number; failed: number; last_clear?: string
+}
+
+export interface DeviceMeta {
+  mac: string
+  name?: string
+  category?: string
+  notes?: string
+}
+
+export interface DNSBlockedDomain {
+  name: string
+  count: number
+}
+
+export interface DeviceDNSActivity {
+  available: boolean
+  reason?: string
+  filtering_enabled: boolean
+  client_ip?: string
+  group?: string
+  since?: string
+  last_seen?: string
+  queries: number
+  blocked: number
+  blocked_cname: number
+  blocked_group: number
+  top_blocked: DNSBlockedDomain[]
+  partial_coverage: boolean
+  notes: string[]
 }
 
 export interface Config {
@@ -136,6 +244,7 @@ export interface Config {
   /** offline: never contact an update server; url: a mirror, '' for GateNova's releases. */
   update: { offline: boolean; url: string }
   ha?: HAConfig
+  devices?: DeviceMeta[]
 }
 
 /** The provider's TV VLAN on a line's port, bridged to the set-top box's port. */
@@ -166,7 +275,9 @@ export interface HAStatus {
   peer_hostname?: string
   peer_role?: string
   peer_state?: string
+  peer_version?: string
   in_sync: boolean
+  sync_paused?: boolean
   local_hash?: string
   peer_hash?: string
   last_sync?: string
@@ -287,7 +398,7 @@ export interface Status {
   firewall: { rules: number; port_forwards: number; blocked: number; blocked_today: number; blocked_hours?: number[]; threat_ranges?: number; offload: boolean }
   qos: { enabled: boolean; lines: string[] }
   ipv6: { enabled: boolean; wan: string; prefix: string[] }
-  dns: { upstream: string; servers: string[]; isp?: string[]; dnssec: boolean; encrypted?: EncryptedStatus; filter?: DNSFilterStatus }
+  dns: { upstream: string; servers: string[]; isp?: string[]; dnssec: boolean; encrypted?: EncryptedStatus; filter?: DNSFilterStatus; recursive?: RecursiveStatus; doq?: boolean; nod?: boolean }
   devices: { online: number; total: number }
   confirm?: ConfirmState
   pending_changes: number
@@ -304,7 +415,7 @@ export interface TrafficPoint { t: number; rx: number; tx: number }
 export interface Usage { rx: number; tx: number }
 /** active: heard from in the last minutes; idle: connected but quiet; offline: not seen for 30 minutes. */
 export type DeviceState = 'active' | 'idle' | 'offline'
-export interface Device { mac: string; ip: string; ipv6: string[]; hostname: string; vendor?: string; lan: string; state: DeviceState; online: boolean; static: boolean; lease_end?: number; paused?: boolean; paused_until?: number; first_seen?: number; rx_bps: number; tx_bps: number; today: Usage; week: Usage; month: Usage }
+export interface Device { mac: string; ip: string; ipv6: string[]; hostname: string; custom_name?: string; category?: string; notes?: string; vendor?: string; lan: string; state: DeviceState; online: boolean; static: boolean; lease_end?: number; paused?: boolean; paused_until?: number; first_seen?: number; rx_bps: number; tx_bps: number; today: Usage; week: Usage; month: Usage }
 /** One bar of a device's history: an hour, or a day (date, in GateNova's time zone). */
 export interface UsagePoint { t: number; date?: string; rx: number; tx: number }
 /** The last 24 hours and the last 30 days, oldest first. */

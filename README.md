@@ -2,7 +2,7 @@
 
 > A modern firewall and network operating system for x86 machines and virtual machines, managed from the browser.
 
-[![Version](https://img.shields.io/badge/version-v1.4.1-blue.svg)](https://github.com/harryheros/gatenova/releases)
+[![Version](https://img.shields.io/badge/version-v2.0.0-blue.svg)](https://github.com/harryheros/gatenova/releases)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](#license)
 [![Platform](https://img.shields.io/badge/platform-x86--64%20UEFI-lightgrey.svg)](#install)
 [![CI](https://github.com/harryheros/gatenova/actions/workflows/ci.yml/badge.svg)](https://github.com/harryheros/gatenova/actions/workflows/ci.yml)
@@ -41,8 +41,8 @@ On first boot GateNova creates its settings partition from the free disk space, 
 | IPTV | Provider's TV VLAN bridged to a port for the set-top box |
 | Firewall | Rules, schedules, threat feeds, country blocking, quarantine |
 | Port forwarding | Presets, NAT loopback; UPnP and NAT-PMP per network |
-| DHCP and DNS | Fixed IPs, relay, encrypted DNS, DNSSEC, threat/ad filtering |
-| Devices | Usage by device, pausing internet, Wake-on-LAN |
+| DHCP and DNS | Fixed IPs, relay, recursive/DoT/DoH/DoQ, per-LAN filter |
+| Devices | Usage, DNS activity, custom labels, pause, Wake-on-LAN |
 | WireGuard | Phones by QR code, site-to-site, VPN policy gateway |
 | Routing | Policy routes (WAN/VPN, kill switch), static routes, DDNS |
 | High Availability | Active/Standby VRRP virtual IPs, hand-over, config sync |
@@ -53,7 +53,7 @@ On first boot GateNova creates its settings partition from the free disk space, 
 | Administration | Accounts, 2FA, SSH, custom/ACME TLS certs, API tokens |
 | System | A/B updates, 5-step ISO installer, encrypted `.gnbackup` |
 
-Encrypted DNS sends your devices' lookups to Cloudflare, Quad9, Google, your own DNSNova server or any DNS over TLS or HTTPS server; if none answers, lookups stop rather than go out unencrypted, unless you allow that. Dynamic DNS also supports dynv6, No-IP and any provider with an update URL. Webhooks can be plain JSON or formatted for Discord, Slack or ntfy.
+Built-in DNS is powered by sandboxed [DNSNova](https://github.com/harryheros/dnsnova) alongside pure-DHCP `dnsmasq`, supporting direct recursive resolution with DNSSEC, DNS over TLS/HTTPS/QUIC, conditional forwarding, per-network filtering and local isolation, CNAME blocking, and in-memory per-device DNS activity. Dynamic DNS also supports dynv6, No-IP and any provider with an update URL. Webhooks can be plain JSON or formatted for Discord, Slack or ntfy.
 
 ## How it works
 
@@ -91,16 +91,16 @@ make dev              # dry-run agent and UI at http://127.0.0.1:8080
 make demo             # static UI with simulated data (web/dist-demo)
 sudo test/netns-e2e.sh build/novad
 sudo test/networkd-check.sh build/novad
-sudo make image iso VERSION=1.4.1
-make vm-images release-assets VERSION=1.4.1
+sudo make image iso VERSION=2.0.0
+make vm-images release-assets VERSION=2.0.0
 ```
 
 `make image` points updates at this repository's latest release; set `GN_UPDATE_URL` to use another server. [test/qemu/run.py](test/qemu/run.py) explains how to run the QEMU test.
 
 ```
-cmd/novad/         one binary: boot, agent, api, console, dns-proxy, ssh, install, hook, render, dev
+cmd/novad/         one binary: boot, boot-check, agent, api, console, ssh, install, hook, render, dev
 internal/config/   configuration model, validation, readable diffs
-internal/gen/      configuration to nftables, networkd, dnsmasq, pppd, WireGuard, UPnP
+internal/gen/      configuration to nftables, networkd, dnsnova, dnsmasq, pppd, WireGuard, UPnP
 internal/agent/    privileged daemon: apply, confirm, rollback, multi-WAN, statistics
 internal/api/      unprivileged web server: sign-in, sessions, relay to the agent
 internal/console/  console menu and disk installer

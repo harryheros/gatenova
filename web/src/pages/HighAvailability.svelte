@@ -41,6 +41,7 @@
     app.rev
     untrack(() => {
       form = clone(app.rs!.candidate.ha ?? defaultHA())
+      errs = []
       if (!form.sync_interface && app.rs!.candidate.lans[0]) form.sync_interface = app.rs!.candidate.lans[0].id
     })
   })
@@ -172,7 +173,7 @@
       </div>
       <div class="kpi">
         <span class="kk">Settings sync</span>
-        <span class="kv">{#if status.in_sync}<span class="badge green">In sync</span>{:else}<span class="badge amber">Out of sync</span>{/if}</span>
+        <span class="kv">{#if status.sync_paused}<span class="badge amber">Sync paused</span>{:else if status.in_sync}<span class="badge green">In sync</span>{:else}<span class="badge amber">Out of sync</span>{/if}</span>
         <span class="ks" title={status.last_error ?? ''}>{#if status.last_error}<span class="bad">{status.last_error}</span>{:else if status.last_sync}Last sync {clock(status.last_sync)}{:else}Not synced yet{/if}</span>
       </div>
       <div class="kpi">
@@ -200,6 +201,7 @@
             <button type="button" role="radio" aria-checked={form.role === 'primary'} class:on={form.role === 'primary'} disabled={readOnly() || !form.enabled} onclick={() => setRole('primary')}>Primary</button>
             <button type="button" role="radio" aria-checked={form.role === 'standby'} class:on={form.role === 'standby'} disabled={readOnly() || !form.enabled} onclick={() => setRole('standby')}>Standby</button>
           </div>
+          <span class="err">{e('ha.role')}</span>
           <span class="hint">{form.role === 'primary' ? 'Sends its settings to the standby after every applied change.' : 'Takes its settings from the primary and keeps its own name and addresses.'}</span>
         </div>
 

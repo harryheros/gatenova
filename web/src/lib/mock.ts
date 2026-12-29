@@ -170,6 +170,7 @@ function diff(a: Config, b: Config): Change[] {
   if (!eq(a.update, b.update)) out.push({ section: 'update', text: 'Update settings' })
   byId(a.wireguard.peers, b.wireguard.peers, p => p.id, p => p.name, 'VPN peer', 'peer', out)
   if (!eq(a.ha, b.ha)) out.push({ section: 'ha', text: 'High Availability settings' })
+  byId(a.devices ?? [], b.devices ?? [], d => d.mac.toLowerCase(), d => d.name || d.mac, 'device details', 'device', out)
   return out
 }
 // Like the router: a new LAN address allows at least three minutes.
@@ -238,7 +239,7 @@ const timeoutMessage = 'Changes were not confirmed in time and have been rolled 
 function state(): RouterState {
   const changes = diff(running, candidate)
   return {
-    draft_id: draftID, running: clone(running), candidate: clone(candidate), changes, needs_confirm: needsConfirm(running, candidate, changes), version: '1.4.1',
+    draft_id: draftID, running: clone(running), candidate: clone(candidate), changes, needs_confirm: needsConfirm(running, candidate, changes), version: '2.0.0',
     confirm_seconds: confirmWindow(running, candidate),
     confirm: confirm ? { id: confirm.id, deadline: new Date(confirm.deadline).toISOString(), seconds: confirm.seconds, changes: confirm.changes } : undefined,
   }
@@ -381,11 +382,19 @@ const paused = new Map<string, number>()
 function liveDevices(): Device[] {
   const now = Date.now() / 1000
   for (const [m, until] of paused) if (until && until <= now) paused.delete(m)
+  const metaByMAC = new Map((running.devices ?? []).map(m => [m.mac.toLowerCase(), m]))
   return devices.map((d, i) => {
     const n = Math.max(1, Math.round(((d.hostname.length * 7 + i * 13) % 23) * weight(d.hostname)))
     const on = d.online && n > 1 && !paused.has(d.mac)
     const p = paused.has(d.mac) ? { paused: true, paused_until: paused.get(d.mac) || undefined } : {}
-    return { ...d, ...p, rx_bps: on ? n * n * 41e3 * (0.6 + Math.random() * 0.8) : 0, tx_bps: on ? n * 9e3 * (0.6 + Math.random() * 0.8) : 0 }
+    const meta = metaByMAC.get(d.mac.toLowerCase())
+    return {
+      ...d,
+      ...(meta ? { custom_name: meta.name || undefined, category: meta.category || undefined, notes: meta.notes || undefined } : {}),
+      ...p,
+      rx_bps: on ? n * n * 41e3 * (0.6 + Math.random() * 0.8) : 0,
+      tx_bps: on ? n * 9e3 * (0.6 + Math.random() * 0.8) : 0,
+    }
   })
 }
 
@@ -432,7 +441,7 @@ function status(): Status {
   const ips: Record<string, string> = { wan1: '203.0.113.45', wan2: '100.64.12.34', wan3: '192.0.2.10' }
   const balance = running.multiwan.mode === 'balance'
   return {
-    system: { hostname: running.system.hostname, version: '1.4.1', uptime_sec: Math.floor((Date.now() - started) / 1000), cpu_pct: Math.round(30 + Math.random() * 60) / 10, cpus: 4, mem_total: 8 * 1024 ** 3, mem_used: 612 * 1024 ** 2, load1: 0.12, temp_c: 41 + Math.random() * 2, conntrack: 1834 + Math.floor(Math.random() * 40), conntrack_max: 262144, kernel: '6.12.48-amd64', dry_run: true },
+    system: { hostname: running.system.hostname, version: '2.0.0', uptime_sec: Math.floor((Date.now() - started) / 1000), cpu_pct: Math.round(30 + Math.random() * 60) / 10, cpus: 4, mem_total: 8 * 1024 ** 3, mem_used: 612 * 1024 ** 2, load1: 0.12, temp_c: 41 + Math.random() * 2, conntrack: 1834 + Math.floor(Math.random() * 40), conntrack_max: 262144, kernel: '6.12.48-amd64', dry_run: true },
     wans: running.wans.map(w => {
       const down = heldWANs.has(w.id), connecting = (connectingWANs.get(w.id) ?? 0) > Date.now()
       const live = running.wans.filter(x => x.enabled && !heldWANs.has(x.id))
@@ -485,11 +494,19 @@ function filterStatus() {
   return { enabled: true, rules, blocked: 1482, updated: new Date(Date.now() - 3 * 3600e3).toISOString(), top_blocked: [{ domain: 'telemetry.adnetwork.example', count: 412 }] }
 }
 
+let mockQueryLog: { on: boolean; until?: string; full_ip: boolean } = { on: false, full_ip: false }
+
 function mockDNS(): Status['dns'] {
   const d = running.dns
   const isp = ['203.0.113.53', '203.0.113.54']
   const filter = filterStatus()
-  if (d.upstream !== 'encrypted') return { upstream: d.upstream, servers: d.upstream === 'auto' ? isp : d.servers, isp, dnssec: d.dnssec, filter }
+  const recursive = d.recursive?.enabled ? {
+    enabled: true, dnssec: d.dnssec, fallback: d.recursive.fallback, healthy: true,
+    queries: 4210, secure: 2890, insecure: 1320, bogus: 0, fallbacks: 0, p50_ms: 8.4, p95_ms: 31.2,
+  } : undefined
+  const doq = d.upstream === 'encrypted' && !!d.doq?.enabled
+  const nod = !!d.nod?.enabled
+  if (d.upstream !== 'encrypted') return { upstream: d.upstream, servers: d.upstream === 'auto' ? isp : d.servers, isp, dnssec: d.dnssec && !!d.recursive?.enabled, filter, recursive, doq, nod }
   let servers = presetServers(d)
   if (!servers.length) {
     servers = d.encrypted.servers.map(s => {
@@ -500,7 +517,7 @@ function mockDNS(): Status['dns'] {
   }
   const now = Date.now()
   servers = servers.map((s, i) => ({ ...s, state: 'ok' as const, latency_ms: Math.round((14 + 3 * i + Math.random() * 2) * 10) / 10, answers: Math.round(18342 / (i * 40 + 1)), last_ok: new Date(now - (i * 40 + 2) * 1000).toISOString() }))
-  return { upstream: 'encrypted', servers: servers.map(s => s.host), isp, dnssec: d.dnssec, filter, encrypted: { state: 'ok' as const, fallback: d.encrypted.fallback, servers, encrypted: 18342, clear: 0, failed: 0 } }
+  return { upstream: 'encrypted', servers: servers.map(s => s.host), isp, dnssec: d.dnssec && !!d.recursive?.enabled, filter, recursive, doq, nod, encrypted: { state: 'ok' as const, fallback: d.encrypted.fallback, servers, encrypted: 18342, clear: 0, failed: 0 } }
 }
 
 function json(status: number, body: unknown): Response {
@@ -684,6 +701,37 @@ export async function mockFetch(method: string, path: string, body: any, version
     }
     case 'GET /v1/state': return json(200, state())
     case 'POST /v1/dns/filter/refresh': return json(200, filterStatus() ?? { enabled: false, rules: 0, blocked: 0 })
+    case 'POST /v1/dns/filter/why': {
+      const name = String((body as { name?: string })?.name ?? '').trim().toLowerCase()
+      const blocked = name.includes('ads.') || name.includes('track')
+      return json(200, { enabled: !!running.dns.filter?.enabled, blocked, blocked_by: blocked ? ['ShieldNova'] : [], allowed_by: [] })
+    }
+    case 'GET /v1/dns/nod': return json(200, {
+      on: !!running.dns.nod?.enabled,
+      state: { learning: false, total: running.dns.nod?.enabled ? 1 : 0 },
+      domains: running.dns.nod?.enabled ? [{ time: new Date().toISOString(), domain: 'freshapp.example', name: 'api.freshapp.example', client: '192.168.1.x', type: 'HTTPS' }] : [],
+    })
+    case 'GET /v1/dns/querylog': {
+      if (!mockQueryLog.on || (mockQueryLog.until && Date.now() > Date.parse(mockQueryLog.until))) {
+        mockQueryLog = { on: false, full_ip: false }
+        return json(200, { state: { on: false, full_ip: false, count: 0 }, entries: [] })
+      }
+      return json(200, {
+        state: { on: true, until: mockQueryLog.until, full_ip: mockQueryLog.full_ip, count: 1 },
+        entries: [{ time: new Date().toISOString(), client: mockQueryLog.full_ip ? '192.168.1.103' : '192.168.1.x', proto: 'udp', name: 'example.com', type: 'A', rcode: 'NOERROR', source: 'cache', ms: 0.4, filtered: false }],
+      })
+    }
+    case 'POST /v1/dns/querylog': {
+      const q = (body as { minutes?: number; full_ip?: boolean }) ?? {}
+      const until = new Date(Date.now() + (q.minutes ?? 15) * 60_000).toISOString()
+      mockQueryLog = { on: true, until, full_ip: !!q.full_ip }
+      return json(200, {
+        state: { on: true, until, full_ip: !!q.full_ip, count: 1 },
+        entries: [{ time: new Date().toISOString(), client: q.full_ip ? '192.168.1.103' : '192.168.1.x', proto: 'udp', name: 'example.com', type: 'A', rcode: 'NOERROR', source: 'cache', ms: 0.4, filtered: false }],
+      })
+    }
+    case 'DELETE /v1/dns/querylog': mockQueryLog = { on: false, full_ip: false }; return json(200, { ok: true })
+    case 'POST /v1/dns/cache/clear': return json(200, { ok: true })
     case 'PUT /v1/candidate': {
       const c = body as Config
       const errs = []
@@ -717,7 +765,7 @@ export async function mockFetch(method: string, path: string, body: any, version
       if (confirm) return json(409, { error: 'a previous change is waiting for confirmation' })
       const changes = diff(running, candidate)
       if (!changes.length) return json(409, { error: 'nothing to apply' })
-      const reloaded = [...new Set(changes.map(c => ({ wan: 'interfaces', lan: 'interfaces', rule: 'firewall', alias: 'firewall', forward: 'firewall', dns: 'dhcp/dns', multiwan: 'firewall', management: 'firewall', system: 'firewall' } as Record<string, string>)[c.section] ?? 'firewall'))]
+      const reloaded = [...new Set(changes.map(c => ({ wan: 'interfaces', lan: 'interfaces', rule: 'firewall', alias: 'firewall', forward: 'firewall', dns: 'dns', device: '', multiwan: 'firewall', management: 'firewall', system: 'firewall' } as Record<string, string>)[c.section] ?? 'firewall').filter(Boolean))]
       if (needsConfirm(running, candidate, changes)) {
         const secs = confirmWindow(running, candidate)
         const prev = running
@@ -795,6 +843,42 @@ export async function mockFetch(method: string, path: string, body: any, version
       const d = devices.find(x => x.mac === (q.get('mac') ?? '').toLowerCase()) ?? devices.find(x => x.ip === q.get('ip'))
       if (!d) return json(200, { hours: [], days: [] })
       return json(200, mockUsage(d))
+    }
+    case 'GET /v1/devices/dns': {
+      const mac = (q.get('mac') ?? '').toLowerCase()
+      const idx = devices.findIndex(x => x.mac.toLowerCase() === mac)
+      if (idx < 0) return json(200, { available: false, reason: 'Device not found on the current network.', filtering_enabled: !!running.dns.filter?.enabled, queries: 0, blocked: 0, blocked_cname: 0, blocked_group: 0, top_blocked: [], partial_coverage: false, notes: [] })
+      const d = devices[idx]
+      const lanCfg = running.lans.find(l => l.id === d.lan)
+      const filtering = !!running.dns.filter?.enabled
+      const notes: string[] = []
+      if ((d.ipv6?.length ?? 0) > 0 || lanCfg?.ipv6.enabled) {
+        notes.push('IPv6 DNS queries are grouped per /64 prefix and cannot be attributed to a single device.')
+      }
+      if ((lanCfg?.dhcp.dns?.length ?? 0) > 0) {
+        notes.push('This network distributes custom DHCP DNS servers, so this device may bypass GateNova DNS.')
+      }
+      const queries = 84 + idx * 37
+      const blocked = filtering ? 6 + idx * 3 : 0
+      const top_blocked = filtering ? [
+        { name: 'metrics.ads.example', count: 4 + idx },
+        { name: 'telemetry.tracker.example', count: 2 + Math.floor(idx / 2) },
+      ] : []
+      return json(200, {
+        available: true,
+        filtering_enabled: filtering,
+        client_ip: d.ip,
+        group: (running.dns.groups ?? []).some(g => g.lan === d.lan) ? d.lan : '',
+        since: new Date(started).toISOString(),
+        last_seen: new Date(Date.now() - (idx + 1) * 60e3).toISOString(),
+        queries,
+        blocked,
+        blocked_cname: filtering ? Math.max(1, Math.floor(blocked / 4)) : 0,
+        blocked_group: 0,
+        top_blocked,
+        partial_coverage: notes.length > 0,
+        notes,
+      })
     }
     case 'GET /v1/events': return json(200, events.slice(0, Number(q.get('limit') ?? 50)))
     case 'POST /v1/events/clear': events = []; return json(200, { ok: true })
@@ -978,7 +1062,7 @@ export async function mockFetch(method: string, path: string, body: any, version
         virtual_ips: ha.virtual_ips,
       })
     }
-    case 'GET /v1/system/update': return json(200, { current: '1.4.1', available: running.update.offline || mockInstalled ? '' : '1.4.2', installed: mockInstalled || undefined, output: '', supported: true, offline: running.update.offline, source: running.update.url, staged: staged ?? undefined })
+    case 'GET /v1/system/update': return json(200, { current: '2.0.0', available: running.update.offline || mockInstalled ? '' : '2.0.1', installed: mockInstalled || undefined, output: '', supported: true, offline: running.update.offline, source: running.update.url, staged: staged ?? undefined })
     case 'POST /v1/system/update': mockInstalled = '1.4.2'; addEvent('success', 'GateNova 1.4.2 installed; reboot to switch to it'); return json(200, { output: 'Installed 1.4.2.' })
     case 'POST /v1/system/update/upload': {
       const m = /^gatenova-(\d[\w.+~-]*)\.update$/.exec(body?.name ?? '')

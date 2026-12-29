@@ -234,3 +234,26 @@ func TestThirdPartyNoticesListWebPackages(t *testing.T) {
 		}
 	}
 }
+
+// Keep the pinned DNSNova version in Makefile in sync with notices, sources,
+// and architecture docs so upgrades never drift silently.
+func TestDNSNovaDocsInSync(t *testing.T) {
+	mk := readFile(t, "../Makefile")
+	m := regexp.MustCompile(`(?m)^DNSNOVA_VERSION\s*\?=\s*(\S+)`).FindStringSubmatch(mk)
+	if m == nil {
+		t.Fatal("Makefile missing DNSNOVA_VERSION")
+	}
+	ver := m[1]
+	notices := readFile(t, "../THIRD_PARTY_NOTICES.md")
+	if !strings.Contains(notices, "DNSNova "+ver) {
+		t.Errorf("THIRD_PARTY_NOTICES.md does not list DNSNova %s", ver)
+	}
+	sources := readFile(t, "SOURCES.md")
+	if !strings.Contains(sources, "DNSNova") || !strings.Contains(sources, "v"+ver) {
+		t.Errorf("docs/SOURCES.md does not list DNSNova v%s", ver)
+	}
+	arch := readFile(t, "ARCHITECTURE.md")
+	if strings.Contains(arch, "novad dns-proxy") || strings.Contains(arch, "127.0.0.1:5053") {
+		t.Error("docs/ARCHITECTURE.md still references retired novad dns-proxy")
+	}
+}

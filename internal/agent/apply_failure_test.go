@@ -151,8 +151,12 @@ func TestSaveFailureRevertsTheChange(t *testing.T) {
 	if got := a.State().Running.DNS.Servers; strings.Join(got, ",") != strings.Join(old, ",") {
 		t.Errorf("running settings = %v, want the saved %v", got, old)
 	}
-	b, _ := f.ReadFile("/run/gatenova/dnsmasq.conf")
-	if strings.Contains(string(b), "server=9.9.9.9") {
+	b, _ := f.ReadFile("/run/gatenova/dnsnova.toml")
+	if strings.Contains(string(b), "9.9.9.9") {
+		t.Error("dnsnova still runs the unsaved change")
+	}
+	dm, _ := f.ReadFile("/run/gatenova/dnsmasq.conf")
+	if strings.Contains(string(dm), "server=9.9.9.9") {
 		t.Error("dnsmasq still runs the unsaved change")
 	}
 	if a.State().Degraded != nil {

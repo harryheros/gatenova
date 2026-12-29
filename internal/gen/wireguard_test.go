@@ -87,8 +87,8 @@ func TestWireGuardRenders(t *testing.T) {
 	if !strings.Contains(nft[i:i+160], `"wg0"`) {
 		t.Error("wg0 missing from lan_ifs")
 	}
-	if dm := out.Components["dnsmasq"][0].Content; !strings.Contains(dm, "interface=wg0") {
-		t.Error("dnsmasq does not answer on the tunnel")
+	if dns := out.Components["dns"][0].Content; !strings.Contains(dns, `"10.66.0.1:53"`) || !strings.Contains(dns, `"10.66.0.0/24"`) {
+		t.Error("dnsnova does not answer on the WireGuard tunnel")
 	}
 }
 

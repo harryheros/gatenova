@@ -8,7 +8,6 @@ import (
 
 	"gatenova/internal/config"
 	"gatenova/internal/dnsproxy"
-	"gatenova/internal/gen"
 )
 
 const dnsProxyUnit = "gatenova-dns-proxy.service"
@@ -109,14 +108,7 @@ func sameServers(got []dnsproxy.ServerStatus, want []config.EncryptedServer) boo
 }
 
 func (a *Agent) encryptedInfo(cfg *config.Config) *EncryptedInfo {
-	if cfg.DNS.Upstream != config.DNSEncrypted {
-		return nil
-	}
-	if a.sys.DryRun() {
-		return demoEncrypted(cfg)
-	}
-	raw, err := a.sys.ReadFile(gen.DNSProxyStatus)
-	return encryptedState(cfg, raw, err, a.dnsProxy.since(), time.Now())
+	return a.encryptedInfoFromDNSNova(cfg)
 }
 
 // dnsWatchLoop records the moments encrypted DNS stops or starts working
@@ -168,16 +160,10 @@ func lowerFirst(s string) string {
 	return strings.ToLower(s[:1]) + s[1:]
 }
 
-// resetDNSProxy makes the forwarder drop its upstream connections: the
-// router's own traffic has moved to another WAN, and connections made on
-// the old one would only time out.
+// resetDNSProxy redirects to DNSNova SIGHUP so upstream sockets drop when the
+// router's default WAN route moves to another line.
 func (a *Agent) resetDNSProxy() {
-	a.mu.Lock()
-	on := a.running != nil && (a.running.DNS.Upstream == config.DNSEncrypted || a.running.DNS.Filter.Enabled)
-	a.mu.Unlock()
-	if on {
-		_, _ = a.sys.Run("systemctl", "kill", "--signal=SIGHUP", "--kill-whom=main", dnsProxyUnit)
-	}
+	a.resetDNSNova()
 }
 
 func demoEncrypted(cfg *config.Config) *EncryptedInfo {

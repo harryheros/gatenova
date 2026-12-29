@@ -1,8 +1,11 @@
 # GateNova build. Needs Go 1.27+ (see go.mod) and Node 20.19+ / 22+; `make image` also needs mkosi
 # (v25+) and root, `make vm-images` needs qemu-img, `make release-assets`
 # needs xz.
-VERSION       ?= 1.4.1
-GN_UPDATE_URL ?= https://github.com/harryheros/gatenova/releases/latest/download/
+VERSION         ?= 2.0.0
+DNSNOVA_VERSION ?= 2.5.0
+DNSNOVA_SHA256  ?= 3892f9b412198fce27ac8575ffd9f7d78d4422d2f303169883600cfd669954c4
+DNSNOVA_URL     ?= https://github.com/harryheros/dnsnova/releases/download/v$(DNSNOVA_VERSION)/dnsnova-linux-amd64.tar.gz
+GN_UPDATE_URL   ?= https://github.com/harryheros/gatenova/releases/latest/download/
 MKOSI         ?= mkosi
 # Public key that updates must be signed with (gpg --export), and for
 # make release-assets the key to sign SHA256SUMS with (gpg --local-user).
@@ -12,7 +15,7 @@ MKOSI_FLAGS   ?=
 OUT           := image/mkosi.output
 GOFLAGS_REL   := -trimpath -ldflags "-s -w -X main.version=$(VERSION)"
 
-.PHONY: all web novad check test demo dev oui countries image vm-images iso release-assets clean
+.PHONY: all web novad dnsnova check test demo dev oui countries image vm-images iso release-assets clean
 
 all: novad
 
@@ -65,11 +68,34 @@ build/countries.txt.gz:
 	cd build/ipnova && git sparse-checkout set --no-cone /SHA256SUMS /SHA256SUMS.sig /meta.json /country/ && git checkout --quiet data
 	go run ./internal/countries/build build/ipnova $@
 
+# Pinned DNSNova binary for the router image, verified against DNSNOVA_SHA256
+# on every build (keeping the downloaded tarball cached while always re-verifying
+# its checksum and extracting the executable from the verified archive). Only the
+# dnsnova executable is extracted; upstream service files and configs are ignored.
+DNSNOVA_TARBALL := build/dnsnova-$(DNSNOVA_VERSION)-linux-amd64.tar.gz
+.PHONY: dnsnova
+dnsnova:
+	mkdir -p build
+	@if [ ! -f "$(DNSNOVA_TARBALL)" ]; then \
+		curl -fsSL --retry 3 -o "$(DNSNOVA_TARBALL).tmp" "$(DNSNOVA_URL)" && \
+		mv "$(DNSNOVA_TARBALL).tmp" "$(DNSNOVA_TARBALL)"; \
+	fi
+	@if command -v sha256sum >/dev/null 2>&1; then \
+		echo "$(DNSNOVA_SHA256)  $(DNSNOVA_TARBALL)" | sha256sum -c -; \
+	else \
+		echo "$(DNSNOVA_SHA256)  $(DNSNOVA_TARBALL)" | shasum -a 256 -c -; \
+	fi
+	tar -xzOf "$(DNSNOVA_TARBALL)" "dnsnova-v$(DNSNOVA_VERSION)-linux-amd64/dnsnova" > build/dnsnova.tmp || { rm -f build/dnsnova.tmp; exit 1; }
+	chmod 0755 build/dnsnova.tmp
+	mv build/dnsnova.tmp build/dnsnova
+build/dnsnova: dnsnova
+
 # The binary and the update URL go in through a generated extra tree, so the
 # source tree is never modified.
-image: novad build/countries.txt.gz
+image: novad dnsnova build/countries.txt.gz
 	rm -rf build/image-extra
 	install -D -m 0755 build/novad build/image-extra/usr/bin/novad
+	install -D -m 0755 build/dnsnova build/image-extra/usr/bin/dnsnova
 	install -D -m 0644 -t build/image-extra/usr/share/doc/gatenova LICENSE THIRD_PARTY_NOTICES.md docs/SOURCES.md
 	install -D -m 0644 build/countries.txt.gz build/image-extra/usr/share/gatenova/countries.txt.gz
 	@if [ -f "$(GN_UPDATE_KEY)" ]; then \

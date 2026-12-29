@@ -299,9 +299,16 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 		acct := accountOf(r)
+		// Ephemeral DNS query logs contain sensitive client browsing data:
+		// strictly admin-only for viewing, starting, and stopping.
+		if (r.URL.Path == "/api/v1/dns/querylog" || strings.HasPrefix(r.URL.Path, "/api/v1/dns/querylog/")) && acct.Role != RoleAdmin {
+			writeJSON(w, 403, map[string]string{"error": "Only administrators can view or control the DNS query log."})
+			return
+		}
 		if acct.Role != RoleAdmin && r.Method != http.MethodGet &&
 			(!strings.HasPrefix(r.URL.Path, "/api/v1/diag/") || r.URL.Path == "/api/v1/diag/capture" || r.URL.Path == "/api/v1/diag/states/kill") &&
-			r.URL.Path != "/api/v1/firewall/test" {
+			r.URL.Path != "/api/v1/firewall/test" &&
+			r.URL.Path != "/api/v1/dns/filter/why" {
 			writeJSON(w, 403, map[string]string{"error": "Your account can view settings but not change them."})
 			return
 		}
@@ -313,6 +320,37 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 		origPath := r.URL.Path
+		// Starting the DNS query log requires an immutable, fsynced audit log
+		// entry to succeed on disk BEFORE capture begins.
+		queryLogDetail := ""
+		if r.Method == http.MethodPost && origPath == "/v1/dns/querylog" {
+			rawBody, err := io.ReadAll(io.LimitReader(r.Body, 4096))
+			if err != nil {
+				writeJSON(w, 400, map[string]string{"error": "bad request"})
+				return
+			}
+			var q struct {
+				Minutes int  `json:"minutes"`
+				FullIP  bool `json:"full_ip"`
+			}
+			if json.Unmarshal(rawBody, &q) != nil {
+				writeJSON(w, 400, map[string]string{"error": "bad request"})
+				return
+			}
+			switch q.Minutes {
+			case 15, 60, 360, 1440:
+			default:
+				writeJSON(w, 400, map[string]string{"error": "duration must be 15, 60, 360, or 1440 minutes"})
+				return
+			}
+			queryLogDetail = fmt.Sprintf("minutes=%d full_ip=%t", q.Minutes, q.FullIP)
+			if err := s.recordAuditRequired(r, acct, "dns_querylog_start", "ok", queryLogDetail); err != nil {
+				writeJSON(w, 500, map[string]string{"error": "Cannot start DNS query log because the audit log could not be saved: " + err.Error()})
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(rawBody))
+			r.ContentLength = int64(len(rawBody))
+		}
 		rec := &statusRecorder{ResponseWriter: w, code: http.StatusOK}
 		s.proxy.ServeHTTP(rec, r)
 		// The audit log records what the router answered, not just that
@@ -321,8 +359,18 @@ func (s *Server) Handler() http.Handler {
 		if rec.code >= 400 {
 			result = "error"
 		}
+		if r.Method == http.MethodPost && origPath == "/v1/dns/querylog" && rec.code >= 400 {
+			s.recordAudit(r, acct, "dns_querylog_start", "error", queryLogDetail)
+		}
+		if r.Method == http.MethodDelete && origPath == "/v1/dns/querylog" {
+			s.recordAudit(r, acct, "dns_querylog_stop", result, "")
+		}
 		if r.Method == http.MethodPost {
 			switch {
+			case origPath == "/v1/dns/cache/clear":
+				s.recordAudit(r, acct, "dns_cache_cleared", result, "")
+			case origPath == "/v1/dns/filter/refresh":
+				s.recordAudit(r, acct, "dns_filter_refresh", result, "")
 			case origPath == "/v1/apply" || origPath == "/v1/confirm" || origPath == "/v1/revert" || origPath == "/v1/reapply":
 				s.recordAudit(r, acct, "config_"+strings.TrimPrefix(origPath, "/v1/"), result, "")
 				go s.refreshNames()
@@ -500,6 +548,15 @@ func redact(v any) any {
 		for k, val := range x {
 			if s, ok := val.(string); ok && secretKeys[k] && s != "" {
 				x[k] = "(hidden)"
+			} else if k == "custom_lists" {
+				if list, ok := val.([]any); ok {
+					for i, item := range list {
+						if str, ok := item.(string); ok {
+							list[i] = redactListURL(str)
+						}
+					}
+				}
+				x[k] = val
 			} else if k == "encrypted" {
 				if m, ok := val.(map[string]any); ok {
 					if sv, ok := m["servers"].([]any); ok {
@@ -521,6 +578,17 @@ func redact(v any) any {
 		}
 	}
 	return v
+}
+
+func redactListURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return raw
+	}
+	if u.Path != "" && u.Path != "/" || u.RawQuery != "" {
+		return u.Scheme + "://" + u.Host + "/(hidden)"
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 func redactResponse(res *http.Response) error {
@@ -961,6 +1029,22 @@ func (s *Server) recordAudit(r *http.Request, acct Account, action, outcome, det
 		via = "token"
 	}
 	s.audit.record(AuditEntry{
+		User:    acct.Name,
+		Role:    acct.Role,
+		IP:      clientIP(r),
+		Via:     via,
+		Action:  action,
+		Outcome: outcome,
+		Detail:  detail,
+	})
+}
+
+func (s *Server) recordAuditRequired(r *http.Request, acct Account, action, outcome, detail string) error {
+	via := "web"
+	if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+		via = "token"
+	}
+	return s.audit.recordRequired(AuditEntry{
 		User:    acct.Name,
 		Role:    acct.Role,
 		IP:      clientIP(r),

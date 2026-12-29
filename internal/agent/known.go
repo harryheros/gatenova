@@ -189,7 +189,9 @@ func (a *Agent) newDeviceLoop() {
 		cfg := a.running
 		a.mu.Unlock()
 		if cfg != nil && !a.sys.DryRun() {
-			a.checkNewDevices(cfg, Devices(a.sys, cfg), time.Now())
+			devs := Devices(a.sys, cfg)
+			a.checkNewDevices(cfg, devs, time.Now())
+			a.observeDNSActivity(cfg, devs)
 		}
 		select {
 		case <-t.C:

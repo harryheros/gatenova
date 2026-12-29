@@ -44,7 +44,7 @@ func Diff(a, b *Config) []Change {
 	if lanID := func(l LAN) string { return l.ID }; sameSetByID(a.LANs, b.LANs, lanID) && !sameOrderByID(a.LANs, b.LANs, lanID) {
 		add("lan", "Reordered LANs")
 	}
-	if !reflect.DeepEqual(a.DNS, b.DNS) {
+	if !jsonEqual(a.DNS, b.DNS) {
 		add("dns", "DNS settings")
 	}
 	diffByID(a.Firewall.Aliases, b.Firewall.Aliases, func(x Alias) string { return x.Name }, func(x Alias) string { return x.Name },
@@ -118,6 +118,8 @@ func Diff(a, b *Config) []Change {
 	}
 	diffByID(a.WireGuard.Peers, b.WireGuard.Peers, func(p WGPeer) string { return p.ID }, func(p WGPeer) string { return p.Name },
 		func(kind, name string) { add("peer", "%s VPN peer \"%s\"", kind, name) })
+	diffByID(a.Devices, b.Devices, func(d DeviceMeta) string { return canonicalMAC(d.MAC) }, deviceMetaLabel,
+		func(kind, name string) { add("device", "%s device details \"%s\"", kind, name) })
 	return out
 }
 

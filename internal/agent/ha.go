@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -29,13 +30,17 @@ import (
 const (
 	haUnit             = "gatenova-ha.service"
 	haEnvelopeAAD      = "gatenova-ha-v2"
+	haFeatureDNSV2     = "dns-v2"
 	haReplayWindowSec  = 90
 	haMaxEnvelopeBytes = 2 << 20
 	// haKDFIterations makes each guess at a shared secret cost as much as
 	// a sign-in password check: the sync traffic carries the whole
 	// configuration, private keys included.
 	haKDFIterations = 600_000
+	haVersionPause  = "Configuration sync is paused because the nodes are running incompatible versions. Upgrade both nodes to resume sync."
 )
+
+var errHAVersionPause = errors.New(haVersionPause)
 
 // HAStatus is returned by GET /v1/ha/status for the High Availability UI
 // and health checks.
@@ -51,7 +56,9 @@ type HAStatus struct {
 	PeerHostname    string               `json:"peer_hostname,omitempty"`
 	PeerRole        string               `json:"peer_role,omitempty"`
 	PeerState       string               `json:"peer_state,omitempty"`
+	PeerVersion     string               `json:"peer_version,omitempty"`
 	InSync          bool                 `json:"in_sync"`
+	SyncPaused      bool                 `json:"sync_paused,omitempty"`
 	LocalHash       string               `json:"local_hash,omitempty"`
 	PeerHash        string               `json:"peer_hash,omitempty"`
 	LastSync        time.Time            `json:"last_sync,omitzero"`
@@ -67,23 +74,27 @@ type haEnvelope struct {
 	NodeName   string            `json:"node_name"`
 	Role       string            `json:"role"`
 	VRRPState  string            `json:"vrrp_state"`
+	Version    string            `json:"version,omitempty"`
+	Features   []string          `json:"features,omitempty"`
 	ConfigHash string            `json:"config_hash"`
 	Config     *config.Config    `json:"config,omitempty"`
 }
 
 type haState struct {
-	mu            sync.Mutex
-	vrrpState     string
-	peerReachable bool
-	peerHostname  string
-	peerRole      string
-	peerState     string
-	peerHash      string
-	lastSync      time.Time
-	lastHeartbeat time.Time
-	lastError     string
-	addressError  string
-	syncError     string
+	mu              sync.Mutex
+	vrrpState       string
+	peerReachable   bool
+	peerHostname    string
+	peerRole        string
+	peerState       string
+	peerVersion     string
+	peerHash        string
+	versionMismatch bool
+	lastSync        time.Time
+	lastHeartbeat   time.Time
+	lastError       string
+	addressError    string
+	syncError       string
 
 	// maintenance: VRRP is stopped on this node on purpose, so the peer
 	// holds the virtual IPs until the administrator resumes it.
@@ -281,6 +292,23 @@ func checkHAAddresses(local, primary, names map[string]string) error {
 	return nil
 }
 
+// checkPeerVersion detects a mixed-version cluster (either primary or standby
+// on 2.0+ while the peer is still on 1.4.1 without dns-v2 capability) and
+// pauses configuration sync instead of silently dropping settings or claiming sync.
+// Called with h.mu held.
+func (h *haState) checkPeerVersion(cfg *config.Config, peer haEnvelope) {
+	h.peerVersion = peer.Version
+	peerSupportsV2 := slices.Contains(peer.Features, haFeatureDNSV2)
+	if !peerSupportsV2 {
+		h.versionMismatch = true
+		return
+	}
+	h.versionMismatch = false
+	if h.syncError == haVersionPause {
+		h.syncError = ""
+	}
+}
+
 // Called with the HA lock held. Keep refusals visible across heartbeats.
 func (h *haState) checkPeerAddresses(cfg *config.Config, peer haEnvelope) {
 	if peer.Addresses == nil {
@@ -295,7 +323,7 @@ func (h *haState) checkPeerAddresses(cfg *config.Config, peer haEnvelope) {
 	h.addressError = ""
 	if err := checkHAAddresses(local, primary, names); err != nil {
 		h.addressError = err.Error()
-	} else if h.syncError != "" && peer.ConfigHash == haSyncHash(cfg) {
+	} else if !h.versionMismatch && h.syncError != "" && h.syncError != haVersionPause && peer.ConfigHash == haSyncHash(cfg) {
 		// Host-only corrections do not change the shared policy hash,
 		// so a matching heartbeat may be the only acknowledgement.
 		h.syncError = ""
@@ -421,7 +449,7 @@ func (a *Agent) syncHADHCP() {
 	if sameFiles(a.applied.Components["dnsmasq"], files) {
 		return
 	}
-	out := &gen.Output{Components: map[string][]gen.File{}, WANs: a.applied.WANs, QoS: a.applied.QoS, Sysctl: a.applied.Sysctl}
+	out := &gen.Output{Components: map[string][]gen.File{}, WANs: a.applied.WANs, QoS: a.applied.QoS, Sysctl: a.applied.Sysctl, DNSRevName: a.applied.DNSRevName}
 	for k, v := range a.applied.Components {
 		out.Components[k] = v
 	}
@@ -452,7 +480,9 @@ func (a *Agent) applyHA(cfg *config.Config) {
 		a.ha.peerHostname = ""
 		a.ha.peerRole = ""
 		a.ha.peerState = ""
+		a.ha.peerVersion = ""
 		a.ha.peerHash = ""
+		a.ha.versionMismatch = false
 		a.ha.addressError = ""
 		a.ha.syncError = ""
 		a.ha.lastError = ""
@@ -565,6 +595,9 @@ func (a *Agent) haSyncHandler() http.Handler {
 	mux.HandleFunc("POST /ha/v1/sync", a.handleHASyncPush)
 	// A legacy standby must reject a new push before attempting its unsafe merge.
 	mux.HandleFunc("POST /ha/v1/sync-local", a.handleHASyncPush)
+	// v2.0.0 sync endpoint: a v1.4.1 standby returns 404 rather than silently
+	// dropping v2 DNS fields or reporting a false InSync state.
+	mux.HandleFunc("POST /ha/v1/sync-v2", a.handleHASyncPush)
 	return mux
 }
 
@@ -577,6 +610,8 @@ func (a *Agent) localHAEnvelope(cfg *config.Config, includeCfg bool) haEnvelope 
 		NodeName:   cfg.System.Hostname,
 		Role:       cfg.HA.Role,
 		VRRPState:  st,
+		Version:    a.Version,
+		Features:   []string{haFeatureDNSV2},
 		ConfigHash: haSyncHash(cfg),
 		Addresses:  haAddresses(cfg),
 		Names:      haNetworkNames(cfg),
@@ -611,6 +646,7 @@ func (a *Agent) handleHAHeartbeat(w http.ResponseWriter, r *http.Request) {
 	a.ha.peerRole = env.Role
 	a.ha.peerState = env.VRRPState
 	a.ha.peerHash = env.ConfigHash
+	a.ha.checkPeerVersion(cfg, env)
 	a.ha.checkPeerAddresses(cfg, env)
 	a.ha.lastHeartbeat = time.Now()
 	a.ha.lastError = ""
@@ -650,6 +686,18 @@ func (a *Agent) handleHASyncPush(w http.ResponseWriter, r *http.Request) {
 	}
 	if env.Config == nil || env.Role != config.HARolePrimary || env.Config.HA.Role != config.HARolePrimary {
 		http.Error(w, "expected a primary configuration", http.StatusBadRequest)
+		return
+	}
+	if !slices.Contains(env.Features, haFeatureDNSV2) {
+		a.ha.mu.Lock()
+		changed := !a.ha.versionMismatch || a.ha.syncError != haVersionPause
+		a.ha.versionMismatch = true
+		a.ha.syncError = haVersionPause
+		a.ha.mu.Unlock()
+		if changed {
+			a.events.Add(LevelWarn, "HA configuration sync paused: peer %s is running an incompatible GateNova version", cfg.HA.PeerAddress)
+		}
+		http.Error(w, haVersionPause, http.StatusConflict)
 		return
 	}
 	if err := a.applyHASyncedConfig(env); err != nil {
@@ -755,6 +803,9 @@ func (a *Agent) sendHAEnvelope(cfg *config.Config, endpoint string, includeCfg b
 	}
 	if resp.StatusCode != http.StatusOK {
 		if resp.StatusCode == http.StatusNotFound && includeCfg {
+			if endpoint == "/ha/v1/sync-v2" {
+				return reply, errHAVersionPause
+			}
 			return reply, errors.New("standby does not support address checks; upgrade it before syncing")
 		}
 		msg := strings.TrimSpace(string(raw))
@@ -805,9 +856,25 @@ func (a *Agent) PushHASync() (*HAStatus, error) {
 		a.events.Add(LevelInfo, "Synchronized configuration to standby node %s", cfg.HA.PeerAddress)
 		return a.HAStatus(), nil
 	}
-	reply, err := a.sendHAEnvelope(cfg, "/ha/v1/sync-local", true)
+	a.ha.mu.Lock()
+	mismatch := a.ha.versionMismatch
+	a.ha.mu.Unlock()
+	if mismatch {
+		a.ha.mu.Lock()
+		changed := a.ha.syncError != haVersionPause
+		a.ha.syncError = haVersionPause
+		a.ha.mu.Unlock()
+		if changed {
+			a.events.Add(LevelWarn, "HA configuration sync paused: peer %s is running an incompatible GateNova version", cfg.HA.PeerAddress)
+		}
+		return a.HAStatus(), errors.New(haVersionPause)
+	}
+	reply, err := a.sendHAEnvelope(cfg, "/ha/v1/sync-v2", true)
 	if err != nil {
 		a.ha.mu.Lock()
+		if errors.Is(err, errHAVersionPause) {
+			a.ha.versionMismatch = true
+		}
 		// Heartbeats determine reachability. A rejected configuration
 		// can persist over many healthy heartbeat intervals.
 		changed := a.ha.syncError != err.Error()
@@ -825,6 +892,7 @@ func (a *Agent) PushHASync() (*HAStatus, error) {
 	a.ha.peerRole = reply.Role
 	a.ha.peerState = reply.VRRPState
 	a.ha.peerHash = reply.ConfigHash
+	a.ha.checkPeerVersion(cfg, reply)
 	a.ha.checkPeerAddresses(cfg, reply)
 	a.ha.lastHeartbeat = now
 	a.ha.lastSync = now
@@ -957,12 +1025,14 @@ func (a *Agent) haLoop() {
 		a.ha.peerRole = reply.Role
 		a.ha.peerState = reply.VRRPState
 		a.ha.peerHash = reply.ConfigHash
+		a.ha.checkPeerVersion(cfg, reply)
 		a.ha.checkPeerAddresses(cfg, reply)
+		mismatch := a.ha.versionMismatch
 		a.ha.lastHeartbeat = time.Now()
 		a.ha.lastError = ""
 		a.ha.mu.Unlock()
 
-		if cfg.HA.Role == config.HARolePrimary && !pending && reply.ConfigHash != haSyncHash(cfg) {
+		if cfg.HA.Role == config.HARolePrimary && !pending && !mismatch && reply.ConfigHash != haSyncHash(cfg) {
 			_, _ = a.PushHASync()
 		}
 	}
@@ -994,13 +1064,22 @@ func (a *Agent) HAStatus() *HAStatus {
 		PeerHostname:    a.ha.peerHostname,
 		PeerRole:        a.ha.peerRole,
 		PeerState:       a.ha.peerState,
+		PeerVersion:     a.ha.peerVersion,
 		LocalHash:       localHash,
 		PeerHash:        a.ha.peerHash,
-		InSync:          a.ha.peerReachable && a.ha.peerHash != "" && a.ha.peerHash == localHash,
+		InSync:          a.ha.peerReachable && a.ha.peerHash != "" && a.ha.peerHash == localHash && !a.ha.versionMismatch,
+		SyncPaused:      a.ha.versionMismatch,
 		LastSync:        a.ha.lastSync,
 		LastHeartbeat:   a.ha.lastHeartbeat,
 		LastError:       a.ha.lastError,
 		VirtualIPs:      append([]config.HAVirtualIP{}, cfg.HA.VirtualIPs...),
+	}
+	if a.ha.versionMismatch {
+		st.InSync = false
+		st.SyncPaused = true
+		if st.PeerReachable || st.LastError == "" {
+			st.LastError = haVersionPause
+		}
 	}
 	if a.ha.syncError != "" {
 		st.InSync = false

@@ -230,6 +230,15 @@ func (a *Agent) Handler() http.Handler {
 		}
 		writeJSON(w, 200, a.DeviceUsage(mac, ip))
 	})
+	m.HandleFunc("GET /v1/devices/dns", func(w http.ResponseWriter, r *http.Request) {
+		mac := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("mac")))
+		lan := strings.TrimSpace(r.URL.Query().Get("lan"))
+		if _, err := net.ParseMAC(mac); mac == "" || err != nil {
+			writeErr(w, 400, fmt.Errorf("invalid MAC address %q", mac))
+			return
+		}
+		writeJSON(w, 200, a.DeviceDNSActivity(mac, lan))
+	})
 	m.HandleFunc("GET /v1/events", func(w http.ResponseWriter, r *http.Request) {
 		n, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 		if n <= 0 || n > maxEvents {
@@ -433,6 +442,46 @@ func (a *Agent) Handler() http.Handler {
 		info, err := a.RefreshBlocklists()
 		respond(w, err, info)
 	})
+	m.HandleFunc("POST /v1/dns/filter/why", func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			Name string `json:"name"`
+		}
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q) != nil {
+			writeErr(w, 400, errors.New("bad request"))
+			return
+		}
+		res, err := a.DNSFilterWhy(q.Name)
+		respond(w, err, res)
+	})
+	m.HandleFunc("GET /v1/dns/nod", func(w http.ResponseWriter, r *http.Request) {
+		res, err := a.DNSNOD()
+		respond(w, err, res)
+	})
+	m.HandleFunc("GET /v1/dns/querylog", func(w http.ResponseWriter, r *http.Request) {
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		res, err := a.DNSQueryLog(limit, r.URL.Query().Get("q"))
+		respond(w, err, res)
+	})
+	m.HandleFunc("POST /v1/dns/querylog", func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			Minutes int  `json:"minutes"`
+			FullIP  bool `json:"full_ip"`
+		}
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q) != nil {
+			writeErr(w, 400, errors.New("bad request"))
+			return
+		}
+		res, err := a.StartDNSQueryLog(q.Minutes, q.FullIP, sanitize(r.Header.Get("X-GateNova-User")))
+		respond(w, err, res)
+	})
+	m.HandleFunc("DELETE /v1/dns/querylog", func(w http.ResponseWriter, r *http.Request) {
+		err := a.StopDNSQueryLog(sanitize(r.Header.Get("X-GateNova-User")))
+		respond(w, err, map[string]bool{"ok": true})
+	})
+	m.HandleFunc("POST /v1/dns/cache/clear", func(w http.ResponseWriter, r *http.Request) {
+		err := a.ClearDNSCache(sanitize(r.Header.Get("X-GateNova-User")))
+		respond(w, err, map[string]bool{"ok": true})
+	})
 	m.HandleFunc("GET /v1/ha/status", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, a.HAStatus())
 	})
@@ -622,6 +671,11 @@ func (a *Agent) Handler() http.Handler {
 			writeErr(w, 400, errors.New("bad request"))
 			return
 		}
+		// Rebuild /run/gatenova/hosts on lease add/old/del so DNSNova serves
+		// fresh local names within a few seconds.
+		if q.Action == "add" || q.Action == "old" || q.Action == "del" {
+			a.kickHostsSync()
+		}
 		// A new lease may be a new device (or one back after its lease
 		// ran out): the new device check decides, by what it has seen.
 		if q.Action == "add" && net.ParseIP(q.IP) != nil {
@@ -734,6 +788,9 @@ type DNSInfo struct {
 	DNSSEC    bool           `json:"dnssec"`
 	Encrypted *EncryptedInfo `json:"encrypted,omitempty"`
 	Filter    *DNSFilterInfo `json:"filter,omitempty"`
+	Recursive *RecursiveInfo `json:"recursive,omitempty"`
+	DoQ       bool           `json:"doq,omitempty"`
+	NOD       bool           `json:"nod,omitempty"`
 }
 
 type DevCount struct {
@@ -809,14 +866,27 @@ func (a *Agent) Status() Status {
 			st.IPv6.Prefix = append(st.IPv6.Prefix, ls.IPv6...)
 		}
 	}
-	st.DNS = DNSInfo{Upstream: cfg.DNS.Upstream, Servers: cfg.DNS.Servers, DNSSEC: cfg.DNS.DNSSEC, Encrypted: a.encryptedInfo(cfg), Filter: a.filterInfo(cfg)}
+	st.DNS = DNSInfo{
+		Upstream:  cfg.DNS.Upstream,
+		Servers:   cfg.DNS.Servers,
+		DNSSEC:    cfg.DNS.DNSSEC && cfg.DNS.Recursive != nil && cfg.DNS.Recursive.Enabled,
+		Encrypted: a.encryptedInfo(cfg),
+		Filter:    a.filterInfo(cfg),
+		Recursive: a.recursiveInfo(cfg),
+		DoQ:       cfg.DNS.Upstream == config.DNSEncrypted && cfg.DNS.DoQ != nil && cfg.DNS.DoQ.Enabled,
+		NOD:       cfg.DNS.NOD != nil && cfg.DNS.NOD.Enabled,
+	}
 	st.DNS.ISP = a.upstreamDNS()
 	switch cfg.DNS.Upstream {
 	case config.DNSAuto:
 		st.DNS.Servers = st.DNS.ISP
 	case config.DNSEncrypted:
 		st.DNS.Servers = []string{}
-		for _, s := range cfg.DNS.EncryptedServers() {
+		srvs := cfg.DNS.EncryptedServers()
+		if doq := cfg.DNS.DoQServers(); len(doq) > 0 {
+			srvs = doq
+		}
+		for _, s := range srvs {
 			st.DNS.Servers = append(st.DNS.Servers, cmp.Or(s.Addr, s.Host))
 		}
 	}

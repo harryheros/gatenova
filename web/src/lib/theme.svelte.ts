@@ -1,4 +1,5 @@
-// Appearance: per-browser choices of light, dark or following the system,
+// Appearance: per-browser choices of dark (the default, also set in
+// index.html so the page never starts white), light or following the system,
 // and of a menu down the side or across the top (desktop only; narrow
 // screens always use the drawer and the bottom bar).
 export type ThemePref = 'system' | 'light' | 'dark'
@@ -12,7 +13,7 @@ function stored(): ThemePref {
     const v = localStorage.getItem(KEY)
     if (v === 'light' || v === 'dark' || v === 'system') return v
   } catch { /* storage blocked */ }
-  return 'light'
+  return 'dark'
 }
 
 const LAYOUT_KEY = 'gatenova.layout'
@@ -34,15 +35,15 @@ export function setGlass(value: boolean) {
   try { localStorage.setItem('gatenova.glass', value ? 'on' : 'off') } catch { /* session only */ }
 }
 
-export const theme = $state({ glass: storedGlass(), pref: stored() as ThemePref, resolved: 'light' as 'light' | 'dark', layout: storedLayout() as LayoutPref })
+export const theme = $state({ glass: storedGlass(), pref: stored() as ThemePref, resolved: 'dark' as 'light' | 'dark', layout: storedLayout() as LayoutPref })
 
 function apply() {
   document.documentElement.dataset.glass = theme.glass ? 'on' : 'off'
   const r = theme.pref === 'system' ? (dark.matches ? 'dark' : 'light') : theme.pref
   theme.resolved = r
   document.documentElement.dataset.theme = r
-  const meta = document.querySelector('meta[name="theme-color"]')
-  if (meta) meta.setAttribute('content', r === 'dark' ? '#061f3d' : '#eef8ff')
+  const color = r === 'dark' ? '#071735' : '#eef8ff'
+  document.querySelectorAll('meta[name="theme-color"]').forEach(m => m.setAttribute('content', color))
 }
 
 export function setTheme(p: ThemePref) {

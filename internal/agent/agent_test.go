@@ -35,7 +35,7 @@ func TestApplyWithoutConfirm(t *testing.T) {
 	if res.Confirm != nil {
 		t.Fatal("DNS change should not need confirmation")
 	}
-	if strings.Join(res.Reloaded, ",") != "dhcp/dns" {
+	if strings.Join(res.Reloaded, ",") != "dns" {
 		t.Errorf("only DNS should reload, got %v", res.Reloaded)
 	}
 	if got := a.State().Running.DNS.Servers[0]; got != "9.9.9.9" {
@@ -44,9 +44,9 @@ func TestApplyWithoutConfirm(t *testing.T) {
 	if n := len(a.History()); n != 2 {
 		t.Errorf("history entries = %d, want 2", n)
 	}
-	b, _ := d.ReadFile("/run/gatenova/dnsmasq.conf")
-	if !strings.Contains(string(b), "server=9.9.9.9") {
-		t.Error("dnsmasq.conf not rewritten")
+	b, _ := d.ReadFile("/run/gatenova/dnsnova.toml")
+	if !strings.Contains(string(b), "udp://9.9.9.9:53") {
+		t.Error("dnsnova.toml not rewritten")
 	}
 	if _, err := a.Apply(); err != ErrNoChanges {
 		t.Errorf("second apply: %v", err)

@@ -37,6 +37,7 @@ type Config struct {
 	Syslog       Syslog        `json:"syslog"`
 	Update       Update        `json:"update"`
 	HA           HA            `json:"ha"`
+	Devices      []DeviceMeta  `json:"devices,omitempty"`
 }
 
 type System struct {
@@ -198,15 +199,24 @@ type LANIPv6 struct {
 }
 
 type DNS struct {
-	// Upstream is where questions dnsmasq cannot answer go: "auto" (the
-	// ISP's servers), "custom" (Servers, unencrypted) or "encrypted".
+	// Upstream is where questions are sent: "auto" (the ISP's servers),
+	// "custom" (Servers, unencrypted) or "encrypted". Preserved intact when
+	// optional v2 features (Recursive, DoQ) are enabled so rolling back to
+	// v1.4.1 keeps the user's prior choice cleanly.
 	Upstream  string       `json:"upstream"`
 	Servers   []string     `json:"servers"`
 	Encrypted EncryptedDNS `json:"encrypted"`
 	Filter    DNSFilter    `json:"filter"`
-	// DNSSEC makes dnsmasq check signatures and refuse forged answers.
+	// DNSSEC validates signatures and refuses forged answers.
 	DNSSEC bool        `json:"dnssec"`
 	Hosts  []HostEntry `json:"hosts"`
+
+	// Additive v2.0.0 fields (SchemaVersion remains 1; ignored cleanly by v1.4.1).
+	Recursive *RecursiveDNS `json:"recursive,omitempty"`
+	DoQ       *DoQConfig    `json:"doq,omitempty"`
+	Forward   []DNSForward  `json:"forward,omitempty"`
+	Groups    []DNSGroup    `json:"groups,omitempty"`
+	NOD       *NODConfig    `json:"nod,omitempty"`
 }
 
 type HostEntry struct {
@@ -508,6 +518,8 @@ func (c *Config) Normalize() {
 	}
 	c.DNS.Encrypted.normalize()
 	c.DNS.Filter.normalize()
+	c.DNS.normalizeV2()
+	c.normalizeDevices()
 	for i := range c.Firewall.Rules {
 		r := &c.Firewall.Rules[i]
 		if r.Family == "" {

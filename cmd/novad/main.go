@@ -1,6 +1,7 @@
 // novad is GateNova's single binary. Subcommands:
 //
 //	novad boot                 render config and load firewall (early boot)
+//	novad boot-check           verify services and local UDP+TCP DNS for A/B boot
 //	novad agent                privileged daemon (root)
 //	novad api                  web UI and API (unprivileged)
 //	novad dns-proxy            encrypted DNS forwarder (unprivileged)
@@ -43,7 +44,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-var version = "1.4.1"
+var version = "2.0.0"
 
 var defaultSock = "/run/gatenova/agent.sock"
 
@@ -64,6 +65,8 @@ func main() {
 	switch cmd {
 	case "boot":
 		err = runBoot()
+	case "boot-check":
+		err = runBootCheck(args)
 	case "agent":
 		err = runAgent(args)
 	case "api":
@@ -94,7 +97,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: novad boot|agent|api|dns-proxy|ssh|console|install|hook|render|dev|version")
+	fmt.Fprintln(os.Stderr, "usage: novad boot|boot-check|agent|api|dns-proxy|ssh|console|install|hook|render|dev|version")
 	os.Exit(2)
 }
 

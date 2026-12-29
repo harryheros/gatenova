@@ -25,6 +25,7 @@ import hmac
 import json
 import os
 import shlex
+import shutil
 import struct
 import subprocess
 import sys
@@ -584,7 +585,11 @@ def updates_disk(dirs):
     for name, d in zip(("first", "second"), dirs):
         os.makedirs(os.path.join(stage, name))
         for f in os.listdir(d):
-            os.link(os.path.join(d, f), os.path.join(stage, name, f))
+            src, dst = os.path.join(d, f), os.path.join(stage, name, f)
+            try:
+                os.link(src, dst)
+            except OSError:  # another file system, such as a tmpfs /tmp
+                shutil.copyfile(src, dst)
             size += os.path.getsize(os.path.join(d, f)) * 2
     subprocess.run(["truncate", "-s", str(size), img], check=True)
     subprocess.run(["mkfs.ext4", "-q", "-F", "-L", "gn-updates", "-d", stage, img], check=True)
