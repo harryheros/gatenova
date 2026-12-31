@@ -391,12 +391,12 @@ func TestPolicyBasedRouting(t *testing.T) {
 	nft := RenderNft(c, &NftState{HealthyWANs: map[string]bool{"wan1": true, "wan2": false, "wan3": true}})
 	for _, want := range []string{
 		"map wan_up {",
-		"elements = { 0x1 : 0x1, 0x2 : 0x0, 0x3 : 0x3 }",
+		"elements = { 0x1 : 0x1, 0x101 : 0x101, 0x2 : 0x0, 0x102 : 0x0, 0x3 : 0x3, 0x103 : 0x103 }",
 		"jump policy_routes",
 		"ct mark == 0 meta nfproto ipv4 ip daddr != @lan_nets4 fib daddr type != local ct mark set numgen random mod 100 map @wan_pick",
 		"chain policy_routes {",
 		`ip saddr 10.20.0.0/24 meta mark set 0x2 ct mark set meta mark map @wan_up ct mark != 0 return comment "pbr:pr-iot"`,
-		`ip saddr 192.168.1.50 ip daddr 203.0.113.0/24 meta l4proto tcp th dport 443 meta mark set 0x3 ct mark set meta mark map @wan_up ct mark != 0 return comment "pbr:pr-kill"`,
+		`ip saddr 192.168.1.50 ip daddr 203.0.113.0/24 meta l4proto tcp th dport 443 meta mark set 0x103 ct mark set meta mark map @wan_up ct mark != 0 return comment "pbr:pr-kill"`,
 		`ip saddr 192.168.1.50 ip daddr 203.0.113.0/24 meta l4proto tcp th dport 443 counter drop comment "pbr:pr-kill:drop"`,
 	} {
 		if !strings.Contains(nft, want) {

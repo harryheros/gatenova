@@ -1,7 +1,7 @@
 # GateNova build. Needs Go 1.27+ (see go.mod) and Node 20.19+ / 22+; `make image` also needs mkosi
 # (v25+) and root, `make vm-images` needs qemu-img, `make release-assets`
 # needs xz.
-VERSION         ?= 2.0.0
+VERSION         ?= 2.0.1
 DNSNOVA_VERSION ?= 2.5.0
 DNSNOVA_SHA256  ?= 3892f9b412198fce27ac8575ffd9f7d78d4422d2f303169883600cfd669954c4
 DNSNOVA_URL     ?= https://github.com/harryheros/dnsnova/releases/download/v$(DNSNOVA_VERSION)/dnsnova-linux-amd64.tar.gz

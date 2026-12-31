@@ -21,6 +21,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gatenova/internal/config"
@@ -78,6 +79,9 @@ type haEnvelope struct {
 	Features   []string          `json:"features,omitempty"`
 	ConfigHash string            `json:"config_hash"`
 	Config     *config.Config    `json:"config,omitempty"`
+	// Sequence orders the configurations a primary sends: the later one has
+	// the larger number. 2.0.0 sends none and ignores it.
+	Sequence int64 `json:"sequence,omitempty"`
 }
 
 type haState struct {
@@ -102,13 +106,22 @@ type haState struct {
 	// seen holds the nonces of envelopes accepted within the replay
 	// window, so a captured envelope cannot be played back.
 	seen map[string]time.Time
+	// sequence is the last number given to a configuration (primary), or the
+	// largest one received (standby).
+	sequence int64
+
+	// pushing has room for the one push that is on its way to the peer.
+	pushing chan struct{}
+	// pushQueued: a push waits for its turn, and will send what is current
+	// by then.
+	pushQueued atomic.Bool
 
 	listenAddr string
 	srv        *http.Server
 }
 
 func newHAState() *haState {
-	return &haState{vrrpState: "disabled", seen: map[string]time.Time{}}
+	return &haState{vrrpState: "disabled", seen: map[string]time.Time{}, pushing: make(chan struct{}, 1)}
 }
 
 var haKeys sync.Map // shared secret -> derived key
@@ -618,8 +631,21 @@ func (a *Agent) localHAEnvelope(cfg *config.Config, includeCfg bool) haEnvelope 
 	}
 	if includeCfg {
 		env.Config = cfg.Clone()
+		env.Sequence = a.ha.nextSequence()
 	}
 	return env
+}
+
+// nextSequence goes by the clock, so that numbers go on after a restart, and
+// always up. When the clock was set back in between, the standby refuses what
+// the primary sends until it has caught up. That cannot take longer than twice
+// haReplayWindowSec: the standby takes no envelope with a time further off and
+// remembers no number further ahead. Heartbeats bring the next try.
+func (h *haState) nextSequence() int64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.sequence = max(h.sequence+1, time.Now().UnixNano())
+	return h.sequence
 }
 
 func (a *Agent) handleHAHeartbeat(w http.ResponseWriter, r *http.Request) {
@@ -726,6 +752,19 @@ func (a *Agent) applyHASyncedConfig(env haEnvelope) error {
 	if !a.running.HA.Enabled || a.running.HA.Role != config.HARoleStandby {
 		return errors.New("node is not in HA standby role")
 	}
+	// One that was held up on the way must not replace a newer one.
+	if env.Sequence != 0 {
+		a.ha.mu.Lock()
+		late := env.Sequence < a.ha.sequence
+		// A number far ahead, from a clock that was, must not shut out what
+		// comes after the clock is right again.
+		limit := time.Now().Add(haReplayWindowSec * time.Second).UnixNano()
+		a.ha.sequence = max(a.ha.sequence, min(env.Sequence, limit))
+		a.ha.mu.Unlock()
+		if late {
+			return errors.New("the standby already has a newer configuration")
+		}
+	}
 	if env.Config.HA.Role == config.HARolePrimary {
 		if err := checkHAAddresses(haAddresses(a.running), haAddresses(env.Config), haNetworkNames(env.Config)); err != nil {
 			a.ha.mu.Lock()
@@ -821,13 +860,19 @@ func (a *Agent) sendHAEnvelope(cfg *config.Config, endpoint string, includeCfg b
 // The heartbeat loop retries if the peer is offline.
 func (a *Agent) syncCommittedLocked() {
 	if a.running.HA.Enabled && a.running.HA.Role == config.HARolePrimary {
-		go func() { _, _ = a.PushHASync() }()
+		if a.ha.pushQueued.CompareAndSwap(false, true) {
+			go func() { _, _ = a.PushHASync() }()
+		}
 	}
 }
 
 // PushHASync pushes the primary node's encrypted running config to the standby
-// peer immediately.
+// peer. One goes out at a time, so that they arrive in order; each takes what
+// is current when its turn comes.
 func (a *Agent) PushHASync() (*HAStatus, error) {
+	a.ha.pushing <- struct{}{}
+	defer func() { <-a.ha.pushing }()
+	a.ha.pushQueued.Store(false)
 	a.mu.Lock()
 	// The heartbeat may predate a pending change. Check and copy the
 	// configuration under the same lock for every caller.
@@ -1033,7 +1078,10 @@ func (a *Agent) haLoop() {
 		a.ha.mu.Unlock()
 
 		if cfg.HA.Role == config.HARolePrimary && !pending && !mismatch && reply.ConfigHash != haSyncHash(cfg) {
-			_, _ = a.PushHASync()
+			// In the background: a slow push must not hold up heartbeats.
+			a.mu.Lock()
+			a.syncCommittedLocked()
+			a.mu.Unlock()
 		}
 	}
 }

@@ -561,6 +561,38 @@ check "the device's other traffic still flows" 'grep -q isp <<<"$(fetch $C http:
 check "the event log tells the rule started and closed the connection" 'api "/v1/events?limit=50" | grep -q "Echo off started on schedule; closed"'
 pkill -f "gn-e2e-hold" 2>/dev/null || true
 
+echo "Policy route without a fallback (kill switch)"
+put() { # python that changes c: apply it, and confirm when asked
+    api /v1/state | python3 -c "import json,sys; c=json.load(sys.stdin)['running']
+$1
+json.dump(c, open(sys.argv[1],'w'))" "$WORK/cand-put.json"
+    curl -s --unix-socket /run/gatenova/agent.sock -X PUT --data-binary @"$WORK/cand-put.json" http://agent/v1/candidate | grep '"error"' || true
+    res="$(curl -s --unix-socket /run/gatenova/agent.sock -X POST http://agent/v1/apply)"
+    grep '"error"' <<<"$res" || true
+    if grep -q confirm <<<"$res"; then curl -s --unix-socket /run/gatenova/agent.sock -X POST http://agent/v1/confirm > /dev/null; fi
+}
+# The one GateNova does not use by itself: traffic it lets go goes to one.
+put 'c["firewall"]["rules"] = []; c["policy_routes"] = [{"id": "e2e-kill", "name": "Only line two", "enabled": True, "source": "192.168.1.50",
+    "destination": "any", "protocol": "any", "dest_port": "", "wan": "wan2", "fallback": "drop"}]'
+sleep 1
+check "the device uses its line" '[ "$(first_word $C http://198.51.100.10/)" = isp2 ]'
+# The route goes, and with an open connection too: its packets used to find
+# the other line, and so did new ones until a health check noticed.
+nx $I1 nft 'table ip e2e { counter stray {}; chain in { type filter hook prerouting priority raw; iifname "up0" ip daddr 198.51.100.10 tcp dport { 7, 80 } counter name stray; }; }'
+nx $C python3 -I "$WORK/hold.py" "$WORK/hold-kill.log" gn-e2e-hold &
+sleep 2
+check "its open connection works" '[ "$(tail -n 1 "$WORK/hold-kill.log")" = ok ]'
+nx $R ip route del default table 102
+check "without the line's route nothing is sent to the other line" '[ -z "$(fetch $C http://198.51.100.10/)" ] && sleep 5 && nx $I1 nft list counter ip e2e stray | grep -q "packets 0 "'
+pkill -f "gn-e2e-hold" 2>/dev/null || true
+nx $R ip route replace default via 100.64.0.1 dev eth1 table 102
+eventually '[ "$(first_word $C http://198.51.100.10/)" = isp2 ]' || true
+put 'c["wans"][1]["enabled"] = False'
+check "with its line switched off it is still not sent to the other line" '[ "$(wan_state 1)" = disabled ] && [ -z "$(fetch $C http://198.51.100.10/)" ]'
+put 'c["wans"][1]["enabled"] = True; c["policy_routes"] = []'
+nx $R ip route replace default via 100.64.0.1 dev eth1 table 102
+check "without the policy route it is" 'eventually "[ -n \"\$(fetch \$C http://198.51.100.10/)\" ]"'
+
 echo "New devices"
 cmac="$(nx $C cat /sys/class/net/lan0/address)"
 # Its MAC is on the guest network too (its VLAN): it is one device, announced

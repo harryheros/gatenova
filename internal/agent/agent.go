@@ -36,10 +36,12 @@ type Agent struct {
 	running   *config.Config
 	candidate *config.Config
 	applied   *gen.Output
-	cleanup   map[string]string // obsolete path to component, independent of applied
-	pending   *pendingConfirm
-	expiryErr error // Result for a confirmation arriving after the timer.
-	bootTime  time.Time
+	// appliedCfg is what applied was made from: a change is compared with it.
+	appliedCfg *config.Config
+	cleanup    map[string]string // obsolete path to component, independent of applied
+	pending    *pendingConfirm
+	expiryErr  error // Result for a confirmation arriving after the timer.
+	bootTime   time.Time
 	// degraded is set when the router could not get back to its saved
 	// settings (a failed rollback, or a firewall that did not load at
 	// boot): what runs may be a mix of settings. Reapply clears it.
@@ -260,6 +262,7 @@ func (a *Agent) Boot() error {
 	a.schedulesApplied(a.running, true)
 	a.pausesLoaded()
 	a.applied = out
+	a.appliedCfg = a.running.Clone()
 	return nil
 }
 
@@ -985,6 +988,11 @@ func (a *Agent) applyLocked(cfg *config.Config, force bool) ([]string, error) {
 		warnings = append(warnings, "Disconnected WANs")
 	}
 	a.applyWarnings = warnings
+	prev := a.appliedCfg
+	a.appliedCfg = cfg.Clone()
+	if strayPossible(prev, a.appliedCfg) {
+		go a.closeStray()
+	}
 	return reloaded, nil
 }
 

@@ -319,6 +319,7 @@ func RenderNft(c *config.Config, st *NftState) string {
 		}
 		w(2, "iifname @lan_ifs ether saddr @quarantined_macs counter drop comment \"quarantined\"")
 	}
+	policyStrictGate(w, c)
 	for _, wn := range c.EnabledWANs() {
 		if wn.Type == config.WANPPPoE {
 			w(2, "oifname %s tcp flags syn / syn,rst tcp option maxseg size set rt mtu comment \"PPPoE MSS clamp\"", q(wn.IfName()))
@@ -333,7 +334,7 @@ func RenderNft(c *config.Config, st *NftState) string {
 	// or the VPN gateway; only new connections come this far.
 	w(2, "iifname @lan_ifs ether saddr @paused_macs oifname @wan_ifs counter drop comment \"paused\"")
 	if HasWGPolicyRoutes(c) {
-		w(2, "iifname @lan_ifs ether saddr @paused_macs oifname %s ct mark 0x%x counter drop comment \"paused\"", q(config.WGIfName), WGPolicyMark)
+		w(2, "iifname @lan_ifs ether saddr @paused_macs oifname %s ct mark { 0x%x, 0x%x } counter drop comment \"paused\"", q(config.WGIfName), WGPolicyMark, PolicyStrict|WGPolicyMark)
 	}
 	w(2, "iifname @wan_ifs jump wan_guard")
 	if c.Firewall.ThreatFeeds.Enabled {
@@ -616,8 +617,8 @@ func HasWGPolicyRoutes(c *config.Config) bool {
 	return false
 }
 
-// HasPolicyRoutes reports whether any enabled policy route targets an enabled
-// WAN or the active WireGuard tunnel.
+// HasPolicyRoutes reports whether any policy route takes part: one whose
+// gateway is on, or one that drops traffic because its gateway is not.
 func HasPolicyRoutes(c *config.Config) bool {
 	if HasWGPolicyRoutes(c) {
 		return true
@@ -627,7 +628,7 @@ func HasPolicyRoutes(c *config.Config) bool {
 		if !pr.Enabled {
 			continue
 		}
-		if w := c.FindWAN(pr.WAN); w != nil && w.Enabled {
+		if mark, _, on := policyTarget(c, pr); mark != 0 && (on || pr.Fallback == config.PolicyFallbackDrop) {
 			return true
 		}
 	}
@@ -635,44 +636,40 @@ func HasPolicyRoutes(c *config.Config) bool {
 }
 
 // PolicyWANMap builds the wan_up map elements for policy routes: each enabled
-// gateway mark maps to itself when healthy, or to 0x0 when down.
+// gateway mark maps to itself when healthy, or to 0x0 when down, with and
+// without PolicyStrict.
 func PolicyWANMap(c *config.Config, healthy map[string]bool) string {
 	var parts []string
+	add := func(mark int, id string) {
+		for _, m := range []int{mark, PolicyStrict | mark} {
+			to := 0
+			if healthy == nil || healthy[id] {
+				to = m
+			}
+			parts = append(parts, fmt.Sprintf("0x%x : 0x%x", m, to))
+		}
+	}
 	for i := range c.WANs {
 		wn := &c.WANs[i]
 		if !wn.Enabled {
 			continue
 		}
-		mark := i + 1
-		if healthy == nil || healthy[wn.ID] {
-			parts = append(parts, fmt.Sprintf("0x%x : 0x%x", mark, mark))
-		} else {
-			parts = append(parts, fmt.Sprintf("0x%x : 0x0", mark))
-		}
+		add(i+1, wn.ID)
 	}
 	if HasWGPolicyRoutes(c) {
-		if healthy == nil || healthy[config.WGID] {
-			parts = append(parts, fmt.Sprintf("0x%x : 0x%x", WGPolicyMark, WGPolicyMark))
-		} else {
-			parts = append(parts, fmt.Sprintf("0x%x : 0x0", WGPolicyMark))
-		}
+		add(WGPolicyMark, config.WGID)
 	}
 	return strings.Join(parts, ", ")
 }
 
 func renderPolicyRoute(c *config.Config, pr *config.PolicyRoute) []string {
-	var mark int
-	if pr.WAN == config.WGID {
-		if !c.WireGuard.Enabled {
-			return nil
-		}
-		mark = WGPolicyMark
-	} else {
-		idx := c.WANIndex(pr.WAN)
-		if idx < 0 || !c.WANs[idx].Enabled {
-			return nil
-		}
-		mark = idx + 1
+	mark, _, on := policyTarget(c, pr)
+	strict := pr.Fallback == config.PolicyFallbackDrop
+	if mark == 0 || !on && !strict {
+		return nil
+	}
+	if strict {
+		mark |= PolicyStrict
 	}
 	src, ok1 := endpointExpr(c, "saddr", pr.Source, v4)
 	dst, ok2 := endpointExpr(c, "daddr", pr.Destination, v4)
@@ -701,10 +698,11 @@ func renderPolicyRoute(c *config.Config, pr *config.PolicyRoute) []string {
 	if len(match) > 0 {
 		prefix = strings.Join(match, " ") + " "
 	}
-	out := []string{
-		fmt.Sprintf("%smeta mark set 0x%x ct mark set meta mark map @wan_up ct mark != 0 return comment \"pbr:%s\"", prefix, mark, pr.ID),
+	var out []string
+	if on {
+		out = append(out, fmt.Sprintf("%smeta mark set 0x%x ct mark set meta mark map @wan_up ct mark != 0 return comment \"pbr:%s\"", prefix, mark, pr.ID))
 	}
-	if pr.Fallback == config.PolicyFallbackDrop {
+	if strict {
 		out = append(out, fmt.Sprintf("%scounter drop comment \"pbr:%s:drop\"", prefix, pr.ID))
 	}
 	return out
@@ -811,7 +809,7 @@ func rolePolicy(c *config.Config, ifaceID, role string, logDefault bool) []strin
 	case config.RoleGuest, config.RoleIoT:
 		out := []string{fmt.Sprintf("oifname @wan_ifs counter accept comment \"policy:internet-only:%s\"", ifaceID)}
 		if HasWGPolicyRoutes(c) {
-			out = append(out, fmt.Sprintf("oifname %s ct mark 0x%x counter accept comment \"policy:internet-only:%s\"", q(config.WGIfName), WGPolicyMark, ifaceID))
+			out = append(out, fmt.Sprintf("oifname %s ct mark { 0x%x, 0x%x } counter accept comment \"policy:internet-only:%s\"", q(config.WGIfName), WGPolicyMark, PolicyStrict|WGPolicyMark, ifaceID))
 		}
 		return out
 	}

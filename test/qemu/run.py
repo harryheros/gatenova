@@ -520,6 +520,19 @@ def test_persistence():
     check("PPPoE reconnects after the reboot", out, wan2_addr())
 
 
+def test_power_off():
+    print("Power off", flush=True)
+    err = ""
+    try:
+        R.call("guest-shutdown", timeout=30)
+    except RuntimeError as e:
+        err = str(e)
+    except OSError:
+        pass  # no answer: it is going down
+    check("powers off when the hypervisor asks through the guest agent",
+          not err and until(lambda: not qvm.running("router"), 120), err)
+
+
 def test_update(version):
     print(f"Update to {version}", flush=True)
     code, info = api("GET", "/v1/system/update")
@@ -634,6 +647,7 @@ def main():
             test_update(version)
         if broken:
             test_broken_update(broken, version)
+        test_power_off()
     finally:
         if not a.keep:
             qvm.stop_vm("router")

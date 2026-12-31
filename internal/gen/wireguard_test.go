@@ -138,10 +138,10 @@ func TestWireGuardGatewayPolicyRoute(t *testing.T) {
 	nft := out.Components["nft"][0].Content
 	for _, want := range []string{
 		"0x40 : 0x40",
-		`meta mark set 0x40 ct mark set meta mark map @wan_up ct mark != 0 return comment "pbr:pr-vpn"`,
+		`meta mark set 0x140 ct mark set meta mark map @wan_up ct mark != 0 return comment "pbr:pr-vpn"`,
 		`counter drop comment "pbr:pr-vpn:drop"`,
 		`oifname "wg0" meta nfproto ipv4 masquerade comment "WireGuard gateway NAT"`,
-		`oifname "wg0" ct mark 0x40 counter accept comment "policy:internet-only:guest"`,
+		`oifname "wg0" ct mark { 0x40, 0x140 } counter accept comment "policy:internet-only:guest"`,
 	} {
 		if !strings.Contains(nft, want) {
 			t.Errorf("ruleset missing %q", want)

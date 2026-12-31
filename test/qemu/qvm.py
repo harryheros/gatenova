@@ -66,6 +66,14 @@ def start_vm(name, disk, mac_prefix, port_base, peer_base, mem, extra_disks=(), 
     subprocess.run(cmd, check=True)
 
 
+def running(name):
+    try:
+        os.kill(int(open(path(f"{name}.pid")).read()), 0)
+        return True
+    except (FileNotFoundError, ProcessLookupError, ValueError):
+        return False
+
+
 def stop_vm(name):
     try:
         pid = int(open(path(f"{name}.pid")).read())

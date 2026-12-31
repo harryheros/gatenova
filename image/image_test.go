@@ -141,6 +141,22 @@ func TestUpdateToolsInImage(t *testing.T) {
 	}
 }
 
+// A hypervisor may ask for a shutdown through the guest agent, which runs
+// /sbin/shutdown. Without systemd-sysv there is none: the host waits until
+// its patience ends, then cuts the power.
+func TestGuestAgentCanPowerOff(t *testing.T) {
+	b, err := os.ReadFile("mkosi.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	has := func(pkg string) bool {
+		return regexp.MustCompile(`(?m)^\s+` + regexp.QuoteMeta(pkg) + `$`).Match(b)
+	}
+	if has("qemu-guest-agent") && !has("systemd-sysv") {
+		t.Error("the guest agent is in the image, but not the shutdown command it runs (systemd-sysv)")
+	}
+}
+
 // Nobody answers an emergency prompt on a router: the system reboots
 // instead, so a new version that cannot start counts as a failed try.
 func TestEmergencyReboots(t *testing.T) {

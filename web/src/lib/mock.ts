@@ -239,7 +239,7 @@ const timeoutMessage = 'Changes were not confirmed in time and have been rolled 
 function state(): RouterState {
   const changes = diff(running, candidate)
   return {
-    draft_id: draftID, running: clone(running), candidate: clone(candidate), changes, needs_confirm: needsConfirm(running, candidate, changes), version: '2.0.0',
+    draft_id: draftID, running: clone(running), candidate: clone(candidate), changes, needs_confirm: needsConfirm(running, candidate, changes), version: '2.0.1',
     confirm_seconds: confirmWindow(running, candidate),
     confirm: confirm ? { id: confirm.id, deadline: new Date(confirm.deadline).toISOString(), seconds: confirm.seconds, changes: confirm.changes } : undefined,
   }
@@ -441,7 +441,7 @@ function status(): Status {
   const ips: Record<string, string> = { wan1: '203.0.113.45', wan2: '100.64.12.34', wan3: '192.0.2.10' }
   const balance = running.multiwan.mode === 'balance'
   return {
-    system: { hostname: running.system.hostname, version: '2.0.0', uptime_sec: Math.floor((Date.now() - started) / 1000), cpu_pct: Math.round(30 + Math.random() * 60) / 10, cpus: 4, mem_total: 8 * 1024 ** 3, mem_used: 612 * 1024 ** 2, load1: 0.12, temp_c: 41 + Math.random() * 2, conntrack: 1834 + Math.floor(Math.random() * 40), conntrack_max: 262144, kernel: '6.12.48-amd64', dry_run: true },
+    system: { hostname: running.system.hostname, version: '2.0.1', uptime_sec: Math.floor((Date.now() - started) / 1000), cpu_pct: Math.round(30 + Math.random() * 60) / 10, cpus: 4, mem_total: 8 * 1024 ** 3, mem_used: 612 * 1024 ** 2, load1: 0.12, temp_c: 41 + Math.random() * 2, conntrack: 1834 + Math.floor(Math.random() * 40), conntrack_max: 262144, kernel: '6.12.48-amd64', dry_run: true },
     wans: running.wans.map(w => {
       const down = heldWANs.has(w.id), connecting = (connectingWANs.get(w.id) ?? 0) > Date.now()
       const live = running.wans.filter(x => x.enabled && !heldWANs.has(x.id))
@@ -1062,7 +1062,7 @@ export async function mockFetch(method: string, path: string, body: any, version
         virtual_ips: ha.virtual_ips,
       })
     }
-    case 'GET /v1/system/update': return json(200, { current: '2.0.0', available: running.update.offline || mockInstalled ? '' : '2.0.1', installed: mockInstalled || undefined, output: '', supported: true, offline: running.update.offline, source: running.update.url, staged: staged ?? undefined })
+    case 'GET /v1/system/update': return json(200, { current: '2.0.1', available: running.update.offline || mockInstalled ? '' : '2.0.2', installed: mockInstalled || undefined, output: '', supported: true, offline: running.update.offline, source: running.update.url, staged: staged ?? undefined })
     case 'POST /v1/system/update': mockInstalled = '1.4.2'; addEvent('success', 'GateNova 1.4.2 installed; reboot to switch to it'); return json(200, { output: 'Installed 1.4.2.' })
     case 'POST /v1/system/update/upload': {
       const m = /^gatenova-(\d[\w.+~-]*)\.update$/.exec(body?.name ?? '')

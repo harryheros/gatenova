@@ -2,7 +2,7 @@
 
 > A modern firewall and network operating system for x86 machines and virtual machines, managed from the browser.
 
-[![Version](https://img.shields.io/badge/version-v2.0.0-blue.svg)](https://github.com/harryheros/gatenova/releases)
+[![Version](https://img.shields.io/badge/version-v2.0.1-blue.svg)](https://github.com/harryheros/gatenova/releases)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](#license)
 [![Platform](https://img.shields.io/badge/platform-x86--64%20UEFI-lightgrey.svg)](#install)
 [![CI](https://github.com/harryheros/gatenova/actions/workflows/ci.yml/badge.svg)](https://github.com/harryheros/gatenova/actions/workflows/ci.yml)
@@ -72,13 +72,13 @@ Processes, the apply sequence, multi-WAN routing, disk layout and security defau
 |---|---|
 | Configuration and apply | Go unit tests, including rollback and history |
 | Firewall ruleset | Loaded into the kernel in a network namespace |
-| Forwarding and isolation | `test/netns-e2e.sh`: 76 checks in namespaces |
+| Forwarding and isolation | `test/netns-e2e.sh`: 81 checks in namespaces |
 | Network interfaces | `test/networkd-check.sh`: 19 checks with systemd-networkd |
-| The disk image | `test/qemu/run.py`: 64 checks in QEMU |
+| The disk image | `test/qemu/run.py`: 65 checks in QEMU |
 | The installation disc | `test/qemu/iso.py`: 12 checks of the ISO |
 | Web interface | Type-checked, and driven against a simulated system |
 
-The QEMU test boots the image next to a second virtual machine that plays a PPPoE ISP, a DHCP ISP, LAN and guest clients, a phone and a branch office. It checks the first boot, PPPoE, failover between the two lines, the guest VLAN and its isolation, WireGuard to the phone and to the branch office, UPnP, syslog, webhooks, flow offload, SSH, settings across a reboot, a signed A/B update to a newer version, an update uploaded as a file, and the return to that version by itself when the next one cannot start. The ISO test starts the disc with a legacy BIOS and with UEFI, runs GateNova from it, installs it on an empty disk and starts the installed system.
+The QEMU test boots the image next to a second virtual machine that plays a PPPoE ISP, a DHCP ISP, LAN and guest clients, a phone and a branch office. It checks the first boot, PPPoE, failover between the two lines, the guest VLAN and its isolation, WireGuard to the phone and to the branch office, UPnP, syslog, webhooks, flow offload, SSH, settings across a reboot, a signed A/B update to a newer version, an update uploaded as a file, the return to that version by itself when the next one cannot start, and a shutdown asked for by the hypervisor. The ISO test starts the disc with a legacy BIOS and with UEFI, runs GateNova from it, installs it on an empty disk and starts the installed system.
 
 ## Build
 
@@ -91,8 +91,8 @@ make dev              # dry-run agent and UI at http://127.0.0.1:8080
 make demo             # static UI with simulated data (web/dist-demo)
 sudo test/netns-e2e.sh build/novad
 sudo test/networkd-check.sh build/novad
-sudo make image iso VERSION=2.0.0
-make vm-images release-assets VERSION=2.0.0
+sudo make image iso VERSION=2.0.1
+make vm-images release-assets VERSION=2.0.1
 ```
 
 `make image` points updates at this repository's latest release; set `GN_UPDATE_URL` to use another server. [test/qemu/run.py](test/qemu/run.py) explains how to run the QEMU test.

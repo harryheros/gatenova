@@ -1,5 +1,14 @@
 # GateNova Changelog
 
+## 2.0.1 (2026-12-31)
+
+Fixes only, the kill switch of policy routes first: if you use one, update soon. The settings file is that of 2.0.0, so going back from the boot menu keeps every setting. With High Availability, update the standby node first; `2.0.0` and `2.0.1` sync with each other meanwhile.
+
+- **Fixed: kill switch**: a policy route set to drop traffic when its gateway is down let traffic out on another line until the failure was noticed, for connections that were already open, when only the gateway's route was missing, and always when the gateway was switched off. All of these are closed. Connections that are open on another line when such a route is added are ended, so that devices open them again on the right one. As before, policy routes are for IPv4: on a network with IPv6, a device's IPv6 traffic is not held back.
+- **Fixed: High Availability**: after changes in quick succession, an older configuration that arrived late could replace the newer one on the standby until the next heartbeat, up to 20 seconds later. Changes are now sent one after the other, and the standby refuses a configuration older than one it has received. This needs `2.0.1` on both nodes.
+- **Fixed: shutdown by a hypervisor**: with the guest agent switched on in the virtual machine's settings, a request to shut down failed. The host waited until its time limit (three minutes on Proxmox VE) and then cut the power, also when the host itself restarted. GateNova now powers off within seconds.
+- **Tests**: the kill switch is tested with real traffic while its route, its line and its settings are taken away.
+
 ## 2.0.0 (2026-12-29)
 
 DNS is now served by a sandboxed DNSNova v2.5.0 core with built-in recursive resolution, DNS over QUIC, conditional forwarding, per-network policies, and per-device DNS activity, while keeping `config.json` at `SchemaVersion = 1` so rolling back to 1.4.1 from the boot menu preserves all prior settings. With High Availability, update the standby node first: mixed `2.0.0` / `1.4.1` pairs pause sync cleanly until both nodes match.
